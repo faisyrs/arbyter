@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect to Grim Dark Battles</title>
+<style>
+  body{font:16px system-ui,sans-serif;max-width:520px;margin:6vh auto;padding:20px;background:#15191e;color:#eaf1f6}
+  h1{font-size:22px;margin:0 0 6px}
+  .card{background:#1d2a33;border:1px solid #33505f;border-radius:12px;padding:16px;margin:14px 0}
+  .muted{color:#9fb3c1;font-size:14px}
+  ul{padding-left:20px;margin:8px 0}
+  input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #446;background:#0f1418;color:#eaf1f6}
+  input{width:100%;box-sizing:border-box;margin:8px 0}
+  button{cursor:pointer;background:#24323c}
+  button.primary{background:#226c89;border-color:#4aa3c7;font-weight:700}
+  .row{display:flex;gap:10px;margin-top:12px}
+  .row button{flex:1}
+  #msg{min-height:20px;color:#ffe080;font-size:14px}
+  code{font-size:13px;color:#cfe3ee;word-break:break-all}
+</style>
+</head>
+<body>
+<h1>Connect to Grim Dark Battles</h1>
+<div class="muted">An app is asking to use your Battlefield games.</div>
+<div id="msg">Loading…</div>
+<div class="card" id="signin" hidden>
+  <b>Sign in first</b>
+  <div class="muted">We'll email you a sign-in code. Type it below, whichever browser this is. Pasting the email's link (right-click, Copy link) also works.</div>
+  <input id="email" type="email" placeholder="you@example.com" autocomplete="email">
+  <button id="send" class="primary">Email me a code</button>
+  <div>
+    <input id="code" type="text" autocomplete="one-time-code" placeholder="Code (or link) from the email">
+    <button id="verify">Sign in</button>
+  </div>
+</div>
+<div class="card" id="consent" hidden>
+  <div><b id="client">An app</b> wants to:</div>
+  <ul>
+    <li>see your Battlefield games, armies and maps</li>
+    <li>propose moves, deployments and other changes (you approve them in the app)</li>
+    <li>send chat messages and keep its own notes in your games</li>
+  </ul>
+  <div class="muted">Signed in as <span id="who"></span>. It will return to <code id="dest"></code>.</div>
+  <div class="muted" id="scope"></div>
+  <div class="card" id="unknown" hidden style="border-color:#e0524a;background:#2a1716">
+    <b>⚠ Unrecognised app.</b> It would send your access to <code id="udest"></code>, which isn't Claude or ChatGPT.
+    Only continue if you set this app up yourself.
+    <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="trust" style="width:auto;margin:0"> I set this app up and trust it</label>
+  </div>
+  <div class="row"><button id="deny">Deny</button><button id="approve" class="primary">Allow</button></div>
+</div>
+<script>
+// Consent page for Supabase Auth's OAuth 2.1 server (Authentication > OAuth Server, authorization path /oauth/consent).
+// Supabase sends the user here with ?authorization_id=…; we make sure they're signed in (same session as the app),
+// show the request, and approve or deny it. Approving gives the connecting app its OWN session, separate from this
+// browser's, so the two never invalidate each other.
+const BASE = "https://mvkqwisscspojgsgddgj.supabase.co", KEY = "sb_publishable_FIqf2GHzugPyNy2Vb3ddGw_6sjyG17E", STORE = "gdb-cloud-session";
+const CODE_MINUTES = 10; // matches the project's Email OTP Expiration (Supabase Auth > Sign In / Providers > Email)
+// The email's link carries a one-time token hash; /verify exchanges it for a session in this window.
+const tokenHash = (text) => { let t = String(text || ""); for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(t); i++) try { t = decodeURIComponent(t); } catch { break; } return /[?&]token=([^&#\s"'<>]+)/.exec(t)?.[1] || null; };
+const TRUSTED = ["claude.ai", "claude.com", "anthropic.com", "chatgpt.com", "openai.com"]; // where known assistants receive the code
+const $ = (id) => document.getElementById(id), msg = (t) => ($("msg").textContent = t);
+const params = new URLSearchParams(location.search), authId = params.get("authorization_id");
+async function api(path, { method = "GET", body, token } = {}) {
+  const r = await fetch(BASE + path, { method, headers: { apikey: KEY, authorization: "Bearer " + (token || KEY), "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text(); let d; try { d = t ? JSON.parse(t) : null; } catch { d = t; }
+  if (!r.ok) throw Error(d?.msg || d?.message || d?.error_description || d?.error || "HTTP " + r.status);
+  return d;
+}
+async function session() {
+  // Coming back from the email link: the tokens are in the URL fragment.
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("access_token")) {
+    const s = { access_token: h.get("access_token"), refresh_token: h.get("refresh_token"), expires_at: Math.floor(Date.now() / 1000) + Number(h.get("expires_in") || 3600), token_type: "bearer" };
+    localStorage.setItem(STORE, JSON.stringify(s));
+    history.replaceState(null, "", location.pathname + location.search);
+    return s;
+  }
+  let s = null; try { s = JSON.parse(localStorage.getItem(STORE) || "null"); } catch {}
+  if (!s?.access_token) return null;
+  if (s.expires_at && s.expires_at < Date.now() / 1000 + 60 && s.refresh_token) {
+    try { s = await api("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: { refresh_token: s.refresh_token } }); localStorage.setItem(STORE, JSON.stringify(s)); }
+    catch { localStorage.removeItem(STORE); return null; }
+  }
+  return s;
+}
+async function main() {
+  if (!authId) return msg("This page is opened by an app that wants to connect. There's nothing to approve right now.");
+  const s = await session();
+  if (!s) {
+    msg(""); $("signin").hidden = false;
+    let sentTo = null;
+    $("send").onclick = async () => {
+      const email = $("email").value.trim(); if (!email) return;
+      try {
+        await api("/auth/v1/otp", { method: "POST", body: { email, create_user: false, options: { email_redirect_to: location.href.split("#")[0] } } });
+        sentTo = email; $("code").value = ""; $("code").focus();
+        const until = new Date(Date.now() + CODE_MINUTES * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        msg("Code sent to " + email + ". Type it below; it expires at " + until + ".");
+      } catch (e) { msg(/signups not allowed/i.test(e.message) ? "No account uses that email address." : "Couldn't send the email: " + e.message); }
+    };
+    $("verify").onclick = async () => {
+      const raw = $("code").value, hash = tokenHash(raw), token = raw.replace(/\D/g, "");
+      const forEmail = sentTo || $("email").value.trim();
+      const body = hash ? { type: "email", token_hash: hash } : /^\s*[\d\s-]{6,}\s*$/.test(raw) ? (forEmail ? { type: "email", email: forEmail, token } : null) : null;
+      if (!body) return msg(/^\s*[\d\s-]{6,}\s*$/.test(raw) ? "Enter your email address too." : "Type the code from the email, or paste its sign-in link.");
+      try {
+        const d = await api("/auth/v1/verify", { method: "POST", body });
+        localStorage.setItem(STORE, JSON.stringify({ access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || Math.floor(Date.now() / 1000) + Number(d.expires_in || 3600), token_type: "bearer" }));
+        $("signin").hidden = true; msg("Signed in."); main().catch((e) => msg("Something went wrong: " + e.message));
+      } catch (e) { msg(/expired|invalid/i.test(e.message) ? "That code or link is wrong, expired or already used. Send a new one." : "Couldn't sign in: " + e.message); }
+    };
+    $("code").onpaste = () => setTimeout(() => $("verify").click(), 0);
+    $("code").onkeydown = (e) => { if (e.key === "Enter") $("verify").click(); };
+    return;
+  }
+  const user = await api("/auth/v1/user", { token: s.access_token }).catch(() => null);
+  if (!user) { localStorage.removeItem(STORE); return main(); }
+  const d = await api("/auth/v1/oauth/authorizations/" + encodeURIComponent(authId), { token: s.access_token });
+  if (!d.authorization_id && d.redirect_url) { msg("Already allowed. Returning…"); return location.assign(d.redirect_url); }
+  $("client").textContent = d.client?.name || d.client?.client_name || "An app";
+  $("who").textContent = user.email || user.id;
+  try { $("dest").textContent = new URL(d.redirect_uri).host; } catch { $("dest").textContent = d.redirect_uri || "the app"; }
+  if (d.scope) $("scope").textContent = "Requested scopes: " + d.scope;
+  // Anyone can register an OAuth app (dynamic registration), so a look-alike could ask for access to your games.
+  // Known assistants pass straight through; anything else needs an explicit "I trust this" tick.
+  let host = ""; try { host = new URL(d.redirect_uri).hostname; } catch {}
+  const known = TRUSTED.some((t) => host === t || host.endsWith("." + t));
+  if (!known) {
+    $("unknown").hidden = false; $("udest").textContent = host || d.redirect_uri || "?";
+    $("approve").disabled = true; $("trust").onchange = () => ($("approve").disabled = !$("trust").checked);
+  }
+  msg(""); $("consent").hidden = false;
+  const decide = async (action) => {
+    if (action === "approve" && $("approve").disabled) return;
+    $("approve").disabled = $("deny").disabled = true; msg(action === "approve" ? "Allowing…" : "Denying…");
+    try { const r = await api("/auth/v1/oauth/authorizations/" + encodeURIComponent(authId) + "/consent", { method: "POST", token: s.access_token, body: { action } }); location.assign(r.redirect_url); }
+    catch (e) { msg("Failed: " + e.message); $("approve").disabled = $("deny").disabled = false; }
+  };
+  $("approve").onclick = () => decide("approve");
+  $("deny").onclick = () => decide("deny");
+}
+main().catch((e) => msg("Something went wrong: " + e.message));
+</script>
+</body>
+</html>

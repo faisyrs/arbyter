@@ -1,0 +1,201 @@
+{
+ "_note": "Made-up test content. Same format as the real rules document; none of its text.",
+ "sources": {
+  "core": "https://example.invalid/core",
+  "marauders": "https://example.invalid/marauders",
+  "wardens": "https://example.invalid/wardens"
+ },
+ "core": [
+  {
+   "name": "Final Blast",
+   "kind": "core",
+   "summary": "When this model is destroyed, roll a D6; on a 6 each unit within 6\" suffers D3 mortal wounds."
+  },
+  {
+   "name": "Extra Hits",
+   "kind": "weapon",
+   "summary": "Each critical hit scores additional hits equal to the value shown."
+  },
+  {
+   "name": "Anti-",
+   "kind": "weapon",
+   "summary": "Against a target with the keyword shown, an unmodified wound roll of the value shown or better is a critical wound."
+  },
+  {
+   "name": "Forward Deploy",
+   "kind": "core",
+   "summary": "INFANTRY with this rule may make a move of up to the distance shown before the first turn."
+  },
+  {
+   "name": "Drop In",
+   "kind": "core",
+   "summary": "The unit can start in reserve and arrive more than 9\" away from every enemy unit."
+  },
+  {
+   "name": "Shrug Off",
+   "kind": "core",
+   "summary": "Each time this model would lose a wound, roll a D6; on the value shown or better it is not lost."
+  },
+  {
+   "name": "Skip Cover",
+   "kind": "weapon",
+   "summary": "Targets of this weapon gain no benefit of cover."
+  }
+ ],
+ "factions": {
+  "marauders": {
+   "army": [
+    {
+     "name": "Battle Cry",
+     "summary": "Units with this rule may re-roll Advance rolls. Once per battle they become roused until your next Command phase.",
+     "phases": [
+      "command",
+      "movement"
+     ]
+    }
+   ]
+  },
+  "wardens": {
+   "army": [
+    {
+     "name": "Mark the Prey",
+     "summary": "At the start of your Command phase pick one enemy unit; re-roll hit rolls of 1 against it.",
+     "phases": [
+      "command",
+      "shooting",
+      "fight"
+     ]
+    }
+   ]
+  }
+ },
+ "detachments": {
+  "marauders": {
+   "Test Horde": {
+    "name": "Pile In Hard",
+    "summary": "Melee attacks of your units have [EXTRA HITS 1].",
+    "phases": [
+     "fight"
+    ]
+   },
+   "Test Gunline": {
+    "name": "Hail of Lead",
+    "summary": "Ranged attacks of your units re-roll hit rolls of 1 while stationary.",
+    "phases": [
+     "shooting"
+    ]
+   }
+  },
+  "wardens": {
+   "Test Wing": {
+    "name": "Swift Strike",
+    "summary": "Units that advanced can still shoot.",
+    "phases": [
+     "shooting"
+    ]
+   }
+  }
+ },
+ "vocabulary": {
+  "keywords": {
+   "SPRAY": {
+    "effect": "autoHit"
+   },
+   "SURE KILL": {
+    "effect": "critAutoWound"
+   },
+   "OVERLOAD": {
+    "effect": "critMortals"
+   },
+   "PAIRED": {
+    "effect": "woundReroll"
+   },
+   "PIERCE COVER": {
+    "effect": "ignoreCover"
+   },
+   "BRACED": {
+    "effect": "stationaryHit"
+   },
+   "UNSTABLE": {
+    "effect": "hazard"
+   },
+   "ARCING": {
+    "effect": "indirect"
+   },
+   "PINPOINT": {
+    "effect": "precision"
+   },
+   "IMPALE": {
+    "effect": "chargeWound"
+   },
+   "EXTRA HITS": {
+    "effect": "critExtraHits",
+    "value": "n"
+   },
+   "VOLLEY": {
+    "effect": "halfRangeAttacks",
+    "value": "n"
+   },
+   "SCATTER": {
+    "effect": "perFiveAttacks",
+    "value": "n"
+   },
+   "SEARING": {
+    "effect": "halfRangeDamage",
+    "value": "n"
+   },
+   "BANE-": {
+    "effect": "critWoundsVs",
+    "value": "kw x+"
+   },
+   "SHRUG OFF": {
+    "effect": "ignoreWounds",
+    "value": "x+"
+   },
+   "VEILED": {
+    "effect": "hardToHit"
+   },
+   "FINAL BLAST": {
+    "effect": "deathBlast",
+    "value": "n"
+   }
+  },
+  "labels": {
+   "shaken": "Rattled",
+   "nerveTest": "Nerve test",
+   "dropIn": "Drop In"
+  },
+  "factions": {
+   "marauders": {
+    "name": "Grunts",
+    "keywords": [
+     "GRUNT"
+    ],
+    "aliases": [
+     "grunts"
+    ]
+   },
+   "wardens": {
+    "name": "Wardens",
+    "keywords": [
+     "WARDEN"
+    ],
+    "aliases": [
+     "wardens",
+     "dark-wardens"
+    ]
+   }
+  },
+  "aliases": {
+   "truck": "Test Gun Truck"
+  },
+  "phrases": {
+   "conditions": {
+    "roused": "roused|roused"
+   },
+   "events": {
+    "destroyed": "final blast"
+   }
+  }
+ }
+}

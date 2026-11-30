@@ -1,0 +1,520 @@
+// Runs the bundled MCP edge function in Node with a stubbed Deno runtime and PostgREST.
+// Build first: npm run build:mcp
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const inf = (id, side, x, y, n, extra = {}) => ({ id, name: extra.name || "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models: Array.from({ length: n }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 })), ...extra });
+const db = {
+  game: { id: "g1", name: "Test", revision: 5, board_width: 44, board_height: 60, state: { version: 2, board: { width: 44, height: 60 }, map_id: "m1", rosters: { p1: { faction: "Marauders", units: [] }, p2: { faction: "Wardens", units: [] } }, setup: { players: { p1: { role: "attacker", disposition: "Take and Hold" }, p2: { role: "defender", disposition: "Purge the Foe" } } }, units: [inf(1, "p1", 10, 30, 10, { name: "Grunts", wounds: 1 }), inf(2, "p2", 30, 30, 5, { name: "Riflemen", wounds: 2 }), inf(3, "p1", 5, 50, 1, { name: "Truck", vehicle: true, diam: 4, transport: true, models: [{ x: 0, y: 0 }] }), inf(4, "p1", 0, 0, 5, { name: "Bosses", locationState: "reserves", wounds: 3 })] } },
+  features: [
+    { feature_id: "o1", feature_type: "central_objective", geometry: { type: "Point", coordinates: [20, 30] } },
+    { feature_id: "r1", feature_type: "terrain_area", geometry: { type: "Polygon", coordinates: [[[18, 20], [22, 20], [22, 26], [18, 26], [18, 20]]] } },
+    { feature_id: "z1", feature_type: "attacker_deployment", geometry: { type: "Polygon", coordinates: [[[0, 0], [14, 0], [14, 60], [0, 60], [0, 0]]] } },
+  ],
+  proposals: [], messages: [], events: [], notes: [], rpc: [],
+  datasheets: [{ edition: 11, faction: "marauders", slug: "Grunts", name: "Grunts", ranged: [{ name: "Sidearm", range: '12"' }], melee: [{ name: "Cleaver" }], abilities: [{ name: "Battle Cry", summary: "x" }], keywords: ["INFANTRY"] }],
+};
+import { readFileSync } from "node:fs";
+import { loadFixture, stratRows } from "./fixtures/content.js";
+const STRATS = stratRows(loadFixture("stratagems"));
+db.contentDocuments = ["rules", "abilities"].map((key) => ({ key, body: loadFixture(key) }));
+db.game.state.setup.players.p1.detachment = "Test Horde";
+db.datasheets[0].faction_keywords = ["MARAUDERS"];
+let handler;
+globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: "https://x.supabase.co", SUPABASE_ANON_KEY: "anon" })[k] }, serve: (h) => { handler = h; } };
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(url), p = u.pathname.replace("/rest/v1/", ""), q = u.searchParams, body = init.body ? JSON.parse(init.body) : null;
+  const ok = (v, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { "content-type": "application/json" } });
+  if (p === "tabletop_games") return ok(q.get("select")?.startsWith("revision") ? [{ revision: db.game.revision }] : [structuredClone(db.game)]);
+  if (p === "battlefield_maps") return ok([{ id: "m1", status: "verified", board_width: 44, board_height: 60 }]);
+  if (p === "battlefield_map_features") return ok(db.features);
+  if (p === "tabletop_proposals" && init.method === "POST") { const r = { id: "p" + (db.proposals.length + 1), status: "pending", proposed_by: "u1", ...body }; db.proposals.push(r); return ok([r], 201); }
+  // tabletop_resolve_proposal, as the migration defines it, for the signed-in player "u1".
+  if (p === "rpc/tabletop_resolve_proposal") {
+    db.rpc.push(body);
+    const fail = (message) => ok({ message }, 400);
+    const pr = db.proposals.find((x) => x.id === body.p_proposal && x.proposed_by === "u1");
+    if (!pr) return fail("Proposal not found");
+    const want = body.p_approved ? "accepted" : "rejected", via = body.p_via ?? "app", expected = body.p_expected_revision ?? null;
+    const out = (already) => ok({ proposal_id: pr.id, game_id: pr.game_id, status: pr.status, revision: pr.resolved_revision ?? null, resolved_via: pr.resolved_via ?? null, already_resolved: already });
+    if (pr.status === want) return out(true);
+    if (pr.status !== "pending") return fail("Proposal already " + pr.status + ", so it cannot be " + want);
+    if (expected != null && expected !== db.game.revision) return fail("Stale: the game is at revision " + db.game.revision + ", not " + expected + ". Check what changed (get_events_since) and ask the player again");
+    if (body.p_approved) {
+      if (expected != null && pr.based_on_revision !== db.game.revision) return fail("Stale proposal: made at revision " + pr.based_on_revision + ", the game is now at revision " + db.game.revision + ". Propose again");
+      if (pr.based_on_revision !== db.game.revision) return fail("Revision conflict: expected " + pr.based_on_revision + ", actual " + db.game.revision);
+      const seq0 = Number(db.game.state.logSeq) || 0, st = structuredClone(pr.proposed_state);
+      for (const e of st.log || []) if (e.kind === "proposal" && Number(e.seq) > seq0) e.via = via;
+      db.game.state = st; db.game.revision += 1;
+    }
+    Object.assign(pr, { status: want, resolved_via: via, resolved_revision: db.game.revision });
+    return out(false);
+  }
+  if (p === "tabletop_proposals" && init.method === "PATCH") {
+    const idq = (q.get("id") || "").replace("eq.", ""), hit = db.proposals.filter((x) => x.status === "pending" && (!idq || x.id === idq));
+    for (const x of hit) Object.assign(x, body);
+    return ok(hit.map((x) => ({ id: x.id })));
+  }
+  if (p === "tabletop_proposals") return ok(db.proposals.filter((x) => (q.get("status") === "eq.pending" ? x.status === "pending" : x.status !== "pending")));
+  if (p === "tabletop_messages" && init.method === "POST") { db.messages.push(body); return ok([body], 201); }
+  if (p === "tabletop_messages") return ok(db.messages);
+  if (p === "tabletop_events") return ok(db.events);
+  if (p === "stratagems") return ok(STRATS);
+  if (p === "content_documents") { const k = (q.get("key") || "").replace("eq.", ""); return ok(db.contentDocuments.filter((d) => d.key === k)); }
+  if (p === "mission_secondary_catalog") return ok([{ mission_name: "Overwhelming Force", fixed_available: false }, { mission_name: "Centre Ground", fixed_available: true }]);
+  if (p === "tabletop_agent_notes") {
+    const idq = (q.get("id") || "").replace("eq.", "");
+    if (init.method === "POST") { const r = { id: "n" + (db.notes.length + 1), side: null, phases: [], tools: [], units: [], turns: [], ...body }; db.notes.push(r); return ok([r], 201); }
+    if (init.method === "PATCH") { const r = db.notes.find((n) => n.id === idq); if (r) Object.assign(r, body); return ok(r ? [r] : []); }
+    if (init.method === "DELETE") { db.notes = db.notes.filter((n) => (idq ? n.id !== idq : false)); return ok([]); }
+    return ok(db.notes);
+  }
+  if (p === "datasheets") return ok(!q.get("slug") && !q.get("name") ? db.datasheets : db.datasheets.filter((d) => (q.get("slug") || "").includes(d.slug) || (q.get("name") || "").toLowerCase().includes(d.name.toLowerCase())));
+  return ok({ message: "unhandled " + p }, 404);
+};
+await import((new URL("../dist/battlefield-mcp.js", import.meta.url)).href);
+let id = 0;
+const call = async (name, args) => {
+  const r = await handler(new Request("https://x/fn", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } }) }));
+  const j = await r.json();
+  if (j.error) return { error: j.error.message };
+  const out = JSON.parse(j.result.content[0].text);
+  lastReadme = out.readme;
+  delete out.readme;
+  return Array.isArray(out.items) && Object.keys(out).length === 1 ? out.items : out;
+};
+let lastReadme = null;
+
+test("initialize advertises opponent instructions; tools/list has new tools", async () => {
+  const r = await (await handler(new Request("https://x", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }) }))).json();
+  assert.match(r.result.instructions, /get_turn_brief/);
+  const t = await (await handler(new Request("https://x", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) }))).json();
+  for (const n of ["get_turn_brief", "get_events_since", "propose_changes", "find_targets", "objective_control"]) assert.ok(t.result.tools.some((x) => x.name === n), n);
+});
+
+test("turn brief is compact and complete", async () => {
+  const b = await call("get_turn_brief", { game_id: "g1", side: "p2" });
+  assert.equal(b.turn.phase, "command");
+  assert.equal(b.yours[0].name, "Riflemen");
+  assert.ok("controller" in b.objectives[0]);
+  assert.ok(b.threats[0].nearest[0].d > 10);
+  assert.ok(JSON.stringify(b).length < 4000, "brief size " + JSON.stringify(b).length);
+});
+
+test("batch proposal: phase, advance + move, damage, score; overrun rejected", async () => {
+  const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 25, y: 30 }] });
+  assert.match(bad.error, /allowance/);
+  const r = await call("propose_changes", { game_id: "g1", note: "Battle Cry", changes: [
+    { op: "phase", to: "movement" }, { op: "advance", unit: "Grunts", roll: 4 }, { op: "move", unit: "Grunts", x: 19, y: 30 },
+    { op: "damage", unit: "Riflemen", wounds: 3 }, { op: "score", side: "p1", kind: "primary", delta: 5, reason: "test" },
+    { op: "location", unit: "Bosses", action: "drop in", x: 33, y: 30 },
+  ] });
+  assert.equal(r.error, undefined, r.error);
+  const st = db.proposals.at(-1).proposed_state;
+  assert.equal(st.turn.phase, "movement");
+  assert.equal(st.units[0].x, 19);
+  assert.equal(st.units[1].models.filter((m) => !m.slain).length, 4, "the casualty is marked slain, not yet removed");
+  assert.equal(st.score.p1.primary, 5);
+  assert.ok(r.warnings.some((w) => w.includes("Too close")), JSON.stringify(r.warnings));
+});
+
+test("measure, visibility, targets, objectives, coherency, datasheet, chat", async () => {
+  const m = await call("measure", { game_id: "g1", from: "Grunts", to: "Riflemen", range: 18 });
+  assert.ok(m.distance > 10 && m.distance < 20);
+  const v = await call("check_visibility", { game_id: "g1", attacker: 1, target: 2 });
+  assert.ok(v.targetModelsVisible >= 1);
+  const t = await call("find_targets", { game_id: "g1", unit: "Grunts" });
+  assert.equal(t.datasheet, "Grunts");
+  assert.equal(t.targets[0].name, "Riflemen");
+  const t0 = t.targets[0];
+  assert.ok(/^\d+\/\d+$/.test(t0.canFire || "") || (t0.outOfRange && t0.distance > 12), JSON.stringify(t0));
+  assert.ok(t.rules.includes("split fire"));
+  assert.ok(v.models.every((m) => !("lines" in m)), "compact per-model output");
+  const o = await call("objective_control", { game_id: "g1" });
+  assert.equal(o.objectives.length, 1);
+  const c = await call("check_coherency", { game_id: "g1" });
+  assert.ok(Array.isArray(c.issues));
+  const d = await call("get_datasheet", { game_id: "g1", unit: "Grunts" });
+  assert.deepEqual(d.keywords, ["INFANTRY"]);
+  assert.deepEqual(await call("send_message", { game_id: "g1", text: "Your move" }), { sent: true });
+  const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
+  assert.equal(e.changed, false);
+});
+
+test("tools that don't load the game still give the right deployment guidance", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    Object.assign(db.game.state.setup, { attacker: "p1", deploying: true });
+    db.game.state.turn = { round: 1, phase: "command", active: "p1", started: false };
+    db.game.state.units.forEach((u) => { u.locationState = "undeployed"; });
+    await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
+    const text = lastReadme.join("\n");
+    assert.doesNotMatch(text, /All units placed/);
+    assert.match(text, /places next/);
+  } finally { db.game = saved; }
+});
+
+test("during deployment a unit still to place or in reserves can be declared embarked in a transport not yet placed", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    Object.assign(db.game.state.setup, { attacker: "p1", deploying: true });
+    db.game.state.turn = { round: 1, phase: "command", active: "p1", started: false };
+    db.game.state.units.push(inf(90, "p1", 0, 0, 1, { name: "Gun Truck 1", vehicle: true, transport: true, locationState: "undeployed" }), inf(91, "p1", 0, 0, 10, { name: "Grunts 9", locationState: "reserves" }), inf(92, "p1", 0, 0, 1, { name: "Boss 9", locationState: "reserves", attachedTo: 91 }));
+    // A transport in reserves is placed on the table while setting up, and a unit already on the table embarks in it.
+    db.game.state.units.find((u) => u.id === 90).locationState = "reserves";
+    const t = await call("propose_changes", { game_id: "g1", changes: [{ op: "deploy", unit: "Gun Truck 1", action: "deploy", x: 40, y: 50 }, { op: "location", unit: "Grunts", action: "embark", transport_id: "90" }] });
+    assert.equal(t.status, "pending", JSON.stringify(t));
+    assert.deepEqual(db.proposals.at(-1).proposed_state.units.filter((u) => u.id === 1 || u.id === 90).map((u) => u.locationState), ["embarked", "deployed"]);
+    db.game.state.units.find((u) => u.id === 90).locationState = "undeployed";
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "location", unit: "Grunts 9", action: "embark", transport_id: "90" }] });
+    assert.equal(r.status, "pending", JSON.stringify(r));
+    const staged = db.proposals.at(-1).proposed_state.units;
+    assert.deepEqual(staged.filter((u) => u.id >= 91).map((u) => [u.locationState, u.transportId]), [["embarked", 90], ["embarked", 90]]);
+  } finally { db.game = saved; db.proposals.length = 0; }
+});
+
+test("the server sizes models from the datasheet's base, as the app does", async () => {
+  const saved = structuredClone(db.game), sheet = db.datasheets[0].base;
+  try {
+    db.datasheets[0].base = "32mm (Boss 40mm)";
+    db.game.state.units[0].models[9].kind = "Boss Boss";
+    const r = await call("get_unit", { game_id: "g1", unit: "Grunts" });
+    assert.deepEqual(r.unit.footprint, { kind: "base", w: 32, l: 32 });
+    assert.deepEqual(r.unit.models[9].footprint, { kind: "base", w: 40, l: 40 });
+    // A saved game picks up a corrected datasheet size.
+    db.game.state.units[0].footprint = { unknown: true };
+    db.datasheets[0].base = "28mm";
+    const again = await call("get_unit", { game_id: "g1", unit: "Grunts" });
+    assert.deepEqual(again.unit.footprint, { kind: "base", w: 28, l: 28 });
+  } finally { db.game = saved; db.datasheets[0].base = sheet; }
+});
+
+test("attached leaders deploy beside their unit and go into reserves with it", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    Object.assign(db.game.state.setup, { attacker: "p1", deploying: true });
+    db.game.state.turn = { round: 1, phase: "command", active: "p1", started: false };
+    db.game.state.units.push(inf(80, "p1", 0, 0, 5, { name: "Bikers", locationState: "undeployed" }), inf(81, "p1", 0, 0, 1, { name: "Big Boss", locationState: "undeployed", attachedTo: 80 }));
+    await call("propose_changes", { game_id: "g1", changes: [{ op: "deploy", unit: "Bikers", action: "deploy", x: 6, y: 20, rotation: 0 }] });
+    let st = db.proposals.at(-1).proposed_state.units;
+    const boss = st.find((u) => u.id === 81), bikers = st.find((u) => u.id === 80);
+    assert.equal(boss.locationState, "deployed");
+    assert.ok(boss.x < bikers.x && Math.abs(boss.y - bikers.y) < 1e-9, "placed to the unit's left");
+    await call("propose_changes", { game_id: "g1", changes: [{ op: "deploy", unit: "Bikers", action: "reserves" }] });
+    st = db.proposals.at(-1).proposed_state.units;
+    assert.deepEqual(st.filter((u) => u.id >= 80).map((u) => u.locationState), ["reserves", "reserves"]);
+  } finally { db.game = saved; db.proposals.length = 0; }
+});
+
+test("a new proposal replaces the AI's earlier pending ones; withdraw_proposal cancels without proposing", async () => {
+  db.proposals.length = 0;
+  await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }] });
+  await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 12, y: 30 }] });
+  assert.deepEqual(db.proposals.map((x) => x.status), ["withdrawn", "pending"]);
+  await call("propose_changes", { game_id: "g1", keep_pending: true, changes: [{ op: "move", unit: "Riflemen", x: 29, y: 30 }] });
+  assert.deepEqual(db.proposals.map((x) => x.status), ["withdrawn", "pending", "pending"]);
+  const r = await call("withdraw_proposal", { game_id: "g1" });
+  assert.equal(r.withdrawn.length, 2);
+  assert.ok(db.proposals.every((x) => x.status === "withdrawn"));
+  db.proposals.length = 0;
+});
+
+test("during deployment a move has no movement budget but still checks the set-up", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    Object.assign(db.game.state.setup, { attacker: "p1", deploying: true });
+    db.game.state.turn = { round: 1, phase: "command", active: "p1", started: false };
+    db.game.state.units.push(inf(70, "p1", 3, 50, 1, { name: "Undeployed", locationState: "undeployed" })); // keeps deployment open
+    const far = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 8, y: 10 }] });
+    assert.equal(far.status, "pending", JSON.stringify(far));
+    assert.ok(!far.warnings.some((w) => /allowance/.test(w)), JSON.stringify(far.warnings));
+    const near = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 22, y: 30 }] });
+    assert.ok(near.warnings.some((w) => /Too close to Riflemen/.test(w)), JSON.stringify(near.warnings));
+    assert.ok(near.warnings.some((w) => /deployment zone/.test(w)), JSON.stringify(near.warnings));
+  } finally { db.game = saved; db.proposals.length = 0; }
+});
+
+test("get_stratagems: unit + setup detachment, now, tags and keyword query", async () => {
+  const r = await call("get_stratagems", { game_id: "g1", unit: "Grunts" });
+  assert.equal(r.detachment, "Test Horde");
+  assert.ok(r.stratagems.some((l) => l.startsWith("BRUTE RUSH")));
+  assert.ok(!r.stratagems.some((l) => /LOOT IT|BATTERING CHARGE/.test(l)), "other detachments / ineligible core excluded");
+  const now = await call("get_stratagems", { game_id: "g1", unit: "Grunts", now: true });
+  assert.equal(now.phase, "command");
+  assert.ok(now.stratagems.every((l) => /command|any/.test(l)), JSON.stringify(now.stratagems));
+  const off = await call("get_stratagems", { game_id: "g1", side: "p1", detachment: "all", phase: "shooting", tags: ["offensive"], query: "AP" });
+  assert.deepEqual(off.stratagems.map((l) => l.split(" (")[0]), ["SPEED SHOTS"]);
+  const da = await call("get_stratagems", { game_id: "g1", side: "p2", turn: "opponents", phase: "shooting" });
+  assert.ok(da.detachments.includes("Test Wing"));
+  assert.ok(da.stratagems.every((l) => !/, yours;/.test(l)));
+});
+
+test("search_rules: unit abilities with full facts, weapon/army/detachment rules, tag filters", async () => {
+  db.datasheets[0].slug = "Test-Gun-Truck"; db.datasheets[0].name = "Test Gun Truck"; db.datasheets[0].ranged = [{ name: "Boom Tube", range: '24"', kw: ["SKIP COVER"] }];
+  const r = await call("search_rules", { side: "p1", unit: "Test Gun Truck", event: ["select_to_shoot"], turn: "yours", detachment: "Test Gunline" });
+  const big = r.rules.find((l) => l.startsWith("Bigger Barrage"));
+  assert.ok(big && /\+6 Attacks/.test(big), JSON.stringify(r.rules));
+  assert.ok(r.rules.some((l) => l.startsWith("Skip Cover [weapon")), JSON.stringify(r.rules));
+  assert.ok(r.rules.some((l) => l.startsWith("Hail of Lead [detachment")), JSON.stringify(r.rules));
+  const adv = await call("search_rules", { game_id: "g1", side: "p1", event: ["advance"] });
+  assert.ok(adv.rules.some((l) => l.startsWith("Battle Cry [army")), JSON.stringify(adv.rules));
+  const riled = await call("search_rules", { side: "p1", unit: "Test Gun Truck", condition: ["roused"], kinds: ["datasheet"] });
+  assert.deepEqual(riled.rules.map((l) => l.split(" [")[0]), ["Bigger Barrage"]);
+});
+
+test("search_rules and find_targets still answer, with no army rules, when the content documents are missing", async () => {
+  const saved = db.contentDocuments; db.contentDocuments = [];
+  try {
+    const adv = await call("search_rules", { game_id: "g1", side: "p1", event: ["advance"] });
+    assert.ok(!adv.rules.some((l) => / \[army/.test(l)), JSON.stringify(adv.rules));
+    const t = await call("find_targets", { game_id: "g1", unit: "Grunts" });
+    assert.ok(t && !t.error, JSON.stringify(t));
+  } finally { db.contentDocuments = saved; }
+});
+
+test("get_roster returns the export verbatim; find_targets counts only equipped weapons", async () => {
+  const { readFileSync } = await import("node:fs");
+  const raw = readFileSync(new URL("./fixtures/marauders-app.txt", import.meta.url), "utf8");
+  db.game.state.rosters = { p1: { raw, name: "Meta Marauders", points: 2000, faction: "Marauders", detachments: ["Test Swarm"], units: [{ name: "Grunts", points: 85, groups: [{ name: "Grunt", count: 9, gear: [{ name: "Rifle", count: 6 }] }], unitId: 1 }] } };
+  const r = await call("get_roster", { game_id: "g1", side: "p1" });
+  assert.equal(r.raw, raw);
+  assert.deepEqual(r.units[0].models, ["9× Grunt: 6× Rifle"]);
+  const none = await call("get_roster", { game_id: "g1", side: "p2" });
+  assert.equal(none.roster, null);
+});
+
+test("readme on every result: status, phase guidance, next step; agent notes scoped by tool/phase/unit/turn", async () => {
+  await call("get_turn_brief", { game_id: "g1", side: "p1" });
+  assert.match(lastReadme[0], /Round 1 · Marauders turn · Command · you are Marauders \(your turn\)/);
+  assert.ok(lastReadme.some((l) => /^Command phase:/.test(l)));
+  assert.ok(lastReadme.some((l) => /^Next: query only what you need/.test(l)));
+  assert.ok(lastReadme.some((l) => /agent_notes/.test(l)), "tip shown while there are no notes");
+  const a = await call("agent_notes", { game_id: "g1", side: "p1", text: "Strategy: push the top flank", tools: ["move"] });
+  assert.equal(a.notes.length, 1);
+  await call("agent_notes", { game_id: "g1", side: "p1", text: "Grunts: stay near the Truck", units: ["Grunts"] });
+  await call("agent_notes", { game_id: "g1", side: "p1", text: "Opponent's turn: keep 1CP for defence", turns: ["opponents"] });
+  // movement-scoped note shows on move tools only
+  const savedTurn = db.game.state.turn;
+  db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement" };
+  const pc = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 12, y: 30 }] });
+  assert.ok(!pc.error, JSON.stringify(pc));
+  assert.ok(lastReadme.includes("📌 Strategy: push the top flank"), JSON.stringify(lastReadme));
+  assert.ok(lastReadme.includes("📌 Grunts: stay near the Truck"), "unit-scoped note shows when the call involves that unit");
+  assert.ok(!lastReadme.some((l) => /keep 1CP/.test(l)), "turn-scoped note hidden in our own turn");
+  assert.ok(lastReadme.some((l) => /^Next: tell the player/.test(l)));
+  await call("find_targets", { game_id: "g1", unit: "Riflemen" });
+  assert.ok(!lastReadme.some((l) => /top flank/.test(l)), "move note not shown for shooting tools");
+  assert.ok(lastReadme.some((l) => /keep 1CP/.test(l)), "Riflemen are DA: it's the opponent's turn for them? side comes from the unit");
+  // update and remove
+  const id = a.notes[0].id;
+  const u = await call("agent_notes", { game_id: "g1", action: "update", id, text: "Strategy: switch to the bottom flank" });
+  assert.equal(u.notes.find((n) => n.id === id).text, "Strategy: switch to the bottom flank");
+  const r = await call("agent_notes", { game_id: "g1", action: "remove", id });
+  assert.equal(r.notes.length, 2);
+  const g = await call("list_games", {});
+  assert.ok(Array.isArray(g), "array results are unwrapped by the helper; readme rides alongside");
+  assert.ok(Array.isArray(lastReadme));
+  db.game.state.turn = savedTurn;
+  if (savedTurn === undefined) delete db.game.state.turn;
+});
+
+test("pile_in / consolidate apply positions with the 3″ allowance; plain pile_in only sets the allowance", async () => {
+  const savedTurn = db.game.state.turn;
+  db.game.state.turn = { round: 2, active: "p1", first: "p1", phase: "fight" };
+  const grunts = () => db.proposals.at(-1).proposed_state.units.find((u) => u.name === "Grunts");
+  const p = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Grunts", x: 12, y: 30.5 }] });
+  assert.equal(p.error, undefined, p.error);
+  assert.deepEqual([grunts().x, grunts().y], [12, 30.5], "unit position persisted");
+  assert.deepEqual(p.applied, [{ op: "pile_in", unit: "Grunts", moved: 2.06, allowance: 3 }]);
+  const far = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Grunts", x: 14, y: 30 }] });
+  assert.match(far.error, /allowance 3\.00/);
+  const offsets = db.game.state.units[0].models.map((m) => ({ x: m.x, y: m.y }));
+  offsets[0] = { x: -2.9, y: 0 };
+  const c = await call("propose_changes", { game_id: "g1", changes: [{ op: "consolidate", unit: "Grunts", models: offsets }] });
+  assert.equal(c.error, undefined, c.error);
+  assert.deepEqual([grunts().x, grunts().y, grunts().models[0].x], [10, 30, -2.9], "per-model offsets persisted, unit centre kept");
+  assert.equal(c.applied[0].op, "consolidate");
+  assert.ok(c.warnings.some((w) => /^Grunts coherency: Needs 2 neighbour/.test(w)), JSON.stringify(c.warnings));
+  const plain = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Grunts" }] });
+  assert.deepEqual(plain.applied, [{ op: "pile_in", unit: "Grunts", allowance: 3 }]);
+  assert.deepEqual([grunts().x, grunts().y], [10, 30]);
+  const enemy = db.game.state.units[1], enemyX = enemy.x;
+  enemy.x = 17.9; // Riflemen' nearest model 0.04″ beyond the Grunts' after a 1″ pile in
+  const close = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Grunts", x: 11, y: 30 }] });
+  enemy.x = enemyX;
+  assert.equal(close.error, undefined, close.error);
+  assert.equal(grunts().x, 11, "pile in into engagement range persists");
+  assert.ok(!close.warnings.some((w) => /overlaps|engagement/.test(w)), JSON.stringify(close.warnings));
+  const off = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Bosses", x: 5, y: 5 }] });
+  assert.match(off.error, /off-board/);
+  db.game.state.turn = savedTurn;
+  if (savedTurn === undefined) delete db.game.state.turn;
+});
+
+test("a proposal logs the AI's move, rolls, placement and stratagem, marked as the AI's, with its note", async () => {
+  const savedTurn = db.game.state.turn, savedCp = db.game.state.score;
+  db.game.state.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  db.game.state.score = { p1: { cp: 2 }, p2: { cp: 0 } };
+  const r = await call("propose_changes", { game_id: "g1", note: "Grunts forward", changes: [
+    { op: "advance", unit: "Grunts", roll: 3 }, { op: "move", unit: "Grunts", x: 18, y: 30 },
+    { op: "location", unit: "Bosses", action: "drop in", x: 33, y: 48 },
+    { op: "stratagem", side: "p1", name: "Careen", cp: 1, unit: "Grunts" },
+    { op: "phase", to: "next" }, { op: "charge", unit: "Grunts", dice: [2, 5] },
+  ] });
+  assert.equal(r.error, undefined, r.error);
+  const log = db.proposals.at(-1).proposed_state.log;
+  const by = (k) => log.filter((e) => e.kind === k);
+  assert.deepEqual(by("move").map((e) => [e.name, e.distance, e.phase]), [["Grunts", 8, "movement"]]);
+  assert.deepEqual(by("placement").map((e) => [e.name, e.action]), [["Bosses", "drop in"]]);
+  assert.deepEqual(by("stratagem").map((e) => [e.name, e.cpTo]), [["Careen", 1]]);
+  assert.deepEqual(by("charge").map((e) => [e.roll, e.dice, e.target]), [[7, [2, 5], "Riflemen"]]);
+  assert.ok(log.every((e) => e.by === "ai"), JSON.stringify(log.map((e) => [e.kind, e.by])));
+  assert.equal(by("proposal")[0].note.startsWith("Grunts forward"), true);
+  const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "stratagem", side: "p1", name: "Big", cp: 5 }] });
+  assert.match(bad.error, /Not enough CP/);
+  db.game.state.turn = savedTurn; db.game.state.score = savedCp;
+  if (savedTurn === undefined) delete db.game.state.turn;
+  if (savedCp === undefined) delete db.game.state.score;
+});
+
+test("get_unit numbers each model and remove_models takes those numbers", async () => {
+  const u = await call("get_unit", { game_id: "g1", unit: "Riflemen" });
+  assert.equal(u.error, undefined, u.error);
+  assert.equal(u.models.length, 5);
+  assert.match(u.models[3], /^#4 Riflemen model · 2\/2W$/);
+  const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "remove_models", unit: "Riflemen", model_ids: [2, 4] }] });
+  assert.equal(r.error, undefined, r.error);
+  const v = db.proposals.at(-1).proposed_state.units.find((x) => x.name === "Riflemen");
+  assert.deepEqual(v.models.map((m) => m.mid), [1, 3, 5]);
+  const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "remove_models", unit: "Riflemen", model_ids: [9] }] });
+  assert.match(bad.error, /No model #9/);
+});
+
+test("the AI records its own secondary missions, checked against the catalog, and the approval shows them", async () => {
+  const r = await call("propose_changes", { game_id: "g1", changes: [
+    { op: "secondary", side: "p2", name: "overwhelming force", mode: "tactical" }, { op: "secondary", side: "p2", name: "Centre Ground", mode: "fixed" },
+  ] });
+  assert.equal(r.error, undefined, r.error);
+  const st = db.proposals.at(-1).proposed_state;
+  assert.deepEqual(st.score.p2.secondaries.map((c) => [c.name, c.mode]), [["Overwhelming Force", "tactical"], ["Centre Ground", "fixed"]]);
+  assert.deepEqual(st.log.filter((e) => e.kind === "secondary").map((e) => [e.action, e.by]), [["draw", "ai"], ["choose", "ai"]]);
+  const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "secondary", side: "p2", name: "Made Up" }] });
+  assert.match(bad.error, /unknown secondary mission/);
+  const fixed = await call("propose_changes", { game_id: "g1", changes: [{ op: "secondary", side: "p2", name: "Overwhelming Force", mode: "fixed" }] });
+  assert.match(fixed.error, /can't be held as a fixed mission/);
+});
+
+test("commit_move resolves the proposal the player approved or rejected in chat, once, at the revision they saw", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    db.proposals.length = 0; db.rpc.length = 0;
+    const tool = (await (await handler(new Request("https://x", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/list" }) }))).json()).result.tools.find((t) => t.name === "commit_move");
+    assert.deepEqual(tool.inputSchema.required, ["proposal_id", "approved", "expected_revision"]);
+    assert.match(tool.description, /ONLY after the player explicitly says approve or reject/);
+    const init = await (await handler(new Request("https://x", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "initialize" }) }))).json();
+    assert.match(init.result.instructions, /never from silence/);
+
+    // Approve: committed at the next revision, marked as resolved in chat, with the proposal's log entry marked too.
+    const a = await call("propose_changes", { game_id: "g1", note: "Grunts up", changes: [{ op: "move", unit: "Grunts", x: 12, y: 30 }] });
+    assert.equal(a.error, undefined, a.error);
+    const missing = await call("commit_move", { proposal_id: a.proposal_id, approved: true });
+    assert.match(missing.error, /expected_revision required/);
+    const ok1 = await call("commit_move", { proposal_id: a.proposal_id, approved: true, expected_revision: 5 });
+    assert.equal(ok1.error, undefined, ok1.error);
+    assert.deepEqual([ok1.status, ok1.committed, ok1.revision, ok1.resolved_via, ok1.already_resolved], ["accepted", true, 6, "chat", false]);
+    assert.deepEqual(db.rpc.at(-1), { p_proposal: a.proposal_id, p_approved: true, p_expected_revision: 5, p_via: "chat" });
+    assert.equal(db.game.state.units[0].x, 12);
+    const entry = db.game.state.log.find((e) => e.kind === "proposal");
+    assert.equal(entry.via, "chat");
+    assert.match((await import("../js/engine.js")).entryText(entry, db.game.state), /^AI proposal approved in chat: Grunts up/);
+
+    // The same approval again returns the earlier outcome and changes nothing; rejecting it now is refused.
+    const again = await call("commit_move", { proposal_id: a.proposal_id, approved: true, expected_revision: 6 });
+    assert.deepEqual([again.status, again.revision, again.already_resolved], ["accepted", 6, true]);
+    assert.equal(db.game.revision, 6);
+    const flip = await call("commit_move", { proposal_id: a.proposal_id, approved: false, expected_revision: 6 });
+    assert.match(flip.error, /already accepted, so it cannot be rejected/);
+
+    // Reject: nothing changes on the table; a second rejection is a no-op, approving it afterwards is refused.
+    const b = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 14, y: 30 }] });
+    const rej = await call("commit_move", { proposal_id: b.proposal_id, approved: false, expected_revision: 6 });
+    assert.deepEqual([rej.status, rej.committed, rej.revision, rej.already_resolved], ["rejected", false, 6, false]);
+    assert.equal(db.game.state.units[0].x, 12);
+    assert.equal((await call("commit_move", { proposal_id: b.proposal_id, approved: false, expected_revision: 6 })).already_resolved, true);
+    assert.match((await call("commit_move", { proposal_id: b.proposal_id, approved: true, expected_revision: 6 })).error, /already rejected, so it cannot be accepted/);
+
+    // Stale: the AI's revision is not the game's, or the proposal was made before the latest revision.
+    const c = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 13, y: 30 }] });
+    assert.match((await call("commit_move", { proposal_id: c.proposal_id, approved: true, expected_revision: 5 })).error, /Stale: the game is at revision 6, not 5/);
+    db.game.revision = 7; // the player saved a change in the app
+    assert.match((await call("commit_move", { proposal_id: c.proposal_id, approved: true, expected_revision: 7 })).error, /Stale proposal: made at revision 6.*Propose again/);
+    assert.equal(db.proposals.find((x) => x.id === c.proposal_id).status, "pending");
+    assert.equal(db.game.state.units[0].x, 12);
+
+    // Someone else's proposal, or one that does not exist, is not found; approved must be a boolean.
+    db.proposals.push({ id: "other", game_id: "g1", proposed_by: "u2", status: "pending", based_on_revision: 7, proposed_state: structuredClone(db.game.state) });
+    assert.match((await call("commit_move", { proposal_id: "other", approved: true, expected_revision: 7 })).error, /Proposal not found/);
+    assert.match((await call("commit_move", { proposal_id: "nope", approved: false, expected_revision: 7 })).error, /Proposal not found/);
+    assert.match((await call("commit_move", { proposal_id: c.proposal_id, approved: "yes", expected_revision: 7 })).error, /approved must be true/);
+  } finally { db.game = saved; db.proposals.length = 0; }
+});
+
+test("AI damage marks models slain; remove_slain removes them", async () => {
+  const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "damage", unit: "Riflemen", wounds: 2, damage: 2 }, { op: "remove_slain", unit: "Riflemen" }] });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(r.applied[0].slain, 2); assert.equal(r.applied[0].removed, 0);
+  assert.equal(r.applied[1].removed, 2);
+  const kept = await call("propose_changes", { game_id: "g1", changes: [{ op: "damage", unit: "Riflemen", wounds: 1, damage: 2 }] });
+  const v = db.proposals.at(-1).proposed_state.units.find((x) => x.name === "Riflemen");
+  assert.deepEqual([v.models.length, v.models.filter((m) => m.slain).length], [5, 1], "marked, still on the table");
+});
+
+test("find_targets lists the rules that change the unit's attacks now, applied or 'if' reminders", async () => {
+  const sheets = db.datasheets, turn = db.game.state.turn;
+  const sheet = { edition: 11, faction: "marauders", faction_keywords: ["MARAUDERS"], slug: "Grunts", name: "Grunts", ranged: [{ name: "Sidearm", range: '12"' }], melee: [], keywords: ["INFANTRY"], abilities: [] };
+  db.datasheets = [sheet];
+  sheet.abilities = [{ name: "Rolling Armory", summary: "In your Shooting phase, this unit's ranged attacks can re-roll hit rolls of 1." },
+    { name: "Scrapper Riggers", summary: "While this unit is within range of an objective marker you control, its ranged attacks get +1 to hit." }];
+  db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "shooting", started: true };
+  try {
+    const t = await call("find_targets", { game_id: "g1", unit: "Grunts" });
+    const ma = t.attack_rules.find((r) => r.rule === "Rolling Armory");
+    assert.deepEqual([ma.step, ma.effect, ma.applies], ["hit", "re-roll hit rolls of 1", true], JSON.stringify(t.attack_rules));
+    assert.match(t.attack_rules.find((r) => r.rule === "Scrapper Riggers").applies, /^if .*objective marker/);
+  } finally { db.datasheets = sheets; db.game.state.turn = turn; }
+});
+
+test("get_events_since gives an attack's dice and steps, also when it did no damage", async () => {
+  const saved = structuredClone(db.game), events = db.events;
+  const prior = structuredClone(db.game.state), next = structuredClone(db.game.state);
+  next.log = [...(next.log || []), { kind: "attack", seq: 999, attacker: 2, target: 1, weapon: "Service rifle", attacks: 2, hitNeed: 3, hits: [1, 2], hitRe: [[0, 1]], hitCount: 0, damage: [], mortal: 0, slain: 0 }];
+  db.game.revision = 6;
+  db.events = [{ revision: 6, action: "damage", created_at: "2026-11-30T00:00:00Z", prior_state: prior, next_state: next }];
+  try {
+    const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
+    const line = e.events[0].log.find((l) => l.includes("Service rifle"));
+    assert.match(line, /hit 3\+ \[1→1, 2\] = 0 hits; no damage/, JSON.stringify(e.events[0]));
+  } finally { db.game = saved; db.events = events; }
+});
+
+test("AI tools take p1/p2 only, refuse games saved by an older version, and save version 2", async () => {
+  const bad = await call("get_turn_brief", { game_id: "g1", side: "marauder" });
+  assert.match(bad.error || "", /side must be p1 or p2/);
+  const saved = db.game;
+  try {
+    db.game = { ...structuredClone(saved), state: { ...structuredClone(saved.state), version: 1 } };
+    const old = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.match(old.error || "", /older version of the app/);
+  } finally { db.game = saved; }
+  const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }] });
+  assert.equal(r.status, "pending", JSON.stringify(r));
+  assert.equal(db.proposals.at(-1).proposed_state.version, 2);
+  db.proposals.length = 0;
+});
+
+test("a proposal change with an old side name gets the p1/p2 message, not a TypeError", async () => {
+  const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "stratagem", side: "red", name: "X", cp: 1 }] });
+  assert.match(r.error || JSON.stringify(r), /side must be p1 or p2/);
+  db.proposals.length = 0;
+});

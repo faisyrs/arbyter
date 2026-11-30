@@ -1,0 +1,99 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../js/engine.js";
+
+/* ---------- rules that change an attack: named, with the step they change, checked against the situation ---------- */
+const gunwagonSheet = { abilities: [
+  { kind: "damaged", name: "Damaged 6", summary: "While this model has 6 or fewer wounds remaining, its attacks get -1 to hit rolls." },
+  { kind: "datasheet", name: "Rolling Armory", summary: "In your Shooting phase, this unit's ranged attacks can re-roll hit rolls of 1." }] };
+const wagon = (wounds) => ({ id: 1, name: "Gun Truck 1", side: "p1", models: [{ mid: 1, wounds }], effects: [] });
+const lobber = { name: "Lobber", kw: [] };
+
+test("attackConditions: a rule whose stated conditions hold is applied, named on the step it changes", () => {
+  const c = E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: gunwagonSheet, target: { name: "Scouts" }, turn: { phase: "shooting", active: "p1" } });
+  const ma = c.find((x) => x.source === "Rolling Armory");
+  assert.equal(ma.on, true, "your Shooting phase, ranged attack: nothing left to check");
+  assert.equal(ma.step, "hit");
+  assert.equal(ma.summary, gunwagonSheet.abilities[1].summary);
+  assert.equal(ma.when, null);
+  assert.equal(E.conditionEffects(c).rerollHit, "ones");
+  assert.equal(c.find((x) => x.source === "Damaged 6"), undefined, "16 wounds left: not damaged");
+});
+
+test("attackConditions: a rule for another phase, or for melee attacks, is left out", () => {
+  const fight = E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: gunwagonSheet, target: {}, melee: true, turn: { phase: "fight", active: "p1" } });
+  assert.equal(fight.find((x) => x.source === "Rolling Armory"), undefined);
+  const theirs = E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: gunwagonSheet, target: {}, turn: { phase: "shooting", active: "p2" } });
+  assert.equal(theirs.find((x) => x.source === "Rolling Armory"), undefined, "not your Shooting phase");
+});
+
+test("attackConditions: a Damaged unit gets its to-hit penalty on the hit step", () => {
+  const c = E.attackConditions({ weapon: lobber, attacker: wagon(5), attackerSheet: gunwagonSheet, target: {}, turn: { phase: "shooting", active: "p1" } });
+  const d = c.find((x) => x.source === "Damaged 6");
+  assert.deepEqual([d.on, d.step, d.effect.hit], [true, "hit", -1]);
+  assert.equal(E.conditionEffects(c).hit, -1);
+});
+
+test("attackConditions: a condition the engine can't check is an 'if' reminder, not applied", () => {
+  const sheet = { abilities: [{ name: "Scrapper Riggers", summary: "While this unit is within range of an objective marker you control, its ranged attacks can re-roll hit rolls of 1." }] };
+  const c = E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: sheet, target: {}, turn: { phase: "shooting", active: "p1" } });
+  const r = c.find((x) => x.source === "Scrapper Riggers");
+  assert.equal(r.on, false);
+  assert.match(r.when, /objective marker/);
+  assert.match(r.label, /^Scrapper Riggers: re-roll hit rolls of 1/);
+});
+
+test("attackConditions: a leader's ability applies to the unit it leads; half range and target keywords are checked", () => {
+  const leader = { name: "Big Boss", abilities: [{ name: "Might is Right", summary: "While this model is leading a unit, each time a model in that unit makes a melee attack, add 1 to the hit roll." }] };
+  const c = E.attackConditions({ weapon: { name: "Cleaver", kw: [] }, attacker: wagon(16), target: {}, melee: true, groupSheets: [{ sheet: leader, leading: true }], turn: { phase: "fight", active: "p2" } });
+  const m = c.find((x) => x.source === "Might is Right");
+  assert.deepEqual([m.on, m.effect.hit], [true, 1]);
+  const half = { abilities: [{ name: "Rattle", summary: "Ranged attacks made within half range get +1 to wound." }] };
+  assert.equal(E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: half, target: {}, halfRange: true }).find((x) => x.source === "Rattle").on, true);
+  assert.equal(E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: half, target: {}, halfRange: false }).find((x) => x.source === "Rattle"), undefined);
+  assert.equal(E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: half, target: {} }).find((x) => x.source === "Rattle").on, false, "half range unknown: a reminder");
+  const anti = { abilities: [{ name: "Tank Hunters", summary: "Each time this unit makes an attack that targets a VEHICLE unit, re-roll a wound roll of 1." }] };
+  const vs = (kw) => E.attackConditions({ weapon: lobber, attacker: wagon(16), attackerSheet: anti, target: { keywords: kw } }).find((x) => x.source === "Tank Hunters");
+  assert.equal(vs(["VEHICLE"]).on, true);
+  assert.equal(vs(["INFANTRY"]), undefined);
+});
+
+test("attackConditions: a stratagem used on the unit this phase is listed with its effect", () => {
+  const c = E.attackConditions({ weapon: lobber, attacker: wagon(16), target: {}, turn: { phase: "shooting", active: "p1" },
+    stratagems: [{ name: "Careen", summary: "Until the end of the phase, each time this unit makes an attack, add 1 to the hit roll." }] });
+  const s = c.find((x) => x.source === "Careen");
+  assert.deepEqual([s.on, s.step, s.kind], [true, "hit", "stratagem"]);
+});
+
+test("stratagemsUsedOn: the stratagems used on a unit in the current phase, with their text", () => {
+  const s = { turn: { round: 2, active: "p1", phase: "shooting", started: true }, units: [], score: { p1: { cp: 3, cpByRound: {} }, p2: { cp: 0, cpByRound: {} } } };
+  E.useStratagem(s, "p1", { name: "Careen", cp: 1 }, { id: 1, name: "Gun Truck 1" });
+  E.useStratagem(s, "p1", { name: "Other", cp: 1 }, { id: 2, name: "Grunts" });
+  s.turn.phase = "fight"; E.useStratagem(s, "p1", { name: "Later", cp: 1 }, { id: 1, name: "Gun Truck 1" }); s.turn.phase = "shooting";
+  const cat = [{ name: "Careen", summary: "Add 1 to the hit roll." }];
+  assert.deepEqual(E.stratagemsUsedOn(s, [1], cat), [{ name: "Careen", summary: "Add 1 to the hit roll." }]);
+});
+
+/* ---------- every roll logged with its context ---------- */
+const feed = { units: [{ id: 1, name: "Big Guns", side: "p1" }, { id: 2, name: "Gunskiff 1", side: "p2" }] };
+test("entryText: an attack reads with every step's target, dice and result", () => {
+  const e = { kind: "attack", attacker: 1, target: 2, weapon: "Zap Gun", attacks: 2, hitNeed: 4, hits: [4, 6], hitCount: 4, hitExtra: 2,
+    woundNeed: 5, wounds: [6, 2, 5, 3], woundCount: 0, dev: 2, saves: null, failed: 0, damage: [], mortal: 8, slain: 1 };
+  assert.equal(E.entryText(e, feed), "Big Guns · Zap Gun → Gunskiff 1: hit 4+ [4, 6] = 4 hits (2 extra); wound 5+ [6, 2, 5, 3] = 0 wounds, 2 as mortal wounds; 8 mortal; 1 slain");
+});
+test("entryText: an attack that does nothing is still a full line; re-rolled dice show before and after", () => {
+  const e = { kind: "attack", attacker: 1, target: 2, weapon: "Lobber", attacks: 3, hitNeed: 5, hits: [5, 2, 6], hitRe: [[0, 1]], hitCount: 2,
+    woundNeed: 4, wounds: [4, 1], woundRe: [], woundCount: 1, saveNeed: 3, saves: [5], failed: 0, damage: [], mortal: 0, slain: 0 };
+  assert.equal(E.entryText(e, feed), "Big Guns · Lobber → Gunskiff 1: hit 5+ [1→5, 2, 6] = 2 hits; wound 4+ [4, 1] = 1 wounds; save 3+ [5] = 0 failed; no damage");
+});
+test("entryText: damage dice, ignored wounds and automatic hits", () => {
+  const e = { kind: "attack", attacker: 1, target: 2, weapon: "Flamer", autoHit: true, attacks: 4, hitCount: 4, woundNeed: 3, wounds: [3, 4, 5, 6], woundCount: 4,
+    saveNeed: 7, saves: null, failed: 4, dmgDice: [2, 1, 3, 1], ignoreOn: 6, ignoreDice: [6, 2, 1], damage: [1, 1, 3, 1], mortal: 0, slain: 2 };
+  assert.equal(E.entryText(e, feed), "Big Guns · Flamer → Gunskiff 1: automatic, 4 hits; wound 3+ [3, 4, 5, 6] = 4 wounds; no save, 4 failed; damage [2, 1, 3, 1]; Ignore wounds 6+ [6, 2, 1]; 6 damage; 2 slain");
+});
+test("entryText: plain dice and nerve tests", () => {
+  assert.equal(E.entryText({ kind: "dice", dice: [3, 5] }, feed), "Dice: 3 + 5 = 8");
+  assert.equal(E.entryText({ kind: "dice", dice: [4], d3: true }, feed), "Dice: D3 = 2");
+  assert.equal(E.entryText({ kind: "dice", dice: [1, 4, 6], need: 4 }, feed), "Dice: 3 rolled, 4+ [1, 4, 6] = 2 successes");
+  assert.equal(E.entryText({ kind: "nerve", name: "Grunts", dice: [2, 3], ld: 7, passed: false }, feed), "Grunts nerve test 2 + 3 = 5 vs Ld 7+: shaken");
+});

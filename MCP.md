@@ -1,0 +1,206 @@
+# Battlefield MCP
+
+Connector URL (OAuth, works with Claude and ChatGPT): `https://grimdarkbattles.netlify.app/mcp`. Sign-in uses Supabase Auth's OAuth 2.1 server with dynamic client registration; you approve each assistant on `/oauth/consent`, and each gets its own session.
+
+Source: `supabase/functions/battlefield-mcp/server.ts` plus the shared engine `js/engine.js`.
+`npm run build:mcp` copies the engine next to the server and bundles both into `dist/battlefield-mcp.js`, which the tests run
+is committed. The edge function entrypoint `index.ts` just imports that bundle from jsDelivr at a pinned commit
+(the Supabase bundler only fetches from public CDNs, not netlify.app).
+
+Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edge function `battlefield-mcp` with only `index.ts`
+(verify_jwt on) → commit the pin. The bundle is fetched and frozen into the function at deploy time.
+
+## Playing against an AI opponent
+
+1. `get_turn_brief(game_id, side)` — one compact call per phase: turn, VP/CP, both armies, objective control, threats, pending proposals.
+2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
+   `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).
+3. Stage everything for the phase in one `propose_changes` call (move, advance, charge, pile_in, consolidate, location, deploy, damage, remove_models, destroy, effect, score, phase, set, stratagem).
+   A new proposal replaces the AI's earlier pending ones (they are marked withdrawn), so to revise a proposal, propose
+   again; pass `keep_pending: true` to leave them standing. `withdraw_proposal` cancels one, or all, without proposing.
+   Deploying, arriving or going into reserves takes a unit's attached leaders and support characters along: they are
+   placed side by side to the unit's left and checked like the unit.
+   During deployment a `move` repositions a unit with no movement budget; it is checked instead for its deployment zone,
+   more than 8″ from enemy models, overlaps and coherency (warnings).
+   Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules). Hard errors reject the batch; warnings are returned.
+   `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in
+   the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.
+   `charge` takes `roll` or the two `dice`, and an optional declared `target` (default: the nearest enemy). `stratagem` takes `side`, `name`,
+   `cp` and an optional `unit`; it spends the CP (rejected when the side has too few) and logs the use.
+   `secondary` records the side's own secondary mission cards: `name` (as `list_secondary_missions` gives it) with `mode`
+   `tactical` or `fixed` draws or chooses a card (fixed only where the catalog allows), `done` marks it achieved or not, `discard`
+   discards it (it stays listed) or takes the discard back, and `remove` puts back a card picked by mistake. The approval panel lists the side's cards, and the log records each draw, completion and discard.
+   `damage` marks models brought to 0 wounds as slain (they stay, crossed out, and take no more damage) because a unit's
+   attacks resolve together; `remove_slain` (`unit`, or `side`) removes them at the end of the attacking unit's activation,
+   unless they fight on death. `remove_now: true` removes at once. Changing phase removes any left. The player can edit a
+   proposal before accepting it; its `proposal` log entry then has `modified: true`.
+   `remove_models` takes `model_ids`: the models' numbers as `get_unit` lists them (`#3 Gunner Grunt (Heavy gun) · 1/1W`).
+   Every model keeps its number (`mid`) for the whole game; numbers are never reused. `count` (from the back) and `indexes` still work.
+4. The player approves or rejects in the app (top-bar Approve/Reject), or says so to the AI by voice or chat while looking at
+   the preview. `get_events_since(game_id, since_revision, wait_seconds=25)` long-polls so the AI sees approvals, the player's
+   moves, casualties, phase changes and chat without being told; its `proposals` list says how each was resolved
+   (`resolved_via`: `app` or `chat`).
+5. `send_message` posts to the table chat.
+
+All writes go through RLS as the signed-in player.
+
+### Resolving a proposal in chat
+`commit_move(proposal_id, approved, expected_revision)` resolves the AI's pending proposal the way the player said:
+`approved: true` commits it, `approved: false` rejects it. The AI calls it only after the player has explicitly said
+approve or reject for that proposal in the conversation, never from silence; the tool description and the server
+instructions say so. `expected_revision` is the game revision the AI believes is current (the proposal's
+`based_on_revision`, or `revision` from `get_events_since` / `get_turn_brief`). It returns `status` (`accepted` or
+`rejected`), `committed`, `revision` (the game revision the resolution left), `resolved_via: "chat"` and `already_resolved`.
+
+The database function `tabletop_resolve_proposal(p_proposal, p_approved, p_expected_revision, p_via)` does the work in one
+transaction, for both the app (`p_via` defaults to `app`, no expected revision) and the AI (`chat`):
+- Only the caller's own proposals resolve; any other id is `Proposal not found`.
+- Resolving a proposal again the way it was resolved returns the earlier outcome with `already_resolved: true` and changes
+  nothing. Resolving it the other way, or resolving a withdrawn proposal, is refused (`Proposal already accepted, so it
+  cannot be rejected`).
+- With an expected revision, resolving is refused when the game is at another revision (`Stale: the game is at revision 8,
+  not 7 ...`: check `get_events_since` and ask the player again), and approving is refused when the proposal was made at an
+  older revision (`Stale proposal: made at revision 6 ... Propose again`). Rejecting a proposal made earlier is allowed. In
+  the app, an approval of an older proposal is first re-applied onto the current game (`rebaseStaleProposal`); without that
+  it fails with a revision conflict.
+- Each resolved proposal records `resolved_via` (`app` or `chat`), `resolved_at` and `resolved_revision`. An approval also
+  marks the proposal's `proposal` log entry with `via`.
+
+## Other tools
+`list_games`, `get_battlefield` (full state, large), `get_unit`, `propose_move`, `propose_location`, `propose_deployment`, `withdraw_proposal`, `create_game`,
+`list_maps`, `get_map`, `get_mission_reference`, `get_mission_matchup`, `get_mission_rules`, `list_secondary_missions`, `search_datasheets`, `check_coherency`.
+
+## Model footprints
+Every model stands on a base (round, or oval: width x length) or is a hull (width x length, or a polygon outline). Sizes
+come only from the datasheet's base text in the datasheets table: "32mm", "90 x 52mm", "60mm flying", "32mm (Boss 40mm)"
+for a model kind with its own base, or "hull 150 x 90mm" (width across x length front to back) for a model measured to its
+hull. A hull recorded with no size ("model") is unknown. A size the player
+sets on a unit in the app is kept over the datasheet's. A model with no size on record is "size unknown": `get_unit` shows
+`footprint: {unknown: true}`, and the board draws it, and distances treat it, as a 1″ hexagon until a size is set. Units carry the result as
+`footprint: {kind: "base"|"hull", w, l}` in mm (models of a kind with their own base carry their own).
+
+## Line of sight (2D, 11th)
+Sight lines run from any point of a model's base/hull outline to any point of the target's. A line is blocked by a terrain area
+only if it passes through it (enters from outside and leaves again); lines into or out of an area are clear. Solid obstacles
+block any line touching them. A terrain area made of several pieces (a logical group / MultiPolygon) is one area: a line
+that starts or ends inside any piece is clear; one that starts and ends outside all pieces but crosses any piece is blocked.
+Visibility is per model: `find_targets` / `check_visibility` report how many attacking models
+can fire, how many can fire each weapon (visible + in range), and how many only see target models in cover.
+The app's Sight toggle shades the union of ray fans cast from points on the unit's outlines (`sightFans`).
+
+## Rules that change an attack
+`E.attackConditions` lists every rule that changes one attack, each with the step it changes (hit, wound, save), its
+one-line text and its source: weapon abilities (each keyword the content maps to an engine effect: extra hits or auto-wounds on critical hits,
+critical wounds as mortal wounds, wound re-rolls, stationary and charge bonuses, critical wounds against a keyword,
+no cover), effects with modifiers on either unit, the target's hard-to-hit ability, Damaged N (its penalty at N or fewer wounds left),
+and rules read from text: the attacker's abilities, its attached units' (a leader's while it leads), army and detachment
+rules, stratagems used on the unit this phase (`E.stratagemsUsedOn`), and the target's abilities. `E.ruleCondition`
+checks what a rule's wording asks for: phase and whose turn, ranged or melee, leading, half range, target keywords,
+stationary/advanced/charged effects. A rule whose checked clauses fail is left out; one with a clause the engine can't
+check is listed as an "if ..." reminder, not applied. The app's attack card shows them on the step they change and
+highlights a re-roll a rule already gives. `find_targets` returns the same list for the unit's ranged attacks as
+`attack_rules`: `{rule, kind, step, effect, applies: true | "if ..."}`.
+
+## Rolls in the log
+Every roll the app knows the purpose of is a log entry, so `get_events_since` (which describes each revision's entries with
+`E.entryText`) shows the dice. An `attack` entry keeps each step's target number, dice and result, re-rolled dice as
+`[index, original]` pairs (`hitRe`, `woundRe`), damage and ignore-wounds dice, and is written even when the attack does no
+damage; it reads like `Field Guns · Zap Cannon → Gunskiff 1: hit 4+ [1→4, 6] = 3 hits (1 extra); wound 5+
+[6, 2, 5] = 0 wounds, 2 as mortal wounds; 8 mortal; 1 slain`. `advance` and `charge` entries carry their dice, `nerve` its
+2D6 against Leadership, and `dice` holds dice rolled with no known purpose (the D6 / 2D6 / D3 buttons, or a batch against
+a target number). A `dice` entry does not save on its own; it goes with the next save.
+
+## Players, saved games and the vocabulary
+Players are `p1` and `p2`; each is named after its imported army list (`E.sideName`), and every tool's `side` takes
+`p1` or `p2`. A saved game carries `version: 2`; an older one is refused with a message. The engine knows neutral effect
+ids (`EFFECTS` in `js/ruleset.js`) and neutral mechanic names (`LABELS`); the rules document's `vocabulary` section maps
+the content's keyword names to those effects and supplies display labels, faction keys and keywords, datasheet aliases
+and extra tagger phrases. Each tool call sets it with `E.setVocabulary`; without one, keywords are inert.
+
+## Rules index and pop-ups
+The `content_documents` table's `rules` document (army rules, detachment rules, core + weapon ability glossary) and its
+`abilities` document (every unit ability restated with all numbers, distances and conditions) feed one index. Both are read
+from the database for the signed-in player; when either is missing, tools answer without those rules. `E.tagRule` derives searchable tags from each rule's text:
+events (advance, fall_back, normal_move, ingress, disembark, select_to_shoot, targeted, charge, select_to_fight, pile_in,
+consolidate, nerve_test, command_phase, destroyed, objective…), conditions (shaken, below_half,
+on_objective, engaged, charged, in_cover, aura, vs_monster_vehicle…), affects (hit, wound, ap, damage, attacks, save, reroll,
+move, oc, cover…), phases and turn. Explicit tags in data are merged, so new rules need no special cases.
+`E.rulesForUnit` gathers a unit's rules (its and attached units' abilities, weapon abilities from its weapons, army rules,
+detachment rule, usable stratagems); `E.queryRules` filters them. The app emits an event for each action (Advance, Fall back,
+a drag move, Charge, Pile in, Consolidate, nerve test, targeting, arriving/disembarking, taking damage, Command phase start)
+and shows matching rule names as chips at the top of the board; tap one for the text; any board tap dismisses them.
+MCP: `search_rules`.
+
+## Readme and agent notes
+Every tool result carries `readme`: a few short lines built by `E.buildReadme` — game status from the agent's side (round,
+whose turn, phase), the agent's own matching notes (📌), guidance for the phase (yours / opponent's) and the usual next
+step after that tool. Array results are wrapped as `{ items, readme }`.
+`agent_notes` (list | add | update | remove | clear) keeps per-game notes in `tabletop_agent_notes` (owner-only RLS). A note is
+scoped by phases, tools (names or groups: move, shoot, plan, rules), units and turns (yours | opponents); empty = always.
+Notes don't touch game state and need no approval.
+
+## Army lists
+Paste the official app's text export (Army button). `E.parseArmyList` keeps the text verbatim and parses header, detachments,
+attached units (role/group), warlord, enhancements and model groups; `E.inferLoadout` assigns gear per model; `E.rosterPlan` /
+`E.applyRoster` link to game units and store `state.rosters[side] = { raw, …, units }`. Each model gets `gear` (export names)
+and `kind`; `E.modelCarries` / `E.equippedProfiles` resolve them to datasheet profiles. MCP: `get_roster`, `get_unit` (loadout).
+
+## Stratagems
+Catalog: the `stratagems` table (core + each army's detachments), deployed from the private content source. Each row has phases, turn (`yours`/`opponents`/`either`, from the owner's view), keyword targeting
+(`target_any` groups, `A+B` = both; `target_none`), short paraphrased WHEN/TARGET/effect and judgement-call tags
+(`offensive`/`defensive`/`utility`). Detachment per army is saved in the game setup as `orkDetachment` / `daDetachment`.
+
+## State model (v2)
+Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}`, `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,
+`log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),
+`locationState: destroyed`, `datasheet`, `keywords`, `oc`, `loadout`.
+
+Every save is a revision in `tabletop_events` (`prior_state`, `next_state`, `action`). Nothing is deleted: undo saves
+an earlier state again as a revision with action `undo`, and redo re-applies an undone one with action `redo`.
+`E.savedHistory` works out which revisions are still in effect. `get_events_since` reports undo and redo revisions
+with their action and changes like any other revision, plus a `note` saying a change was taken back or re-applied, and
+`log`: the log entries that revision added, as text.
+
+### Model stats
+A model's stats, keywords and weapons are looked up through its unit's datasheet and the model's kind (the "Boss"
+line of Grunts), never copied into the game: `E.useDatasheets(catalog)` once, then `E.modelView(unit, model)` (datasheet line
+plus current wounds, effects and position), `E.maxWounds`, and `E.groupModels(state, unit)` for a unit with its attached
+characters, each model with its own datasheet. The game keeps current state and values set by hand (`unit.override`,
+e.g. `{W: 4}`). `get_unit` returns `stats` per model kind. Cover eligibility is decided per target model from its own keywords.
+
+### The log
+`state.log` (last 300 entries) is written by the engine, so app and AI changes log alike. Every entry has `round`, `side`,
+`phase` (when it happened) and `seq` (numbered per game, so the entries one revision added can be found with `E.revisionEntries`).
+Kinds:
+- `move`: one per unit per phase and kind of move (`mode`: `move`, `charge`, `pile_in`, `consolidate`), with `from`, `to` (x, y,
+  angle) and `distance` (furthest model). Updated in place by later saves in the same phase, never duplicated; it goes away if the
+  unit ends where it started. Moves are recorded at each save and before a phase change resets origins. None before the game starts.
+- `advance` (`dice`, `allowance`) and `charge` (`dice`, `roll`, `allowance`, `target`, `distance`, `reachable`). A charge
+  succeeds when the roll exceeds the straight-line distance between the closest models, ignoring terrain, and at least one
+  model can make a legal move that ends within engagement range (2″) of the target. `reachable` checks the first
+  condition only; whether a legal path exists is up to the player.
+- `placement`: a change of location since the last save (`action`: deploy, reserves, embark (with `transport`), disembark,
+  drop in, quick arrival, deploy reserves, undeploy), with the position when it lands on the table. During deployment the
+  entry follows the unit to its final spot.
+- `stratagem`: `side`, `name`, `cp`, `unit`/`unitName`, `cpFrom`, `cpTo`.
+- `casualties` lists the removed models by number, kind and gear (`models`).
+- `attack`, `damage`, `destroyed`, `revive`, `restored`, `effect`, `phase`, `phase_set`, `score`,
+  `deployment_start`, `deployment_end`.
+- `proposal`: added to an AI proposal with its note. Every entry the proposal added carries `by: "ai"`. When the proposal
+  is approved, the entry gains `via` (`app` or `chat`, where it was approved); its text reads "AI proposal approved in chat"
+  for a chat approval.
+
+An entry the player recorded afterwards for an earlier moment (VP scored at the end of the opponent's turn, say) has that
+moment's `round`/`side`/`phase` and `late`: the turn it was actually added in. It is appended, not inserted; history isn't rewritten.
+
+Undo needs no entry: the undo revision's state, and so its log, is the earlier one.
+
+### Branches and replay
+A branch is a new game made by `tabletop_branch(game, revision, name)` from the state saved at that revision (0: the state before
+the first save). It records `parent_game_id` and `parent_revision`, and its history starts there. The app's replay viewer steps
+through a game's effective history (undone revisions left out; a branch first shows its parent's history up to the branch point),
+captions each step from the log entries it added (`E.stepCaption`), and offers bookmarks (`E.replayBookmarks`): armies entered,
+deployment done, and the start of each player turn. The viewer never changes the game; "Branch from here" creates a branch.
+
+## Tests
+`npm test` — engine unit tests and an MCP handler harness with a stubbed database.

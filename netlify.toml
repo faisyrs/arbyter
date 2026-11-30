@@ -1,0 +1,42 @@
+[build]
+  publish = "."
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+# MCP: resource metadata and gateway (sign-in is Supabase Auth's OAuth 2.1 server)
+# Authorization server: Supabase Auth's OAuth 2.1 server (each MCP connection gets its own session).
+[[redirects]]
+  from = "/.well-known/oauth-authorization-server"
+  to = "https://mvkqwisscspojgsgddgj.supabase.co/.well-known/oauth-authorization-server/auth/v1"
+  status = 200
+  force = true
+
+# Consent page Supabase sends users to (Site URL + authorization path /oauth/consent?authorization_id=...).
+[[redirects]]
+  from = "/oauth/consent"
+  to = "/oauth-consent.html"
+  status = 200
+  force = true
+  query = {authorization_id = ":authorization_id"}
+
+[[redirects]]
+  from = "/.well-known/oauth-protected-resource/mcp"
+  to = "https://mvkqwisscspojgsgddgj.supabase.co/functions/v1/battlefield-oauth/resource"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/.well-known/oauth-protected-resource"
+  to = "https://mvkqwisscspojgsgddgj.supabase.co/functions/v1/battlefield-oauth/resource"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/mcp"
+  to = "https://mvkqwisscspojgsgddgj.supabase.co/functions/v1/battlefield-oauth/mcp"
+  status = 200
+  force = true

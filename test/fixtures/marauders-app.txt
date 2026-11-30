@@ -1,0 +1,130 @@
+Meta Marauders (2000 points)
+
+Marauders
+Test Convoy, Skyriders and Test Swarm (3 Detachment Points)
+Take and Hold
+Strike Force (2000 points)
+
+Attached Units
+Attached Unit 1
+
+Tinker (55 points)
+• Attached as: Support (Character)
+  • 1x Custom Heavy Sidearm
+    1x Tinker's Tools
+
+Field Guns (165 points)
+• Attached as: Bodyguard
+  • 3x Field Guns
+    • 3x Rusty Knives
+      3x Smasher Gun
+
+Attached Unit 2
+
+Tinker (55 points)
+• Attached as: Support (Character)
+  • 1x Custom Heavy Sidearm
+    1x Tinker's Tools
+
+Field Guns (165 points)
+• Attached as: Bodyguard
+  • 3x Field Guns
+    • 3x Rusty Knives
+      3x Smasher Gun
+
+
+CHARACTERS
+
+Big Boss Battle Rig (160 points)
+  • 1x Blast Cannon
+    1x Multi-launcher
+    1x Stompy Feet
+
+Warchief Grimtusk (290 points)
+  • Warlord
+  • 1x Iron Headbutt
+    1x Great Claw
+    1x Mighty Roar
+
+
+BATTLELINE
+
+Grunts (195 points)
+  • Enhancement: Hardened (Upgrade)
+  • 18x Grunt
+    • 2x Big Rifle
+      2x Flamer
+      18x Cleaver
+      2x Rocket Tube
+      12x Rifle
+      18x Sidearm
+  • 2x Boss
+    • 2x Combi-flamer
+      2x Power Claw
+
+Grunts (85 points)
+  • 9x Grunt
+    • 1x Big Rifle
+      1x Flamer
+      9x Cleaver
+      1x Rocket Tube
+      6x Rifle
+      9x Sidearm
+  • 1x Boss
+    • 1x Combi-flamer
+      1x Power Claw
+
+
+OTHER DATASHEETS
+
+Breachers (120 points)
+  • 5x Breacher
+    • 1x Knuckle Busters
+      3x Smash Hammer
+      1x Tank Hammer
+  • 1x Boss
+    • 1x Cleaver
+      1x Rocket Pistol
+      1x Smash Hammer
+
+Gyrocopters (85 points)
+  • 3x Gyrocopter
+    • 3x Cleaver
+      1x Custom Heavy Blaster
+      2x Rocket Tube
+      3x Sidearm
+      3x Spinning Blades
+
+Scrappers (45 points)
+  • 10x Scrappers
+    • 10x Scrap Pistol
+      10x Rusty Knives
+
+Scrappers (45 points)
+  • 10x Scrappers
+    • 10x Scrap Pistol
+      10x Rusty Knives
+
+Gun Truck (160 points)
+  • 4x Big Rifle
+    1x Crushing Bulk
+    1x Grabbing Claw
+    1x Lobber
+    1x Wrecking Ball
+    1x Zap Gun
+
+Gun Truck (160 points)
+  • 4x Big Rifle
+    1x Crushing Bulk
+    1x Grabbing Claw
+    1x Lobber
+    1x Zap Gun
+
+Sky Bomber (215 points)
+  • 1x Ram Plate
+    1x Bomber Shield
+    1x Twin Super Rifle
+    1x Twin Phase Blaster
+    1x Smasher Gun
+
+Exported with App Version: v2.8.1 (149), Data Version: v995

@@ -1,0 +1,192 @@
+{
+ "_format": "rows: [faction, detachment, name, cp, phases, turn, target_any, target_none, tags, when, target, summary]. Made-up test content.",
+ "sources": {
+  "core": "https://example.invalid/core",
+  "marauders": "https://example.invalid/marauders",
+  "wardens": "https://example.invalid/wardens"
+ },
+ "rows": [
+  [
+   "core",
+   "Core",
+   "SECOND CHANCE",
+   "1",
+   [
+    "any"
+   ],
+   "either",
+   [],
+   [],
+   [
+    "utility"
+   ],
+   "Just after a roll for a friendly unit",
+   "That unit",
+   "Re-roll that roll."
+  ],
+  [
+   "core",
+   "Core",
+   "SNAP VOLLEY",
+   "1",
+   [
+    "movement"
+   ],
+   "opponents",
+   [],
+   [
+    "TITANIC"
+   ],
+   [
+    "offensive"
+   ],
+   "After an enemy unit ends a move",
+   "One friendly unit within 24\"",
+   "Shoot that enemy unit as a snapshot; hits only on unmodified 6s."
+  ],
+  [
+   "core",
+   "Core",
+   "BATTERING CHARGE",
+   "1",
+   [
+    "charge"
+   ],
+   "yours",
+   [
+    "MONSTER",
+    "VEHICLE"
+   ],
+   [],
+   [
+    "offensive"
+   ],
+   "After a friendly unit ends a charge move",
+   "That unit",
+   "Roll one D6 per model; each 5+ inflicts 1 mortal wound."
+  ],
+  [
+   "marauders",
+   "Test Horde",
+   "BRUTE RUSH",
+   "1",
+   [
+    "fight"
+   ],
+   "yours",
+   [
+    "INFANTRY"
+   ],
+   [],
+   [
+    "offensive"
+   ],
+   "Start of the Fight phase",
+   "One friendly INFANTRY unit",
+   "Its melee weapons have [EXTRA HITS 1]."
+  ],
+  [
+   "marauders",
+   "Test Gunline",
+   "SPEED SHOTS",
+   "1",
+   [
+    "shooting"
+   ],
+   "yours",
+   [
+    "VEHICLE"
+   ],
+   [],
+   [
+    "offensive"
+   ],
+   "Start of your Shooting phase",
+   "One friendly VEHICLE unit",
+   "Improve the AP of its ranged weapons by 1."
+  ],
+  [
+   "marauders",
+   "Test Gunline",
+   "LOOT IT",
+   "1",
+   [
+    "command"
+   ],
+   "yours",
+   [],
+   [],
+   [
+    "utility"
+   ],
+   "Your Command phase",
+   "One friendly unit",
+   "It regains one lost wound."
+  ],
+  [
+   "wardens",
+   "Test Wing",
+   "AERIAL STRIKE",
+   "1",
+   [
+    "shooting"
+   ],
+   "opponents",
+   [
+    "WINGED+FLY"
+   ],
+   [],
+   [
+    "utility",
+    "defensive"
+   ],
+   "After an enemy unit shoots",
+   "One friendly WINGED FLY unit",
+   "It can make a normal move of up to 6\"."
+  ],
+  [
+   "wardens",
+   "Test Wing",
+   "SHADOW CLOAK",
+   "1",
+   [
+    "shooting"
+   ],
+   "opponents",
+   [
+    "WINGED+FLY",
+    "WINGED+MOUNTED"
+   ],
+   [],
+   [
+    "defensive"
+   ],
+   "When an enemy unit selects targets",
+   "One friendly WINGED unit",
+   "It gains the benefit of cover."
+  ],
+  [
+   "wardens",
+   "Test Armour",
+   "HUNTER PROTOCOL",
+   "1",
+   [
+    "shooting"
+   ],
+   "yours",
+   [
+    "VEHICLE"
+   ],
+   [
+    "DEDICATED TRANSPORT",
+    "FLY"
+   ],
+   [
+    "offensive"
+   ],
+   "Your Shooting phase",
+   "One friendly VEHICLE unit",
+   "Add 1 to its wound rolls against MONSTER and VEHICLE targets."
+  ]
+ ]
+}

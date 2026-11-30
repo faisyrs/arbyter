@@ -1,0 +1,79 @@
+# Grim Dark Battles (GDB)
+
+A 44 x 60-inch tabletop emulator for an 11th-edition sci-fi wargame ruleset, with two armies
+facing each other. It is a static web app on Netlify, saves games to Supabase, and has an MCP
+server so an AI can play as the opponent. It emulates the table; it does not enforce the
+rules. Coordinates are inches from the board's top-left corner, and angles are in degrees.
+Players are `p1` and `p2`; each is named after its imported army list.
+
+This is a personal project. Commit and push straight to `main`: there is no `next`
+branch and no pull requests. Bugs and features are tracked in GitHub issues
+(`faisyrs/arbyter`), labelled `bug`, `enhancement`, `playtest`, `mcp`, `ui` and `data`.
+
+## Layout
+
+- `index.html` is the original table: canvas, drag and drop, measuring and cloud saves,
+  written as one dense inline script. Its top-level globals (`units`, `selected`,
+  `render`, `snap`, `unit`, `cloud*`, ...) are shared state.
+- `js/hud.js` is the phase-aware HUD, loaded as a module after the inline script. It
+  reads and writes those globals and calls the engine.
+- `js/ruleset.js` holds the ruleset's numbers, the neutral effect ids and default mechanic names. Display names for
+  keywords, mechanics and factions come from the content's `vocabulary` (see MCP.md); the code names none of them, and
+  `test/names.test.js` checks the repo against the private banned-name list in `../gdb-data`.
+- `js/engine.js` is the shared rules-light engine: pure functions with no DOM and no
+  network. The browser and the MCP server (Deno) both import it, so it must run
+  unchanged in both. Put game logic here, not in the UI.
+- `supabase/functions/battlefield-mcp/server.ts` is the MCP tool server.
+  `engine.js` in the same folder is a build copy: edit `js/engine.js` instead.
+  `index.ts` is a thin entrypoint that imports the bundle from jsDelivr at a pinned commit.
+- `supabase/functions/battlefield-oauth/index.ts` is the MCP gateway. It publishes
+  protected-resource metadata and forwards calls with the caller's own Supabase token.
+  Sign-in is Supabase Auth's OAuth 2.1 server, with the consent page `oauth-consent.html`.
+- `dist/battlefield-mcp.js` is the bundled MCP server. It is committed, because the edge
+  function loads it from the CDN.
+- Game content (rules, abilities, the stratagem catalog, datasheets, missions) is not in this repo. It lives in a
+  private repo, is deployed from a local copy straight to the database, and the app and MCP server read it from the
+  `content_documents`, `stratagems`, `datasheets` and mission tables. Never add content files here; tests use the
+  original made-up pack in `test/fixtures/content/`, and `test/no-content.test.js` guards the repo and the bundle.
+- `supabase/migrations/` holds the schema changes. App tables are `tabletop_*`. Row-level
+  security restricts every row to its owner, and all MCP writes run as the signed-in player.
+- `netlify.toml` publishes the repo root as-is, with no build step. It also routes
+  `/mcp` and the OAuth well-known paths to Supabase.
+- `MCP.md` is the reference for the MCP tools, line of sight, the rules index, army-list
+  parsing, stratagems and the game state model. Keep it accurate when behaviour changes.
+
+## Commands
+
+- `npm install` once, then `npm test` runs the tests. It syntax-checks `js/hud.js`,
+  rebuilds the MCP bundle with esbuild, then runs `test/*.test.js` (engine unit tests,
+  plus an MCP harness with a stubbed Deno runtime and PostgREST).
+- `npm run build:mcp` copies the engine next to the server and rebuilds
+  `dist/battlefield-mcp.js`. Commit the rebuilt bundle whenever `js/engine.js` or
+  `server.ts` changes.
+- There is no dev server. To try the app, serve the repo root statically, for example
+  with `python3 -m http.server`.
+
+## Releasing the MCP server
+
+1. Run `npm test`, then commit and push. The bundle must be on GitHub
+   before it can be pinned.
+2. Run `npm run pin:mcp`, which points `index.ts` at the current commit.
+3. Deploy the `battlefield-mcp` edge function with only `index.ts`, keeping verify_jwt on.
+   The bundle is fetched and frozen into the function at deploy time.
+4. Commit the pin as `Pin MCP entrypoint to <sha> (deployed vNN)`.
+
+The web app needs no release step: Netlify serves the committed files. Content changes are deployed from the private
+content repo, not from here.
+
+## Conventions
+
+- Commit subjects describe the change for the player, in a sentence. They end with
+  `(closes #N)` or `(refs #N)` when an issue applies.
+- Rules data is paraphrased with every number kept, and cites a source URL. Do not
+  paste verbatim rules text.
+- Rule tags come from the rule's own text, through the engine's tagger. Add explicit tags
+  in the data rather than special cases in code.
+- New engine behaviour gets a test in `test/engine.test.js`. New MCP tool behaviour gets
+  one in `test/mcp.harness.test.js`.
+- Supabase project: `mvkqwisscspojgsgddgj`. Schema changes go in a new
+  file under `supabase/migrations/`.

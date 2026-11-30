@@ -1,0 +1,29 @@
+{
+ "_note": "Made-up test content. Same format as the real abilities document; none of its text.",
+ "units": {
+  "Test-Grunts": [
+   [
+    "Battle Cry",
+    "faction",
+    ""
+   ],
+   [
+    "Rough Shove",
+    "datasheet",
+    "In the Fight phase, melee attacks of this unit get +1 to hit while roused."
+   ]
+  ],
+  "Test-Gun-Truck": [
+   [
+    "Bigger Barrage",
+    "datasheet",
+    "While this model is roused, its ranged weapons get +6 Attacks."
+   ],
+   [
+    "Steady Aim",
+    "datasheet",
+    "In your Shooting phase, this unit's ranged attacks can re-roll hit rolls of 1."
+   ]
+  ]
+ }
+}
