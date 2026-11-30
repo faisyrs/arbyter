@@ -1247,9 +1247,14 @@ function dropProvisionalContent() {
   if (provisional.has("stratagems")) { strats = null; loadStrats(); }
 }
 let rules = null, rulesP = null;
+/** The drawer's arrival buttons use the content's names (the inline page script reads window.gdbLabel too). */
+function showAliases() {
+  window.gdbLabel = E.label;
+  for (const [id, key] of [["dropIn", "dropIn"], ["quickArrival", "quickArrival"]]) { const b = document.getElementById(id); if (b) b.textContent = E.label(key); }
+}
 function loadRules() {
   if (rules) return Promise.resolve(rules);
-  return (rulesP ??= contentDoc("rules").then((r) => { rules = r; rulesP = null; E.setVocabulary(r.vocabulary); return r; }));
+  return (rulesP ??= contentDoc("rules").then((r) => { rules = r; rulesP = null; E.setVocabulary(r.vocabulary); showAliases(); return r; }));
 }
 let shooter = null;                         // { id, targets: [ids] } — the one unit currently firing (one at a time)
 let targeting = null;                       // { id, eligible: Map(id -> visibility), picks: [], multi }
@@ -2056,7 +2061,7 @@ async function ruleEvent(events, u, opts = {}) {
   const turn = st.turn?.active === side ? "yours" : "opponents";
   const order = { ability: 0, datasheet: 0, core: 1, wargear: 1, damaged: 1, transport: 2, leader: 3, weapon: 2, detachment: 2, army: 3, stratagem: 4 };
   const hits = E.queryRules(all, { event: events, turn }).sort((a, b) => (order[a.kind] ?? 2) - (order[b.kind] ?? 2));
-  showTips(events.map((e) => EVENT_LABEL[e] || e).join(" · ") + (u ? " — " + u.name : ""), hits.slice(0, 9), hits.length);
+  showTips(events.map((e) => (e === "nerve_test" ? E.label("nerveTest") : EVENT_LABEL[e]) || e).join(" · ") + (u ? " — " + u.name : ""), hits.slice(0, 9), hits.length);
 }
 function showTips(title, rules, total) {
   let box = document.getElementById("ruleTips");

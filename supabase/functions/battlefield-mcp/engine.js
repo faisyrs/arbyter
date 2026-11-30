@@ -29,6 +29,33 @@ export const vocabulary = () => VOCAB;
 /** A mechanic's display name: the content's, or the neutral default. */
 export const label = (id) => VOCAB?.labels?.[id] || LABELS[id] || id;
 const titleCase = (s) => s.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_m, a, b) => a + b.toUpperCase());
+/* Canonical terms are the engine's own; a name the content gives a mechanic is an alias, shown in preference and
+   accepted as input wherever the canonical term is. */
+const squash = (t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const ARRIVAL = { dropIn: "drop in", quickArrival: "quick arrival" };
+/** An arrival action named either way ("Drop In", "fast drop") → its canonical action; anything else unchanged. */
+export function canonicalArrival(action) {
+  const k = squash(action);
+  for (const [id, canon] of Object.entries(ARRIVAL)) if ([canon, LABELS[id], VOCAB?.labels?.[id]].some((x) => x && squash(x) === k)) return canon;
+  return action;
+}
+/** Rule tags that name a mechanic: the label or effect that gives the content's name for them. */
+const TAG_NAME = { nerve_test: ["label", "nerveTest"], shaken: ["label", "shaken"], ignore_wounds: ["label", "ignoreWounds"],
+  crit_extra_hits: ["effect", "critExtraHits"], crit_auto_wound: ["effect", "critAutoWound"], crit_mortals: ["effect", "critMortals"], ignore_cover: ["effect", "ignoreCover"] };
+const tagSlug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+/** A tag as interfaces show it: the content's name for the mechanic where it has one, else the canonical tag. */
+export function tagDisplay(tag) {
+  const n = TAG_NAME[tag];
+  if (!n) return tag;
+  const name = n[0] === "label" ? VOCAB?.labels?.[n[1]] : KW.find((x) => x.effect === n[1])?.name;
+  return name ? tagSlug(name) : tag;
+}
+/** A tag given either way (canonical, the content's name, any case or spacing) → the canonical tag. */
+export function canonicalTag(tag) {
+  const k = squash(tag);
+  for (const t of Object.keys(TAG_NAME)) if (squash(t) === k || squash(tagDisplay(t)) === k) return t;
+  return tag;
+}
 /** An effect's display name: the content keyword that gives it ("Extra Hits 2"), or a neutral description. */
 export function effectName(effect, value) {
   const k = KW.find((x) => x.effect === effect);
@@ -515,7 +542,7 @@ export function stratagemsUsedOn(state, ids, catalog = []) {
 const PLACE_ACTION = (from, to, u) =>
   to === "reserves" ? "reserves" : to === "embarked" ? "embark" : to === "undeployed" ? "undeploy"
   : from === "embarked" ? "disembark" : from === "undeployed" ? "deploy"
-  : ["drop in", "quick arrival", "deploy reserves"].includes(u.arrivalMethod) ? u.arrivalMethod : "deploy reserves";
+  : ["drop in", "quick arrival", "deploy reserves"].includes(canonicalArrival(u.arrivalMethod)) ? canonicalArrival(u.arrivalMethod) : "deploy reserves";
 
 /* Called on the state about to be saved (or proposed), with the last saved state as prior. Logs moves, a placement
    for each unit whose location changed since prior, and, with opts.by, marks every entry added since prior as that
@@ -554,7 +581,8 @@ export function revisionEntries(prior, next) {
 
 const inch = (n) => round2(Number(n) || 0) + "″";
 const secondariesText = (c, state) => sideName(state, c.side) + " secondaries: " + (c.cards.length ? c.cards.map((x) => x.name + " (" + x.mode + ")" + (x.done ? " ✓" : "")).join(", ") : "none");
-const PLACE_TEXT = { deploy: "deploys", reserves: "goes into reserves", embark: "embarks", disembark: "disembarks", undeploy: "is taken off the table", "drop in": "arrives by drop-in strike", "quick arrival": "arrives by quick arrival", "deploy reserves": "arrives from reserves" };
+const PLACE_TEXT = { deploy: "deploys", reserves: "goes into reserves", embark: "embarks", disembark: "disembarks", undeploy: "is taken off the table", "deploy reserves": "arrives from reserves" };
+const placeText = (action) => { const a = canonicalArrival(action), id = Object.keys(ARRIVAL).find((k) => ARRIVAL[k] === a); return id ? "arrives by " + label(id) : PLACE_TEXT[a]; };
 /** When a log entry happened, for the game log: "Deployment", "Setup" or "R2 Grunts Shooting". */
 export function entryMoment(e, state) {
   if (e.stage === "deployment") return "Deployment";
@@ -610,7 +638,7 @@ export function entryText(e, state) {
       case "move": return e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
       case "advance": return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";
       case "charge": return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
-      case "placement": return e.name + " " + (PLACE_TEXT[e.action] || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
+      case "placement": return e.name + " " + (placeText(e.action) || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
       case "stratagem": return side(e.side) + " use " + e.name + " (" + e.cp + "CP)" + (e.unitName ? " on " + e.unitName : "") + " · CP " + e.cpFrom + "→" + e.cpTo;
       case "attack": return attackText(e, nm);
       case "dice": return "Dice: " + diceText(e);
@@ -2010,7 +2038,8 @@ export function rulesForUnit(lib, sheets, opts = {}) {
 /** Filter tagged rules. q: { event, phase, turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */
 export function queryRules(rules, q = {}) {
   const list = (v) => (v == null ? null : [].concat(v).filter(Boolean));
-  const ev = list(q.event), co = list(q.condition), af = list(q.affects);
+  const list2 = (v) => list(v)?.map(canonicalTag) ?? null;
+  const ev = list2(q.event), co = list2(q.condition), af = list2(q.affects);
   const words = String(q.text || "").toLowerCase().split(/\s+/).filter(Boolean);
   return rules.filter((r) => {
     tagRule(r);

@@ -358,7 +358,7 @@ test("a proposal logs the AI's move, rolls, placement and stratagem, marked as t
   db.game.state.score = { p1: { cp: 2 }, p2: { cp: 0 } };
   const r = await call("propose_changes", { game_id: "g1", note: "Grunts forward", changes: [
     { op: "advance", unit: "Grunts", roll: 3 }, { op: "move", unit: "Grunts", x: 18, y: 30 },
-    { op: "location", unit: "Bosses", action: "drop in", x: 33, y: 48 },
+    { op: "location", unit: "Bosses", action: "Drop In", x: 33, y: 48 }, // the content's name for the arrival
     { op: "stratagem", side: "p1", name: "Careen", cp: 1, unit: "Grunts" },
     { op: "phase", to: "next" }, { op: "charge", unit: "Grunts", dice: [2, 5] },
   ] });
@@ -517,4 +517,12 @@ test("a proposal change with an old side name gets the p1/p2 message, not a Type
   const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "stratagem", side: "red", name: "X", cp: 1 }] });
   assert.match(r.error || JSON.stringify(r), /side must be p1 or p2/);
   db.proposals.length = 0;
+});
+
+test("rule tags are shown by the content's name and found by either name", async () => {
+  for (const tag of ["Steady Check", "nerve_test"]) {
+    const r = await call("search_rules", { game_id: "g1", side: "p1", event: [tag] });
+    const line = r.rules.find((l) => l.startsWith("Steady Ranks"));
+    assert.ok(line && /events: [^;]*steady_check/.test(line), tag + ": " + JSON.stringify(r.rules));
+  }
 });

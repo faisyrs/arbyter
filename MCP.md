@@ -115,7 +115,9 @@ Players are `p1` and `p2`; each is named after its imported army list (`E.sideNa
 `p1` or `p2`. A saved game carries `version: 2`; an older one is refused with a message. The engine knows neutral effect
 ids (`EFFECTS` in `js/ruleset.js`) and neutral mechanic names (`LABELS`); the rules document's `vocabulary` section maps
 the content's keyword names to those effects and supplies display labels, faction keys and keywords, datasheet aliases
-and extra tagger phrases. Each tool call sets it with `E.setVocabulary`; without one, keywords are inert.
+and extra tagger phrases. Each tool call sets it with `E.setVocabulary`; without one, keywords are inert. Canonical terms are the
+engine's; a name the vocabulary gives a mechanic is an alias that results show in preference and that inputs accept too:
+arrival actions (`drop in`, `quick arrival`), effect labels, and rule-search tags (results list tags by the content's name).
 
 ## Rules index and pop-ups
 The `content_documents` table's `rules` document (army rules, detachment rules, core + weapon ability glossary) and its

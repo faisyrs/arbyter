@@ -69,6 +69,10 @@ content repo, not from here.
 
 - Commit subjects describe the change for the player, in a sentence. They end with
   `(closes #N)` or `(refs #N)` when an issue applies.
+- Canonical terms are the engine's own, in plain English (shaken, nerve test, drop in, transport, leader). When the
+  content's vocabulary gives a mechanic a different name, that name is an alias: every interface (app, log, MCP output)
+  shows it in preference, and every input that takes the canonical term accepts it too (`E.label`, `E.effectName`,
+  `E.tagDisplay`, `E.canonicalArrival`, `E.canonicalTag`, `E.hasEffect`).
 - Rules data is paraphrased with every number kept, and cites a source URL. Do not
   paste verbatim rules text.
 - Rule tags come from the rule's own text, through the engine's tagger. Add explicit tags

@@ -29,6 +29,8 @@ var LABELS = Object.freeze({
   // 2D6 against Leadership for a unit below half strength
   dropIn: "Drop in",
   // arriving from reserves anywhere far enough from the enemy
+  quickArrival: "Quick arrival",
+  // arriving from reserves at the end of the opponent's movement phase
   hardToHit: "Hard to hit",
   // -1 to be hit by ranged attacks
   ignoreWounds: "Ignore wounds"
@@ -74,6 +76,34 @@ function setVocabulary(v) {
 }
 var label = (id) => VOCAB?.labels?.[id] || LABELS[id] || id;
 var titleCase = (s) => s.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_m, a, b) => a + b.toUpperCase());
+var squash = (t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+var ARRIVAL = { dropIn: "drop in", quickArrival: "quick arrival" };
+function canonicalArrival(action) {
+  const k = squash(action);
+  for (const [id, canon] of Object.entries(ARRIVAL)) if ([canon, LABELS[id], VOCAB?.labels?.[id]].some((x) => x && squash(x) === k)) return canon;
+  return action;
+}
+var TAG_NAME = {
+  nerve_test: ["label", "nerveTest"],
+  shaken: ["label", "shaken"],
+  ignore_wounds: ["label", "ignoreWounds"],
+  crit_extra_hits: ["effect", "critExtraHits"],
+  crit_auto_wound: ["effect", "critAutoWound"],
+  crit_mortals: ["effect", "critMortals"],
+  ignore_cover: ["effect", "ignoreCover"]
+};
+var tagSlug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+function tagDisplay(tag) {
+  const n = TAG_NAME[tag];
+  if (!n) return tag;
+  const name = n[0] === "label" ? VOCAB?.labels?.[n[1]] : KW.find((x) => x.effect === n[1])?.name;
+  return name ? tagSlug(name) : tag;
+}
+function canonicalTag(tag) {
+  const k = squash(tag);
+  for (const t of Object.keys(TAG_NAME)) if (squash(t) === k || squash(tagDisplay(t)) === k) return t;
+  return tag;
+}
 function effectName(effect, value) {
   const k = KW.find((x) => x.effect === effect);
   if (!k) return EFFECTS[effect] ? EFFECTS[effect](value) : effect;
@@ -478,7 +508,7 @@ function stratagemsUsedOn(state2, ids, catalog2 = []) {
     return { name: e.name, summary: c?.summary || c?.text || "" };
   });
 }
-var PLACE_ACTION = (from, to, u) => to === "reserves" ? "reserves" : to === "embarked" ? "embark" : to === "undeployed" ? "undeploy" : from === "embarked" ? "disembark" : from === "undeployed" ? "deploy" : ["drop in", "quick arrival", "deploy reserves"].includes(u.arrivalMethod) ? u.arrivalMethod : "deploy reserves";
+var PLACE_ACTION = (from, to, u) => to === "reserves" ? "reserves" : to === "embarked" ? "embark" : to === "undeployed" ? "undeploy" : from === "embarked" ? "disembark" : from === "undeployed" ? "deploy" : ["drop in", "quick arrival", "deploy reserves"].includes(canonicalArrival(u.arrivalMethod)) ? canonicalArrival(u.arrivalMethod) : "deploy reserves";
 function recordSave(prior, next, opts = {}) {
   next.log ??= [];
   const since = Math.max(Number(prior?.logSeq) || 0, ...(prior?.log || []).map((e) => Number(e.seq) || 0));
@@ -513,7 +543,11 @@ function revisionEntries(prior, next) {
   });
 }
 var inch = (n) => round2(Number(n) || 0) + "\u2033";
-var PLACE_TEXT = { deploy: "deploys", reserves: "goes into reserves", embark: "embarks", disembark: "disembarks", undeploy: "is taken off the table", "drop in": "arrives by drop-in strike", "quick arrival": "arrives by quick arrival", "deploy reserves": "arrives from reserves" };
+var PLACE_TEXT = { deploy: "deploys", reserves: "goes into reserves", embark: "embarks", disembark: "disembarks", undeploy: "is taken off the table", "deploy reserves": "arrives from reserves" };
+var placeText = (action) => {
+  const a = canonicalArrival(action), id = Object.keys(ARRIVAL).find((k) => ARRIVAL[k] === a);
+  return id ? "arrives by " + label(id) : PLACE_TEXT[a];
+};
 var rolled = (dice, re) => {
   const was = new Map((re || []).map(([i, v]) => [i, v]));
   return "[" + (dice || []).map((d, i) => was.has(i) ? was.get(i) + "\u2192" + d : d).join(", ") + "]";
@@ -556,7 +590,7 @@ function entryText(e, state2) {
       case "charge":
         return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
       case "placement":
-        return e.name + " " + (PLACE_TEXT[e.action] || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
+        return e.name + " " + (placeText(e.action) || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
       case "stratagem":
         return side(e.side) + " use " + e.name + " (" + e.cp + "CP)" + (e.unitName ? " on " + e.unitName : "") + " \xB7 CP " + e.cpFrom + "\u2192" + e.cpTo;
       case "attack":
@@ -1602,7 +1636,8 @@ function rulesForUnit(lib, sheets, opts = {}) {
 }
 function queryRules(rules, q = {}) {
   const list = (v) => v == null ? null : [].concat(v).filter(Boolean);
-  const ev = list(q.event), co = list(q.condition), af = list(q.affects);
+  const list2 = (v) => list(v)?.map(canonicalTag) ?? null;
+  const ev = list2(q.event), co = list2(q.condition), af = list2(q.affects);
   const words = String(q.text || "").toLowerCase().split(/\s+/).filter(Boolean);
   return rules.filter((r) => {
     tagRule(r);
@@ -1913,7 +1948,7 @@ var changeSchema = {
     y: { type: "number" },
     rotation: { type: "number" },
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
-    action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves; deploy: deploy|reserves|embark" },
+    action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
     roll: { type: "number", description: "advance: D6 result; charge: 2D6 result" },
     dice: { type: "array", items: { type: "integer" }, description: "charge: the two dice (logged); roll is their sum" },
@@ -1964,7 +1999,7 @@ var tools = [
   { name: "check_coherency", description: "Unit coherency issues (2\u2033 neighbours, 8\u2033 spread), optionally for one side", inputSchema: { type: "object", properties: { game_id: GAME, side: SIDE }, required: ["game_id"] } },
   { name: "get_datasheet", description: "Compact datasheet (profiles, weapons, ability names+summaries, keywords). Look up by name or by a unit in a game.", inputSchema: { type: "object", properties: { name: { type: "string" }, game_id: GAME, unit: UNIT, faction: { type: "string" } } } },
   { name: "search_datasheets", description: "Find datasheets by partial name or keyword", inputSchema: { type: "object", properties: { query: { type: "string" }, faction: { type: "string" } }, required: ["query"] } },
-  { name: "search_rules", description: "Find rules that apply to a unit or side, filtered by tags. Sources: the unit's (and attached units') abilities, weapon abilities from its weapons, army rules, the detachment rule (from game setup or 'detachment') and stratagems. Tags: event (" + Object.keys(RULE_VOCAB.events).join("|") + "), condition (" + Object.keys(RULE_VOCAB.conditions).join("|") + "), affects (" + Object.keys(RULE_VOCAB.affects).join("|") + "), plus any tags the game's content defines; phase, turn (yours|opponents from that unit's side). now=true uses the current phase/turn. query matches words in name/text. Returns one line per rule with its full summary and tags.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, detachment: { type: "string" }, event: { type: "array", items: { type: "string" } }, condition: { type: "array", items: { type: "string" } }, affects: { type: "array", items: { type: "string" } }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, query: { type: "string" }, kinds: { type: "array", items: { type: "string", enum: ["ability", "datasheet", "core", "weapon", "army", "detachment", "stratagem", "damaged", "transport", "leader", "wargear"] } }, limit: { type: "integer", minimum: 1, maximum: 80 } } } },
+  { name: "search_rules", description: "Find rules that apply to a unit or side, filtered by tags. Sources: the unit's (and attached units') abilities, weapon abilities from its weapons, army rules, the detachment rule (from game setup or 'detachment') and stratagems. Tags: event (" + Object.keys(RULE_VOCAB.events).join("|") + "), condition (" + Object.keys(RULE_VOCAB.conditions).join("|") + "), affects (" + Object.keys(RULE_VOCAB.affects).join("|") + "), plus any tags the game's content defines; a tag can also be given by the game's own name for it (results show that name); phase, turn (yours|opponents from that unit's side). now=true uses the current phase/turn. query matches words in name/text. Returns one line per rule with its full summary and tags.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, detachment: { type: "string" }, event: { type: "array", items: { type: "string" } }, condition: { type: "array", items: { type: "string" } }, affects: { type: "array", items: { type: "string" } }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, query: { type: "string" }, kinds: { type: "array", items: { type: "string", enum: ["ability", "datasheet", "core", "weapon", "army", "detachment", "stratagem", "damaged", "transport", "leader", "wargear"] } }, limit: { type: "integer", minimum: 1, maximum: 80 } } } },
   { name: "get_roster", description: "The army list imported for a side: the official app export text verbatim (raw) plus the parsed units (points, models, wargear counts, enhancement, warlord, attached groups) and the game unit each is linked to. Per-model loadouts are on the game units (get_unit shows them grouped). raw=false omits the text.", inputSchema: { type: "object", properties: { game_id: GAME, side: SIDE, raw: { type: "boolean" } }, required: ["game_id", "side"] } },
   { name: "agent_notes", description: "Your own persistent notes for a game (plan, strategy, reminders). Matching notes are repeated in the `readme` of every relevant tool result, so you keep your plan in view. action: list (default) | add | update | remove | clear. Scope a note with phases (command|movement|shooting|charge|fight|deployment), tools (tool names or groups: move, shoot, plan, rules), units (names) and turns (yours|opponents); an empty scope means always. Notes don't change the game and need no approval.", inputSchema: { type: "object", properties: { game_id: GAME, action: { type: "string", enum: ["list", "add", "update", "remove", "clear"] }, id: { type: "string" }, side: SIDE, text: { type: "string" }, phases: { type: "array", items: { type: "string" } }, tools: { type: "array", items: { type: "string" } }, units: { type: "array", items: { type: "string" } }, turns: { type: "array", items: { type: "string", enum: ["yours", "opponents"] } } }, required: ["game_id"] } },
   { name: "get_stratagems", description: "Stratagems usable by a unit or side, filtered. Defaults to the side's detachment from game setup (each player's detachment) plus Core; detachment='all' lists every detachment. Filters: phase (command|movement|shooting|charge|fight), turn (yours|opponents \u2014 'either' strats always included), now=true (current phase and turn for that side), tags (offensive|defensive|utility, any-of), query (words matched in name/when/target/effect, e.g. 'AP', 'mortal', 'reserves'). One line each: name, CP, detachment, phases, turn, tags, WHEN, TARGET, effect.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, faction: { type: "string", description: "the content's faction key, e.g. from get_datasheet" }, detachment: { type: "string" }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, tags: { type: "array", items: { type: "string", enum: ["offensive", "defensive", "utility"] } }, query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
@@ -2206,7 +2241,7 @@ Deno.serve(async (req) => {
         case "location":
         case "deploy": {
           if (!u) fail("unit required");
-          const action = c.action;
+          const action = canonicalArrival(c.action);
           const st = u.locationState;
           const settingUp = deploymentStatus(state2).active;
           if (c.op === "deploy" && st !== "undeployed" && !(settingUp && ["reserves", "deployed"].includes(st))) fail("unit is not undeployed");
@@ -2575,7 +2610,7 @@ Deno.serve(async (req) => {
           turn = side ? stratTurnFor(state2, side) : void 0;
         }
         const hits = queryRules(all, { event: a.event, condition: a.condition, affects: a.affects, phase, turn, text: a.query });
-        const line = (r) => `${r.name} [${r.kind}${r.source && r.source !== "Unit" ? ": " + r.source : ""}${r.cp ? ", " + r.cp + "CP" : ""}] (${r.phases.join("/")}; ${r.turn}) \u2014 ${r.when_text ? "WHEN " + r.when_text + ". " : ""}${r.target_text ? "TARGET " + r.target_text + ". " : ""}${r.summary} {events: ${r.events.join(",") || "-"}; conditions: ${r.conditions.join(",") || "-"}; affects: ${r.affects.join(",") || "-"}}`;
+        const line = (r) => `${r.name} [${r.kind}${r.source && r.source !== "Unit" ? ": " + r.source : ""}${r.cp ? ", " + r.cp + "CP" : ""}] (${r.phases.join("/")}; ${r.turn}) \u2014 ${r.when_text ? "WHEN " + r.when_text + ". " : ""}${r.target_text ? "TARGET " + r.target_text + ". " : ""}${r.summary} {events: ${r.events.map(tagDisplay).join(",") || "-"}; conditions: ${r.conditions.map(tagDisplay).join(",") || "-"}; affects: ${r.affects.map(tagDisplay).join(",") || "-"}}`;
         return reply(result({ unit: unit?.name || sheets[0]?.name || null, faction, detachment: det || null, phase: phase || "any", turn: turn || "any", count: hits.length, rules: hits.slice(0, a.limit || 40).map(line), note: det ? void 0 : "No detachment set: detachment rule omitted, stratagems from all detachments." }));
       }
       case "agent_notes": {

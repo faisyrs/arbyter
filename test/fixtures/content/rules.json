@@ -52,6 +52,10 @@
       "command",
       "movement"
      ]
+    },
+    {
+     "name": "Steady Ranks",
+     "summary": "Your units may re-roll a nerve test."
     }
    ]
   },
@@ -162,8 +166,9 @@
   },
   "labels": {
    "shaken": "Rattled",
-   "nerveTest": "Nerve test",
-   "dropIn": "Drop In"
+   "nerveTest": "Steady Check",
+   "dropIn": "Drop In",
+   "quickArrival": "Fast Drop"
   },
   "factions": {
    "marauders": {

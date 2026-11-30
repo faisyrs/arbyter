@@ -22,6 +22,7 @@ export const LABELS = Object.freeze({
   shaken: "Shaken",                 // a unit that failed its nerve test
   nerveTest: "Nerve test",          // 2D6 against Leadership for a unit below half strength
   dropIn: "Drop in",                // arriving from reserves anywhere far enough from the enemy
+  quickArrival: "Quick arrival",    // arriving from reserves at the end of the opponent's movement phase
   hardToHit: "Hard to hit",         // -1 to be hit by ranged attacks
   ignoreWounds: "Ignore wounds",    // a roll per wound lost; on the value or better it isn't lost
 });
