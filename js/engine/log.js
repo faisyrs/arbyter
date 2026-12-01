@@ -67,13 +67,13 @@ export function useStratagem(state, side, strat, u) {
   const sc = state.score[side], cp = Number(strat.cp || 0), cpFrom = Number(sc.cp || 0);
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state, side) + " has " + cpFrom);
   sc.cp = cpFrom - cp; sc.cpByRound[state.turn.round] = sc.cp;
-  return log(state, { kind: "stratagem", side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
+  return log(state, { kind: "stratagem", side, turnSide: state.turn?.active ?? side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
 }
 
 /** Stratagems used on any of the units `ids` in the current phase, with their text from `catalog` (by name). */
 export function stratagemsUsedOn(state, ids, catalog = []) {
   const t = state?.turn || {}, want = new Set((ids || []).map(String));
-  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase)
+  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && (e.turnSide ?? e.side) === t.active)
     .map((e) => { const c = (catalog || []).find((x) => x.name === e.name); return { name: e.name, summary: c?.summary || c?.text || "" }; });
 }
 

@@ -179,11 +179,11 @@ function useStratagem(state2, side, strat, u) {
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state2, side) + " has " + cpFrom);
   sc.cp = cpFrom - cp;
   sc.cpByRound[state2.turn.round] = sc.cp;
-  return log(state2, { kind: "stratagem", side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
+  return log(state2, { kind: "stratagem", side, turnSide: state2.turn?.active ?? side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
 }
 function stratagemsUsedOn(state2, ids, catalog2 = []) {
   const t = state2?.turn || {}, want = new Set((ids || []).map(String));
-  return (state2?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase).map((e) => {
+  return (state2?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && (e.turnSide ?? e.side) === t.active).map((e) => {
     const c = (catalog2 || []).find((x) => x.name === e.name);
     return { name: e.name, summary: c?.summary || c?.text || "" };
   });

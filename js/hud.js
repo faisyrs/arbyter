@@ -1702,7 +1702,9 @@ function attackCalc(A) {
   const dev = sw.decided.n, wounds = sw.toRoll.n, saveable = ss.need < 7;
   const failed = Math.max(0, ss.decided.n - dev);
   const split = E.attackDamages(failed, dev, A.damage, A.dmg);
-  const left = A.ignoreRoll && split ? A.ignoreRoll.saves.left : split?.saves || [], devLeft = A.ignoreRoll && split ? A.ignoreRoll.dev.left : split?.dev || [];
+  // An ignore-wounds roll made for a different set of wounds no longer applies.
+  const ignoreFits = !!(A.ignoreRoll && split && A.ignoreRoll.saves.left.length === split.saves.length && A.ignoreRoll.dev.left.length === split.dev.length);
+  const left = ignoreFits ? A.ignoreRoll.saves.left : split?.saves || [], devLeft = ignoreFits ? A.ignoreRoll.dev.left : split?.dev || [];
   const sum = (xs) => xs.reduce((x, y) => x + y, 0);
   return { steps, eff: steps.eff, nAtk, hit, critHit: sh.critOn ?? 7, critWound: sw.critOn, toWound, auto, wound: sw.rolled && sw.count > 0 ? { wounds: wounds - auto, critMortals: dev } : null,
     wounds, dev, save: ss.rolled && ss.count > 0 ? { failed } : null, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
@@ -1826,16 +1828,22 @@ function openAttackCard(A) {
     box.replaceChildren(head, strip, ...(step === "damage" ? damageParts(c) : stepParts(c, step)));
   };
   // The rules for one step: a switch, the name (tap for its text, in place), what it does.
+  // Under snap shooting, hit crits and hit re-rolls are off unless the player forces a rule back on.
+  const snapOn = () => A.conds.some((x) => x.on && x.effect?.snapShot);
+  const snapped = (x) => x.step === "hit" && !x.effect?.snapShot && ["critExtraHits", "critAutoWound", "critHit", "rerollHit"].some((k) => x.effect?.[k]) && snapOn();
+  const isOn = (x) => x.on && (!snapped(x) || !!x.force);
+  const flip = (x) => { if (snapped(x)) { if (isOn(x)) x.force = false; else { x.on = true; x.force = true; } } else x.on = !x.on; draw(); };
   const rulesBox = (key) => {
     const cs = A.conds.filter((x) => x.step === key), ui = A.ui;
     const shown = ui.more ? cs : cs.slice(0, 5), rest = cs.length - shown.length;
     const rows = [];
     for (const x of shown) {
       const fx = ruleFx(x), reminder = !fx;
-      rows.push(el("div", { class: "ac-rule" + (x.on ? " on" : "") + (reminder ? " hint" : "") },
-        el("button", { class: "ac-sw" + (x.on ? " on" : ""), title: x.on ? "Applied: tap to switch off" : "Tap to switch on", onclick: () => { x.on = !x.on; draw(); } }),
+      const lit = isOn(x), why = snapped(x) && !lit ? "off: snap shooting" : null;
+      rows.push(el("div", { class: "ac-rule" + (lit ? " on" : "") + (reminder ? " hint" : "") },
+        el("button", { class: "ac-sw" + (lit ? " on" : ""), title: lit ? "Applied: tap to switch off" : why ? "Off under snap shooting: tap to apply it anyway" : "Tap to switch on", onclick: () => flip(x) }),
         el("span", { class: "ac-rn", onclick: () => { ui.open.has(x.id) ? ui.open.delete(x.id) : ui.open.add(x.id); draw(); } }, x.label.split(" — ")[0] + (ui.open.has(x.id) ? " ▾" : "")),
-        reminder ? el("span", { class: "ac-src" }, "reminder") : el("span", { class: "ac-fx" }, fx)));
+        why ? el("span", { class: "ac-src" }, why) : reminder ? el("span", { class: "ac-src" }, "reminder") : el("span", { class: "ac-fx" }, fx)));
       if (ui.open.has(x.id)) rows.push(el("div", { class: "ac-inl" }, x.summary || x.label, x.when ? el("div", { class: "ac-src" }, "Check: " + x.when) : null,
         el("div", { class: "ac-src" }, "From " + x.source + (x.kind ? " (" + x.kind + ")" : "") + " · ", el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); openRule(x.source); } }, "full rule"))));
     }
@@ -1845,7 +1853,7 @@ function openAttackCard(A) {
     return el("div", { class: "ac-rules" }, rows);
   };
   const foldedLine = (key) => {
-    const cs = A.conds.filter((x) => x.step === key), on = cs.filter((x) => x.on && ruleFx(x)), rem = cs.filter((x) => !ruleFx(x)).length;
+    const cs = A.conds.filter((x) => x.step === key), on = cs.filter((x) => isOn(x) && ruleFx(x)), rem = cs.filter((x) => !ruleFx(x)).length;
     return el("div", { class: "ac-strip", onclick: () => { A.ui.folded = false; draw(); } }, "▸ " + (on.map((x) => x.label.split(":")[0].split(" — ")[0] + " " + ruleFx(x)).join(" · ") || "No rules applied") + (rem ? " · " + rem + " reminder" + (rem > 1 ? "s" : "") : ""));
   };
   // A number in a box: tap to type it.
@@ -1865,7 +1873,7 @@ function openAttackCard(A) {
       st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : st.capped ? el("span", { class: "ac-src" }, "(max ±1)") : null,
       btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: "One easier" }), btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: "One harder" }),
       st.critOn != null ? ["crit on", typed(st.critOn, "crit", "Tap to type the crit number", (v) => { if (v == null) delete A.set[critKey]; else A.set[critKey] = v; })] : null,
-      after ? el("span", { style: "margin-left:auto;display:flex;gap:4px" }, rerollBtn(A, key, draw), btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" })) : null);
+      after ? el("span", { style: "margin-left:auto;display:flex;gap:4px" }, st.rerollAllowed ? rerollBtn(A, key, draw) : btn("No re-rolls", null, { disabled: true, title: "Re-rolls are not allowed here (snap shooting)" }), btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" })) : null);
   };
   const tapOne = (key, i, v) => {
     if (A.ui.pickDrop === key) {
@@ -1878,6 +1886,8 @@ function openAttackCard(A) {
     return el("span", { class: "die" + (re ? " re" : "") + (A.ui.pickDrop === key || A.pickRe === key ? " pick" : "") + extraCls, title: re ? "Re-rolled from " + A[key + "First"]?.[i] : "Tap to change", onclick: () => tapOne(key, i, v) }, String(v)); };
   const rowsFor = (key, st) => {
     const out = [], names = key === "save" ? { miss: "Failed", hit: "Saved" } : { miss: "Miss", hit: key === "wound" ? "Wound" : "Hit", crit: "Crit" };
+    if (st.rows.unsorted?.length) out.push(el("div", { class: "ac-bk" }, el("span", { class: "n" }, "Rolled " + st.rows.unsorted.length),
+      el("div", { class: "dice" }, st.rows.unsorted.map((i) => dieEl(key, i))), el("span", { class: "ac-src" }, "type the target number to sort them")));
     for (const r of key === "save" ? ["miss", "hit"] : ["miss", "hit", "crit"]) {
       const idx = st.rows[r], extra = r === "hit" ? st.extra : 0;
       out.push(el("div", { class: "ac-bk " + r }, el("span", { class: "n" }, names[r] + " " + (idx.length + extra)),
@@ -1900,8 +1910,11 @@ function openAttackCard(A) {
     if (!after) out.push(el("div", { class: "ac-lbl" }, "Rules for the " + STEP_LABEL[key].toLowerCase() + " roll"), rulesBox(key));
     else out.push(foldedLine(key));
     out.push(targetLine(c, key, st, after));
+    const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
+    if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
+      el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
     if (!(key === "hit" && A.setup.rules?.autoHit)) {
-      const ov = COUNT_OVER[key], needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
+      const ov = COUNT_OVER[key];
       out.push(el("div", { class: "ac-line" }, "Dice", btn("−", () => { A.over[ov] = Math.max(0, st.count - 1); draw(); }), el("b", {}, st.count), btn("+", () => { A.over[ov] = st.count + 1; draw(); }),
         needAtk ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")
           : key === "save" && st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")

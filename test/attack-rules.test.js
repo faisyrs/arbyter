@@ -203,3 +203,9 @@ test("a stratagem the other side used on its own unit this phase reaches that un
   E.useStratagem(s, "p2", { name: "Watch", cp: 1 }, { id: 7, name: "Guards" });
   assert.deepEqual(E.stratagemsUsedOn(s, [7], [{ name: "Watch", summary: "S" }]), [{ name: "Watch", summary: "S" }]);
 });
+test("a stratagem used in one player's turn does not carry into the other player's turn of the same round", () => {
+  const s = { turn: { round: 2, active: "p1", phase: "fight", started: true }, units: [], score: { p1: { cp: 3, cpByRound: {} }, p2: { cp: 3, cpByRound: {} } } };
+  E.useStratagem(s, "p1", { name: "Hard", cp: 1 }, { id: 1, name: "Grunts" });
+  s.turn.active = "p2";
+  assert.deepEqual(E.stratagemsUsedOn(s, [1], [{ name: "Hard", summary: "S" }]), []);
+});

@@ -101,3 +101,41 @@ test("one live attack view; the replay layer stays", async () => {
   assert.doesNotMatch(src, /function openAttackPage|function openAttackSplash|setAttackView/);
   assert.match(src, /async function cinemaReplay/);
 });
+
+/* ---------- final review fixes ---------- */
+test("an auto-hit weapon with variable attacks is not rolled until its attacks are known", () => {
+  const s = E.attackSteps(base({ autoHit: true, bs: null, attacks: null }));
+  assert.deepEqual([s.hit.rolled, s.hit.toRoll.n, s.wound.rolled], [false, 0, false]);
+  assert.equal(E.attackSteps(base({ autoHit: true, bs: null, attacks: null, over: { attacks: 4 } })).hit.toRoll.n, 4);
+});
+test("a hand-picked drop that still leaves too many dice drops the rest too", () => {
+  const h = E.attackSteps(base({ attacks: 3, dice: { hit: [6, 5, 4, 3, 2] }, drop: { hit: [4] } })).hit;
+  assert.equal(h.rows.miss.length + h.rows.hit.length + h.rows.crit.length, 3);
+  assert.deepEqual(h.dropped, [0, 4]);
+});
+test("an ignore-wounds roll for a different number of wounds is not used", () => {
+  const ig = { saves: { left: [0, 0, 0], dice: [6, 6, 6] }, dev: { left: [], dice: [] } };
+  const d = E.attackSteps(base({ dice: { hit: [4, 4], wound: [4, 4], save: [1, 1], ignore: ig } })).damage;
+  assert.deepEqual([d.dealt, d.ignored], [2, 0]);
+});
+test("a typed crit-wound number wins over a rule's", () => {
+  const w = E.attackSteps(base({ conds: [on("anti", { critWound: 4 })], set: { critWound: 6 } })).wound;
+  assert.equal(w.critOn, 6);
+});
+test("under snap shooting a crit or hit re-roll rule the player forces back on applies", () => {
+  const conds = [on("snap", { snapShot: true }), { ...on("y", { critAutoWound: true }, "Y"), force: true }, { ...on("r", { rerollHit: "fails" }), force: true }];
+  const h = E.attackSteps(base({ bs: 3, conds, dice: { hit: [5, 6, 6] } })).hit;
+  assert.deepEqual([h.critOn, h.rows.crit, h.decided.n, h.rerollAllowed, h.critRules], [6, [1, 2], 2, true, ["Y"]]);
+});
+test("dice rolled before the target number is known are listed unsorted", () => {
+  const w = E.attackSteps(base({ woundOn: null, dice: { hit: [4, 4], wound: [3, 5] } })).wound;
+  assert.deepEqual([w.rows.unsorted, w.rolled], [[0, 1], false]);
+});
+test("the card honours the engine: re-roll blocked when not allowed, unsorted dice drawn, forced rules, auto-hit attack roll", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /st\.rerollAllowed \? rerollBtn/);
+  assert.match(src, /rows\.unsorted/);
+  assert.match(src, /\.force = /);
+  assert.match(src, /autoHit && needAtk/);
+  assert.match(src, /ignoreFits/);
+});
