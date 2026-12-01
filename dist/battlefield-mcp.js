@@ -1,5 +1,279 @@
 // supabase/functions/battlefield-mcp/server.ts
 
+// js/engine/actions.js
+var ACTION_TYPES = [
+  "move",
+  "pile_in",
+  "consolidate",
+  "advance",
+  "charge",
+  "location",
+  "deploy",
+  "damage",
+  "remove_slain",
+  "remove_models",
+  "destroy",
+  "restore",
+  "effect",
+  "score",
+  "phase",
+  "stratagem",
+  "secondary",
+  "set"
+];
+var typeOf = (a) => a?.type ?? a?.op;
+function validateAction(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return "an action is an object";
+  const t = typeOf(a);
+  if (!ACTION_TYPES.includes(t)) return "unknown action " + t;
+  return null;
+}
+function applyAll(input, actions, world = {}, opts = {}) {
+  const state2 = structuredClone(input);
+  const logBefore = (state2.log || []).length;
+  const warnings = [], applied = [];
+  const m = world.map || null, ctx = world.terrain || terrainContext(m?.features || []);
+  const touched = /* @__PURE__ */ new Set();
+  const unitOf = (ref, fail) => findUnit(state2, ref) || fail("Unit not found: " + ref);
+  const relocate = (u, c, op, fail) => {
+    if (u.locationState !== "deployed") fail("unit is off-board; use location");
+    if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
+    if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
+    const angle = c.rotation ?? u.angle ?? 0;
+    for (const t of terrainMoveIssues(ctx, u, c.x, c.y, angle)) warnings.push(u.name + ": " + t);
+    u.x = c.x;
+    u.y = c.y;
+    u.angle = angle;
+    if (Array.isArray(c.models)) {
+      if (c.models.length !== u.models.length) fail("models length mismatch");
+      u.models.forEach((mm, k) => {
+        if (Number.isFinite(c.models[k].x)) mm.x = c.models[k].x;
+        if (Number.isFinite(c.models[k].y)) mm.y = c.models[k].y;
+      });
+    }
+    const deploying = op === "move" && deploymentStatus(state2).active;
+    const used = deploying ? 0 : measureOrigin(u), allow = allowance(u);
+    if (deploying) {
+      const role = sideRole(state2.setup, u.side), zone = m && role ? deploymentZone(m.features, role) : null;
+      for (const t of deploymentIssues(state2, u, zone, { coherent: false })) warnings.push(u.name + ": " + t);
+      resetOrigin(u);
+    } else if (allow != null && used > allow + 1e-6) {
+      const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
+      if (opts.allow_overrun) warnings.push(t);
+      else fail(t);
+    }
+    if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
+    const W = Number(state2.board.width), H = Number(state2.board.height);
+    if (modelPolygons(u).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
+    for (const v of state2.units) if (v.id !== u.id && isOnTable(v)) {
+      for (const pa of modelPolygons(u)) for (const pb of modelPolygons(v)) if (polyDistance(pa, pb) < EPS) {
+        warnings.push(u.name + " overlaps " + v.name);
+        break;
+      }
+    }
+    for (const v of state2.units) if (v.side !== u.side && isOnTable(v) && unitDistance(u, v) < ENGAGEMENT_RANGE && state2.turn.phase === "movement") warnings.push(u.name + " ends within " + ENGAGEMENT_RANGE + "\u2033 of " + v.name + " (engagement range)");
+    touched.add(rootOf(state2, u));
+    applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
+  };
+  for (const [i, c0] of actions.entries()) {
+    const op = typeOf(c0), c = { ...c0, op };
+    const where = "#" + (i + 1) + " " + op + (c.unit != null ? " " + c.unit : "");
+    const fail = (t) => {
+      throw Error(where + ": " + t);
+    };
+    const bad = validateAction(c0);
+    if (bad) fail(bad);
+    const u = c.unit != null ? unitOf(c.unit, fail) : null;
+    switch (op) {
+      case "move":
+        if (!u) fail("unit required");
+        relocate(u, c, "move", fail);
+        break;
+      case "pile_in":
+      case "consolidate": {
+        if (!u) fail("unit required");
+        if (u.locationState !== "deployed") fail("unit is off-board");
+        startPileIn(state2, u, op);
+        if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail);
+        else applied.push({ op, unit: u.name, allowance: allowance(u) });
+        break;
+      }
+      case "advance":
+        if (!u) fail("unit required");
+        if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required");
+        rollAdvance(state2, u, c.roll);
+        applied.push({ op: "advance", unit: u.name, allowance: allowance(u) });
+        break;
+      case "charge": {
+        if (!u) fail("unit required");
+        const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null, roll = dice ? dice[0] + dice[1] : Number(c.roll);
+        if (!(roll >= 2 && roll <= 12) || dice && dice.some((d) => !(d >= 1 && d <= 6))) fail("roll 2-12 (or dice: two D6) required");
+        if (c.target != null && !findUnit(state2, c.target)) fail("charge target not found: " + c.target);
+        const e = rollCharge(state2, u, dice || [roll], { target: c.target });
+        applied.push({ op: "charge", unit: u.name, allowance: allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
+        break;
+      }
+      case "location":
+      case "deploy": {
+        if (!u) fail("unit required");
+        const action = canonicalArrival(c.action);
+        const st = u.locationState;
+        const settingUp = deploymentStatus(state2).active;
+        if (op === "deploy" && st !== "undeployed" && !(settingUp && ["reserves", "deployed"].includes(st))) fail("unit is not undeployed");
+        if (action === "embark") {
+          const v = unitOf(c.transport_id, fail);
+          if (u.vehicle || v.id === u.id || v.side !== u.side || !(v.transport || unitKeywords(v).includes("TRANSPORT"))) fail("invalid transport");
+          const deploying = deploymentStatus(state2).active;
+          if (deploying) {
+            if (!["undeployed", "reserves", "deployed"].includes(st)) fail("unit must be on the table, still to place or in reserves");
+            if (!["undeployed", "reserves", "deployed"].includes(v.locationState)) fail("transport must be on the table, still to place or in reserves");
+          } else if (op === "location" && (st !== "deployed" || v.locationState !== "deployed")) fail("unit and transport must be on the table");
+          for (const w of state2.units.filter((w2) => w2.id === u.id || w2.attachedTo === u.id && w2.side === u.side && w2.locationState === st)) {
+            w.locationState = "embarked";
+            w.transportId = v.id;
+          }
+        } else if (action === "reserves") {
+          if (!["deployed", "undeployed"].includes(st)) fail("unit must be on the table or undeployed");
+          for (const w of [u, ...attachedUnits(state2, u, st)]) {
+            w.locationState = "reserves";
+            delete w.transportId;
+          }
+        } else if (["deploy", "disembark", "drop in", "quick arrival", "deploy reserves"].includes(action)) {
+          const need = action === "deploy" ? "undeployed" : action === "disembark" ? "embarked" : "reserves";
+          if (st !== need && !(action === "deploy" && settingUp && ["reserves", "deployed"].includes(st))) fail("unit must be " + need);
+          if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
+          if (Array.isArray(c.models)) {
+            if (c.models.length !== u.models.length) fail("models length mismatch");
+            u.models = u.models.map((mm, k) => ({ ...mm, x: c.models[k].x, y: c.models[k].y }));
+          }
+          const p = { x: c.x, y: c.y, angle: c.rotation ?? u.angle ?? 0 };
+          const riders = attachedPositions(state2, { ...u, models: u.models }, p, st);
+          for (const [w, q] of [[u, p], ...riders.map((r) => [r.unit, r])]) {
+            if (action === "deploy") {
+              const role = sideRole(state2.setup, w.side), zone = m && role ? deploymentZone(m.features, role) : null;
+              const ww = whollyWithin(w, zone, q.x, q.y, q.angle);
+              if (ww === false) warnings.push(w.name + " is not wholly within the " + role + " deployment zone");
+              if (ww === null && w === u) warnings.push("Deployment zone unavailable; verify manually");
+              const e = placementError(state2, w, q, { action: "deploy", enemy: -1 });
+              if (e) warnings.push(w.name + ": " + e);
+            } else {
+              const e = placementError(state2, w, q, { action, disembark: c.disembark ?? 3, enemy: c.enemy ?? 8, edge: c.edge ?? 6, engage: c.engage ?? ENGAGEMENT_RANGE });
+              if (e) warnings.push(w.name + ": " + e);
+            }
+            for (const t of terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
+            w.x = q.x;
+            w.y = q.y;
+            w.angle = q.angle;
+            w.locationState = "deployed";
+            w.arrivalMethod = action;
+            delete w.transportId;
+            delete w.needsEmergencyDisembark;
+            if (w !== u) {
+              resetOrigin(w);
+              applied.push({ op, unit: w.name, action, status: "deployed", attachedTo: u.name, x: round2(q.x), y: round2(q.y) });
+            }
+          }
+        } else fail("unknown action " + action);
+        resetOrigin(u);
+        applied.push({ op, unit: u.name, action, status: u.locationState });
+        break;
+      }
+      // Attacks resolve together: models brought to 0 wounds are marked slain and stay until removed (remove_slain,
+      // or the player removes them; changing phase removes any left). remove_now: true removes them at once.
+      case "damage": {
+        if (!u) fail("unit required");
+        const r = applyWounds(state2, u, c.wounds, { damage: c.damage, model: c.model, defer: !c.remove_now });
+        applied.push({ op: "damage", unit: u.name, ...r });
+        break;
+      }
+      case "remove_slain": {
+        const list = u ? [u] : state2.units.filter((v) => v.models?.some((mm) => mm.slain) && (!c.side || v.side === c.side));
+        for (const v of list) applied.push({ op: "remove_slain", unit: v.name, removed: removeSlain(state2, v).length, destroyed: v.locationState === "destroyed" });
+        break;
+      }
+      case "remove_models": {
+        if (!u) fail("unit required");
+        const out = Array.isArray(c.model_ids) ? removeModelsById(state2, u, c.model_ids) : Array.isArray(c.indexes) ? removeModels(state2, u, c.indexes) : removeModelCount(state2, u, c.count ?? 1);
+        applied.push({ op: "remove_models", unit: u.name, removed: out.length, remaining: u.models.length });
+        break;
+      }
+      case "destroy":
+        if (!u) fail("unit required");
+        destroyUnit(state2, u, { by: c.reason });
+        applied.push({ op: "destroy", unit: u.name });
+        break;
+      case "restore":
+        if (!u) fail("unit required");
+        restoreUnit(state2, u);
+        applied.push({ op: "restore", unit: u.name });
+        break;
+      case "effect":
+        if (!u) fail("unit required");
+        if (!c.label) fail("label required");
+        if (c.remove) removeEffect(state2, u, c.label);
+        else addEffect(state2, u, { label: c.label, expires: c.expires, mods: c.mods, note: c.reason });
+        applied.push({ op: "effect", unit: u.name, label: c.label, removed: !!c.remove });
+        break;
+      case "score": {
+        if (c.mission) {
+          const sc = setCondition(state2, c.side, c.round || state2.turn.round, { kind: c.kind === "secondary" ? "secondary" : "primary", mission: c.mission, index: c.index ?? 0, vp: c.vp, n: c.n ?? 1, label: c.reason });
+          applied.push({ op: "score", side: c.side, mission: c.mission, primary: sc.primary, secondary: sc.secondary, total: vpTotal(sc) });
+        } else applied.push({ op: "score", ...addVP(state2, c.side, c.kind || "primary", c.delta, c.reason) });
+        break;
+      }
+      case "phase": {
+        if (c.to === "next" || !c.to && !c.phase && c.round == null) {
+          const r = advancePhase(state2);
+          applied.push({ op: "phase", to: r.to, prompts: r.prompts });
+        } else {
+          setPhase(state2, { round: c.round, active: c.active, phase: c.to || c.phase });
+          applied.push({ op: "phase", to: { ...state2.turn } });
+        }
+        break;
+      }
+      case "stratagem": {
+        if (!c.side || !c.name || !(Number(c.cp) >= 0)) fail("side, name and cp required");
+        const e = useStratagem(state2, c.side, { name: String(c.name), cp: Number(c.cp) }, u || void 0);
+        applied.push({ op: "stratagem", side: c.side, name: e.name, unit: e.unitName, cp: e.cpTo });
+        break;
+      }
+      case "secondary": {
+        if (!c.side) fail("side required");
+        if (!Array.isArray(world.secondaries)) fail("the secondary mission catalog is needed (world.secondaries)");
+        const card = world.secondaries.find((x) => String(x.mission_name).toLowerCase() === String(c.name || "").trim().toLowerCase());
+        if (!card) fail("unknown secondary mission: " + c.name + " (see list_secondary_missions)");
+        if (!c.remove && c.mode === "fixed" && !card.fixed_available) fail(card.mission_name + " can't be held as a fixed mission");
+        const e = setSecondary(state2, c.side, { name: card.mission_name, mode: c.mode, done: c.done, discard: c.discard, remove: c.remove });
+        applied.push({ op: "secondary", side: c.side, name: card.mission_name, action: e?.action || "unchanged", active: state2.score[c.side].secondaries.map((x) => x.name + (x.done ? " \u2713" : "")) });
+        break;
+      }
+      case "set": {
+        if (!u) fail("unit required");
+        const f = c.fields || {};
+        for (const k of ["wounds", "oc", "move", "datasheet", "keywords", "loadout"]) if (f[k] !== void 0) u[k] = f[k];
+        if (f.wounds) {
+          u.override = { ...u.override || {}, W: Number(f.wounds) };
+          u.models.forEach((mm) => {
+            if (mm.wounds == null || mm.wounds > f.wounds) mm.wounds = Number(f.wounds);
+          });
+        }
+        applied.push({ op: "set", unit: u.name, fields: Object.keys(f) });
+        break;
+      }
+      default:
+        fail("unknown op");
+    }
+  }
+  for (const r of touched) {
+    const u = state2.units.find((v) => String(v.id) === r);
+    if (u) {
+      const c = coherency(state2, u);
+      if (!c.ok) warnings.push(u.name + " coherency: " + c.issues.join("; "));
+    }
+  }
+  return { state: state2, events: (state2.log || []).slice(logBefore), warnings: [...new Set(warnings)], applied };
+}
+
 // js/ruleset.js
 var RULESET = Object.freeze({
   phases: Object.freeze(["command", "movement", "shooting", "charge", "fight"]),
@@ -2178,243 +2452,13 @@ Deno.serve(async (req) => {
   let secondaryCards = null;
   const secondaryCatalog = async () => secondaryCards ??= await api("mission_secondary_catalog?edition=eq.11&select=mission_name,fixed_available");
   const applyChanges = async (state2, changes, opts = {}) => {
-    const warnings = [], applied = [];
     const { m, ctx } = await terrainFor(state2);
-    const touched = /* @__PURE__ */ new Set();
-    const relocate = (u, c, op, fail) => {
-      if (u.locationState !== "deployed") fail("unit is off-board; use location");
-      if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
-      if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
-      const angle = c.rotation ?? u.angle ?? 0;
-      for (const t of terrainMoveIssues(ctx, u, c.x, c.y, angle)) warnings.push(u.name + ": " + t);
-      u.x = c.x;
-      u.y = c.y;
-      u.angle = angle;
-      if (Array.isArray(c.models)) {
-        if (c.models.length !== u.models.length) fail("models length mismatch");
-        u.models.forEach((mm, k) => {
-          if (Number.isFinite(c.models[k].x)) mm.x = c.models[k].x;
-          if (Number.isFinite(c.models[k].y)) mm.y = c.models[k].y;
-        });
-      }
-      const deploying = op === "move" && deploymentStatus(state2).active;
-      const used = deploying ? 0 : measureOrigin(u), allow = allowance(u);
-      if (deploying) {
-        const role = sideRole(state2.setup, u.side), zone = m && role ? deploymentZone(m.features, role) : null;
-        for (const t of deploymentIssues(state2, u, zone, { coherent: false })) warnings.push(u.name + ": " + t);
-        resetOrigin(u);
-      } else if (allow != null && used > allow + 1e-6) {
-        const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
-        if (opts.allow_overrun) warnings.push(t);
-        else fail(t);
-      }
-      if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
-      const W = Number(state2.board.width), H = Number(state2.board.height);
-      if (modelPolygons(u).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
-      for (const v of state2.units) if (v.id !== u.id && isOnTable(v)) {
-        for (const pa of modelPolygons(u)) for (const pb of modelPolygons(v)) if (polyDistance(pa, pb) < EPS) {
-          warnings.push(u.name + " overlaps " + v.name);
-          break;
-        }
-      }
-      for (const v of state2.units) if (v.side !== u.side && isOnTable(v) && unitDistance(u, v) < ENGAGEMENT_RANGE && state2.turn.phase === "movement") warnings.push(u.name + " ends within " + ENGAGEMENT_RANGE + "\u2033 of " + v.name + " (engagement range)");
-      touched.add(rootOf(state2, u));
-      applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
-    };
-    for (const [i, c] of changes.entries()) {
-      const where = "#" + (i + 1) + " " + c.op + (c.unit != null ? " " + c.unit : "");
-      const fail = (t) => {
-        throw Error(where + ": " + t);
-      };
-      const u = c.unit != null ? unitOf(state2, c.unit) : null;
-      switch (c.op) {
-        case "move":
-          if (!u) fail("unit required");
-          relocate(u, c, "move", fail);
-          break;
-        case "pile_in":
-        case "consolidate": {
-          if (!u) fail("unit required");
-          if (u.locationState !== "deployed") fail("unit is off-board");
-          startPileIn(state2, u, c.op);
-          if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, c.op, fail);
-          else applied.push({ op: c.op, unit: u.name, allowance: allowance(u) });
-          break;
-        }
-        case "advance":
-          if (!u) fail("unit required");
-          if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required");
-          rollAdvance(state2, u, c.roll);
-          applied.push({ op: "advance", unit: u.name, allowance: allowance(u) });
-          break;
-        case "charge": {
-          if (!u) fail("unit required");
-          const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null, roll = dice ? dice[0] + dice[1] : Number(c.roll);
-          if (!(roll >= 2 && roll <= 12) || dice && dice.some((d) => !(d >= 1 && d <= 6))) fail("roll 2-12 (or dice: two D6) required");
-          if (c.target != null && !findUnit(state2, c.target)) fail("charge target not found: " + c.target);
-          const e = rollCharge(state2, u, dice || [roll], { target: c.target });
-          applied.push({ op: "charge", unit: u.name, allowance: allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
-          break;
-        }
-        case "location":
-        case "deploy": {
-          if (!u) fail("unit required");
-          const action = canonicalArrival(c.action);
-          const st = u.locationState;
-          const settingUp = deploymentStatus(state2).active;
-          if (c.op === "deploy" && st !== "undeployed" && !(settingUp && ["reserves", "deployed"].includes(st))) fail("unit is not undeployed");
-          if (action === "embark") {
-            const v = unitOf(state2, c.transport_id);
-            if (u.vehicle || v.id === u.id || v.side !== u.side || !(v.transport || unitKeywords(v).includes("TRANSPORT"))) fail("invalid transport");
-            const deploying = deploymentStatus(state2).active;
-            if (deploying) {
-              if (!["undeployed", "reserves", "deployed"].includes(st)) fail("unit must be on the table, still to place or in reserves");
-              if (!["undeployed", "reserves", "deployed"].includes(v.locationState)) fail("transport must be on the table, still to place or in reserves");
-            } else if (c.op === "location" && (st !== "deployed" || v.locationState !== "deployed")) fail("unit and transport must be on the table");
-            for (const w of state2.units.filter((w2) => w2.id === u.id || w2.attachedTo === u.id && w2.side === u.side && w2.locationState === st)) {
-              w.locationState = "embarked";
-              w.transportId = v.id;
-            }
-          } else if (action === "reserves") {
-            if (!["deployed", "undeployed"].includes(st)) fail("unit must be on the table or undeployed");
-            for (const w of [u, ...attachedUnits(state2, u, st)]) {
-              w.locationState = "reserves";
-              delete w.transportId;
-            }
-          } else if (["deploy", "disembark", "drop in", "quick arrival", "deploy reserves"].includes(action)) {
-            const need = action === "deploy" ? "undeployed" : action === "disembark" ? "embarked" : "reserves";
-            if (st !== need && !(action === "deploy" && settingUp && ["reserves", "deployed"].includes(st))) fail("unit must be " + need);
-            if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
-            if (Array.isArray(c.models)) {
-              if (c.models.length !== u.models.length) fail("models length mismatch");
-              u.models = u.models.map((mm, k) => ({ ...mm, x: c.models[k].x, y: c.models[k].y }));
-            }
-            const p = { x: c.x, y: c.y, angle: c.rotation ?? u.angle ?? 0 };
-            const riders = attachedPositions(state2, { ...u, models: u.models }, p, st);
-            for (const [w, q] of [[u, p], ...riders.map((r) => [r.unit, r])]) {
-              if (action === "deploy") {
-                const role = sideRole(state2.setup, w.side), zone = m && role ? deploymentZone(m.features, role) : null;
-                const ww = whollyWithin(w, zone, q.x, q.y, q.angle);
-                if (ww === false) warnings.push(w.name + " is not wholly within the " + role + " deployment zone");
-                if (ww === null && w === u) warnings.push("Deployment zone unavailable; verify manually");
-                const e = placementError(state2, w, q, { action: "deploy", enemy: -1 });
-                if (e) warnings.push(w.name + ": " + e);
-              } else {
-                const e = placementError(state2, w, q, { action, disembark: c.disembark ?? 3, enemy: c.enemy ?? 8, edge: c.edge ?? 6, engage: c.engage ?? ENGAGEMENT_RANGE });
-                if (e) warnings.push(w.name + ": " + e);
-              }
-              for (const t of terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
-              w.x = q.x;
-              w.y = q.y;
-              w.angle = q.angle;
-              w.locationState = "deployed";
-              w.arrivalMethod = action;
-              delete w.transportId;
-              delete w.needsEmergencyDisembark;
-              if (w !== u) {
-                resetOrigin(w);
-                applied.push({ op: c.op, unit: w.name, action, status: "deployed", attachedTo: u.name, x: round2(q.x), y: round2(q.y) });
-              }
-            }
-          } else fail("unknown action " + action);
-          resetOrigin(u);
-          applied.push({ op: c.op, unit: u.name, action, status: u.locationState });
-          break;
-        }
-        // Attacks resolve together: models brought to 0 wounds are marked slain and stay until removed (remove_slain,
-        // or the player removes them; changing phase removes any left). remove_now: true removes them at once.
-        case "damage": {
-          if (!u) fail("unit required");
-          const r = applyWounds(state2, u, c.wounds, { damage: c.damage, model: c.model, defer: !c.remove_now });
-          applied.push({ op: "damage", unit: u.name, ...r });
-          break;
-        }
-        case "remove_slain": {
-          const list = u ? [u] : state2.units.filter((v) => v.models?.some((m2) => m2.slain) && (!c.side || v.side === c.side));
-          for (const v of list) applied.push({ op: "remove_slain", unit: v.name, removed: removeSlain(state2, v).length, destroyed: v.locationState === "destroyed" });
-          break;
-        }
-        case "remove_models": {
-          if (!u) fail("unit required");
-          const out = Array.isArray(c.model_ids) ? removeModelsById(state2, u, c.model_ids) : Array.isArray(c.indexes) ? removeModels(state2, u, c.indexes) : removeModelCount(state2, u, c.count ?? 1);
-          applied.push({ op: "remove_models", unit: u.name, removed: out.length, remaining: u.models.length });
-          break;
-        }
-        case "destroy":
-          if (!u) fail("unit required");
-          destroyUnit(state2, u, { by: c.reason });
-          applied.push({ op: "destroy", unit: u.name });
-          break;
-        case "restore":
-          if (!u) fail("unit required");
-          restoreUnit(state2, u);
-          applied.push({ op: "restore", unit: u.name });
-          break;
-        case "effect":
-          if (!u) fail("unit required");
-          if (!c.label) fail("label required");
-          if (c.remove) removeEffect(state2, u, c.label);
-          else addEffect(state2, u, { label: c.label, expires: c.expires, mods: c.mods, note: c.reason });
-          applied.push({ op: "effect", unit: u.name, label: c.label, removed: !!c.remove });
-          break;
-        case "score": {
-          if (c.mission) {
-            const sc = setCondition(state2, c.side, c.round || state2.turn.round, { kind: c.kind === "secondary" ? "secondary" : "primary", mission: c.mission, index: c.index ?? 0, vp: c.vp, n: c.n ?? 1, label: c.reason });
-            applied.push({ op: "score", side: c.side, mission: c.mission, primary: sc.primary, secondary: sc.secondary, total: vpTotal(sc) });
-          } else applied.push({ op: "score", ...addVP(state2, c.side, c.kind || "primary", c.delta, c.reason) });
-          break;
-        }
-        case "phase": {
-          if (c.to === "next" || !c.to && !c.phase && c.round == null) {
-            const r = advancePhase(state2);
-            applied.push({ op: "phase", to: r.to, prompts: r.prompts });
-          } else {
-            setPhase(state2, { round: c.round, active: c.active, phase: c.to || c.phase });
-            applied.push({ op: "phase", to: { ...state2.turn } });
-          }
-          break;
-        }
-        case "stratagem": {
-          if (!c.side || !c.name || !(Number(c.cp) >= 0)) fail("side, name and cp required");
-          const e = useStratagem(state2, c.side, { name: String(c.name), cp: Number(c.cp) }, u || void 0);
-          applied.push({ op: "stratagem", side: c.side, name: e.name, unit: e.unitName, cp: e.cpTo });
-          break;
-        }
-        case "secondary": {
-          if (!c.side) fail("side required");
-          const cat = await secondaryCatalog();
-          const card = cat.find((x) => String(x.mission_name).toLowerCase() === String(c.name || "").trim().toLowerCase());
-          if (!card) fail("unknown secondary mission: " + c.name + " (see list_secondary_missions)");
-          if (!c.remove && c.mode === "fixed" && !card.fixed_available) fail(card.mission_name + " can't be held as a fixed mission");
-          const e = setSecondary(state2, c.side, { name: card.mission_name, mode: c.mode, done: c.done, discard: c.discard, remove: c.remove });
-          applied.push({ op: "secondary", side: c.side, name: card.mission_name, action: e?.action || "unchanged", active: state2.score[c.side].secondaries.map((x) => x.name + (x.done ? " \u2713" : "")) });
-          break;
-        }
-        case "set": {
-          if (!u) fail("unit required");
-          const f = c.fields || {};
-          for (const k of ["wounds", "oc", "move", "datasheet", "keywords", "loadout"]) if (f[k] !== void 0) u[k] = f[k];
-          if (f.wounds) {
-            u.override = { ...u.override || {}, W: Number(f.wounds) };
-            u.models.forEach((mm) => {
-              if (mm.wounds == null || mm.wounds > f.wounds) mm.wounds = Number(f.wounds);
-            });
-          }
-          applied.push({ op: "set", unit: u.name, fields: Object.keys(f) });
-          break;
-        }
-        default:
-          fail("unknown op");
-      }
-    }
-    for (const r of touched) {
-      const u = state2.units.find((v) => String(v.id) === r);
-      if (u) {
-        const c = coherency(state2, u);
-        if (!c.ok) warnings.push(u.name + " coherency: " + c.issues.join("; "));
-      }
-    }
-    return { warnings: [...new Set(warnings)], applied };
+    const needsCatalog = changes.some((c) => (c?.type ?? c?.op) === "secondary");
+    const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : void 0 };
+    const r = applyAll(state2, changes, world, opts);
+    for (const k of Object.keys(state2)) delete state2[k];
+    Object.assign(state2, r.state);
+    return { warnings: r.warnings, applied: r.applied };
   };
   const brief = async (game, side) => {
     const s = game.state, { m } = await terrainFor(s);
