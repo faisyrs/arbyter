@@ -208,6 +208,7 @@ async function commit(action = "turn", why = "") {
     cloudRevision = Number(rev);
     savedRedo = { at: cloudRevision, n: 0 }; // a new save ends the chance to redo
     proposalBaseline = JSON.stringify(state);
+    loadedMetadata.journal = []; // the next save records only the actions taken after this one
     clearLocalHistory(before); // a save point: local undo never reaches back past it
     $("cloudGameId").textContent = "Game: " + cloudGameId + " · revision " + cloudRevision;
     if (why) toast(why + " · saved r" + cloudRevision);

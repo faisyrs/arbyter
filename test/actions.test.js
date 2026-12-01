@@ -69,3 +69,13 @@ test("an action on a state saved before journals works", () => {
   delete s.journal;
   assert.doesNotThrow(() => E.apply(s, { type: "move", unit: "U1", x: 12, y: 10 }));
 });
+
+test("each applied action is recorded in the state's journal, with who and when", () => {
+  const s = started([inf(1, "p1", 10, 10)]);
+  const r = E.applyAll(s, [{ type: "move", unit: "U1", x: 12, y: 10 }, { op: "effect", unit: "U1", label: "Charged" }], {}, { by: "ai", at: "2026-12-01T00:00:00Z" });
+  assert.deepEqual(r.state.journal.map((j) => [j.action.type, j.by, j.at]), [["move", "ai", "2026-12-01T00:00:00Z"], ["effect", "ai", "2026-12-01T00:00:00Z"]]);
+  assert.equal(r.state.journal[1].action.op, undefined, "stored under its canonical field name");
+  assert.equal(E.apply(r.state, { type: "move", unit: "U1", x: 13, y: 10 }).state.journal.length, 3, "a journal grows until it is started again");
+  assert.deepEqual(E.startJournal(r.state).journal, []);
+  assert.equal(r.state.journal.length, 2, "startJournal doesn't change its input");
+});

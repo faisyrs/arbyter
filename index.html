@@ -286,7 +286,7 @@ function cloudState(){units.forEach(measureOrigin);return {...loadedMetadata,asO
 async function cloudLoadState(state){
  if(!state||!Array.isArray(state.units)||state.board?.width!==44||state.board?.height!==60)throw Error('Invalid stored battlefield');
  if(state.version!==2)throw Error("This game was saved by an older version of the app and can't be opened.");
- const nextMap=await fetchCatalogMap(state.map_id);activeCatalogMap=nextMap;loadedMetadata=structuredClone(state);delete loadedMetadata.units;delete loadedMetadata.map_id;clearLocalHistory();placement=null;showPlacementControls();drag=null;units=structuredClone(state.units);units.forEach(u=>{initModels(u);measureOrigin(u)});selected=units[0]?.id??selected;render();
+ const nextMap=await fetchCatalogMap(state.map_id);activeCatalogMap=nextMap;loadedMetadata=structuredClone(state);loadedMetadata.journal=[];delete loadedMetadata.units;delete loadedMetadata.map_id;clearLocalHistory();placement=null;showPlacementControls();drag=null;units=structuredClone(state.units);units.forEach(u=>{initModels(u);measureOrigin(u)});selected=units[0]?.id??selected;render();
 }
 async function runCloud(fn){try{cloudMessage('Working…');await fn()}catch(e){cloudMessage('Cloud error: '+e.message)}}
 // Sign-in in whichever browser needs it: type the email's code, or paste its sign-in link (copied, not opened),

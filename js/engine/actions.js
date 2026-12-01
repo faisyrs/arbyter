@@ -18,6 +18,9 @@ export function validateAction(a) {
   return null;
 }
 
+/** The state with an empty journal: called after each save, and after undo or redo. */
+export const startJournal = (state) => ({ ...state, journal: [] });
+
 /** Apply one action. */
 export function apply(state, action, world = {}, opts = {}) {
   const r = applyAll(state, [action], world, opts);
@@ -57,8 +60,14 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     touched.add(E.rootOf(state, u));
     applied.push({ op, unit: u.name, moved: E.round2(used), allowance: allow == null ? "no limit" : E.round2(allow) });
   };
+  // The journal: every action applied since the last save, each { action, by, at }; a saved revision's journal is the
+  // list of actions that produced it.
+  if (!Array.isArray(state.journal)) state.journal = [];
+  const at = opts.at ?? new Date().toISOString();
   for (const [i, c0] of actions.entries()) {
     const op = typeOf(c0), c = { ...c0, op };
+    const { op: _legacy, by: actionBy, ...rest } = c0 || {};
+    state.journal.push({ action: { type: op, ...rest, type: op }, by: actionBy ?? opts.by ?? "player", at });
     const where = "#" + (i + 1) + " " + op + (c.unit != null ? " " + c.unit : "");
     const fail = (t) => { throw Error(where + ": " + t); };
     const bad = validateAction(c0);

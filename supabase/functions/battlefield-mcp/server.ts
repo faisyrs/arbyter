@@ -218,7 +218,8 @@ Deno.serve(async (req) => {
     const { m, ctx } = await terrainFor(state);
     const needsCatalog = changes.some((c: any) => (c?.type ?? c?.op) === "secondary");
     const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : undefined };
-    const r = E.applyAll(state, changes, world, opts);
+    // A proposal's journal is the AI's changes in it, on top of the saved state.
+    const r = E.applyAll(E.startJournal(state), changes, world, { by: "ai", ...opts });
     for (const k of Object.keys(state)) delete state[k];
     Object.assign(state, r.state);
     return { warnings: r.warnings, applied: r.applied };

@@ -28,6 +28,7 @@ function validateAction(a) {
   if (!ACTION_TYPES.includes(t)) return "unknown action " + t;
   return null;
 }
+var startJournal = (state2) => ({ ...state2, journal: [] });
 function applyAll(input, actions, world = {}, opts = {}) {
   const state2 = structuredClone(input);
   const logBefore = (state2.log || []).length;
@@ -75,8 +76,12 @@ function applyAll(input, actions, world = {}, opts = {}) {
     touched.add(rootOf(state2, u));
     applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
   };
+  if (!Array.isArray(state2.journal)) state2.journal = [];
+  const at2 = opts.at ?? (/* @__PURE__ */ new Date()).toISOString();
   for (const [i, c0] of actions.entries()) {
     const op = typeOf(c0), c = { ...c0, op };
+    const { op: _legacy, by: actionBy, ...rest } = c0 || {};
+    state2.journal.push({ action: { type: op, ...rest, type: op }, by: actionBy ?? opts.by ?? "player", at: at2 });
     const where = "#" + (i + 1) + " " + op + (c.unit != null ? " " + c.unit : "");
     const fail = (t) => {
       throw Error(where + ": " + t);
@@ -2455,7 +2460,7 @@ Deno.serve(async (req) => {
     const { m, ctx } = await terrainFor(state2);
     const needsCatalog = changes.some((c) => (c?.type ?? c?.op) === "secondary");
     const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : void 0 };
-    const r = applyAll(state2, changes, world, opts);
+    const r = applyAll(startJournal(state2), changes, world, { by: "ai", ...opts });
     for (const k of Object.keys(state2)) delete state2[k];
     Object.assign(state2, r.state);
     return { warnings: r.warnings, applied: r.applied };

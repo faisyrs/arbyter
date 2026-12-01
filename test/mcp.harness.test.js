@@ -526,3 +526,11 @@ test("rule tags are shown by the content's name and found by either name", async
     assert.ok(line && /events: [^;]*steady_check/.test(line), tag + ": " + JSON.stringify(r.rules));
   }
 });
+
+test("a proposal's state records the actions that produced it, as the AI's", async () => {
+  const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "effect", unit: "Grunts", label: "Charged" }] });
+  assert.equal(r.error, undefined, r.error);
+  const j = db.proposals.at(-1).proposed_state.journal;
+  assert.deepEqual(j.map((x) => [x.action.type, x.action.label, x.by]), [["effect", "Charged", "ai"]]);
+  db.proposals.length = 0;
+});
