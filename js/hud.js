@@ -508,8 +508,16 @@ window.drawMarker = function (u, sel) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const poly of polys) for (const [x, y] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const cx = ((x0 + x1) / 2) * Sx;
+    // Attached units: a leader shows a dashed line to the unit it leads and names it; the unit names its leaders.
+    const lead = leaderOf(u), led = ledBy(u);
+    if (lead) {
+      const a = footprintCentre(u), b = footprintCentre(lead);
+      if (a && b) { ctx.save(); ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = (SIDE_COLOR[u.side] || "#fff") + "cc"; ctx.beginPath(); ctx.moveTo(a.x * Sx, a.y * Sx); ctx.lineTo(b.x * Sx, b.y * Sx); ctx.stroke(); ctx.restore(); }
+    }
     const lines = [];
     if (show("labels") || sel) lines.push([u.name.length > 24 ? u.name.slice(0, 22) + "…" : u.name, "#fff", "bold 13px system-ui"]);
+    if ((show("labels") || sel) && lead) lines.push(["leading " + lead.name, "#cfe3ee", "11px system-ui"]);
+    if ((show("labels") || sel) && led.length) { const t = "with " + led.map((v) => v.name).join(", "); lines.push([t.length > 40 ? t.slice(0, 38) + "…" : t, "#cfe3ee", "11px system-ui"]); }
     if (E.sizeUnknown(u)) lines.push(["size unknown", "#ffb000", "bold 11px system-ui"]);
     if (show("status") && u.effects?.length) lines.push([u.effects.map((e) => e.label.split(/[ /]/)[0]).join(" · "), "#ffe080", "bold 11px system-ui"]);
     let ty = y0 * Sx - 5;
@@ -523,6 +531,20 @@ window.drawMarker = function (u, sel) {
     for (const [t, col, font] of lines.reverse()) { ctx.font = font; ctx.fillStyle = col; ctx.strokeText(t, cx, ty); ctx.fillText(t, cx, ty); ty -= 13; }
   } catch (e) { console.warn("marker", e); }
 };
+
+/** The unit a deployed leader is attached to (on the table too), or null; and the leaders attached to a unit. */
+function leaderOf(u) {
+  if (u?.attachedTo == null) return null;
+  const p = units.find((v) => v.id === u.attachedTo && v.side === u.side);
+  return p && E.isOnTable(p) && E.isOnTable(u) ? p : null;
+}
+const ledBy = (u) => (E.isOnTable(u) ? units.filter((v) => v.attachedTo === u.id && v.side === u.side && E.isOnTable(v)) : []);
+function footprintCentre(u) {
+  const pts = E.modelPolygons(u).flat();
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
 
 /* ---------- proposal preview: draw each pending proposal as a diff against the board ---------- */
 const GHOST = { p1: "#e06a55", p2: "#3cc79a" };
@@ -908,6 +930,12 @@ function updateCard() {
   body.append(el("div", { class: "row" },
     (u.effects || []).map((e) => el("span", { class: "chip", title: "Tap to remove · expires " + (typeof e.expires === "string" ? e.expires.replace(/_/g, " ") : "later"), onclick: () => { snap(); act({ type: "effect", unit: u.id, id: e.id, remove: true }); commit("effect"); } }, e.label, " ×")),
     btn("+Effect", () => openEffects(u)), s ? btn("Datasheet", () => openSheet(u, s)) : btn("Link sheet", () => openLink(u)), btn("Gear", () => openSheet(u, s, "gear"), { title: "Each model's weapons and wargear; fix them by hand" })));
+  // Attached units: a unit lists its leaders, a leader names the unit it leads; tapping one opens its card.
+  const parent = u.attachedTo != null ? units.find((v) => v.id === u.attachedTo && v.side === u.side) : null;
+  const leaders = units.filter((v) => v.attachedTo === u.id && v.side === u.side);
+  const open = (v) => () => { selected = v.id; cardMin = false; render(); };
+  if (parent) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Leading:"), btn(parent.name, open(parent), { title: "Open this unit's card" })));
+  if (leaders.length) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Attached:"), leaders.map((v) => btn(v.name, open(v), { title: "Open this leader's card" }))));
   // A transport lists the units embarked in it; tapping one opens its card.
   const aboard = passengersOf(u, false);
   if (aboard.length) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Embarked:"),
