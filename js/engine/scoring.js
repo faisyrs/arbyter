@@ -86,6 +86,9 @@ export function setSecondary(state, side, c) {
   if (i >= 0) {
     if (c.done == null || !!c.done === !!list[i].done) return null;
     list[i].done = !!c.done;
+    // The round (and whose turn) it scored in: now, or an earlier round the player picks.
+    if (c.done) { const t = moment(state); list[i].doneRound = Number(c.round ?? t.round) || null; list[i].doneSide = c.round != null ? side : t.active ?? side; }
+    else { delete list[i].doneRound; delete list[i].doneSide; }
     return entry(c.done ? "complete" : "reopen", list[i]);
   }
   const card = { name, mode: c.mode === "fixed" ? "fixed" : "tactical", vp: Number(c.vp || 0), done: !!c.done };

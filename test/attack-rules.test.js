@@ -141,3 +141,28 @@ test("the attack log shows re-rolled saves as before → after", () => {
   const line = E.entryText({ kind: "attack", attacker: 1, target: 2, weapon: "Gun", attacks: 1, hits: [5], hitCount: 1, wounds: [5], woundCount: 1, saves: [2], saveRe: [[0, 1]], saveOn: 3, saveNeed: 3, failed: 1, damage: [1] }, { units: [] });
   assert.match(line, /save 3\+ \[1→2\]/);
 });
+
+/* ---------- weapon rules the player can switch on ---------- */
+test("weaponOptions offers the common weapon rules for this kind of attack, off, and the rest under others", () => {
+  const ranged = E.weaponOptions({ weapon: { name: "Gun", keywords: "" }, melee: false, targetKeywords: ["INFANTRY", "FLY"] });
+  const ids = (xs) => xs.map((c) => c.id);
+  assert.deepEqual(ids(ranged.likely), ["opt:critAutoWound", "opt:critExtraHits", "opt:critMortals", "opt:woundReroll", "opt:stationaryHit", "opt:ignoreCover"]);
+  assert.ok(ranged.likely.every((c) => c.on === false && c.step));
+  assert.ok(ids(ranged.others).includes("opt:critWoundsVs:INFANTRY"), "a critical-wounds rule for each of the target's keywords");
+  assert.ok(ids(ranged.others).includes("opt:critExtraHits:2"));
+  const melee = E.weaponOptions({ weapon: { name: "Claw" }, melee: true, targetKeywords: [] });
+  assert.ok(ids(melee.likely).includes("opt:chargeWound") && !ids(melee.likely).includes("opt:stationaryHit"));
+});
+
+test("weaponOptions leaves out a rule the attack already has", () => {
+  const have = [{ id: "critMortals" }, { id: "critExtraHits" }];
+  const o = E.weaponOptions({ weapon: { name: "Gun" }, melee: false, targetKeywords: [], have });
+  assert.ok(!o.likely.some((c) => c.id === "opt:critMortals" || c.id === "opt:critExtraHits"));
+});
+
+test("a critical-wounds rule switched on lowers the critical wound roll", () => {
+  const o = E.weaponOptions({ weapon: { name: "Gun" }, melee: false, targetKeywords: ["INFANTRY"] });
+  const c = o.others.find((x) => x.id === "opt:critWoundsVs:INFANTRY");
+  assert.equal(E.conditionEffects([{ ...c, on: true }]).critWound, 4);
+  assert.equal(E.conditionEffects([c]).critWound, null);
+});

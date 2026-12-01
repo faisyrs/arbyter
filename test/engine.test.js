@@ -1167,3 +1167,14 @@ test("an objective in a ruin made of two physical pieces uses the whole logical 
   const s = game([inf(1, "p1", 19, 19, 1)]); // only in the far piece
   assert.equal(E.objectiveControl(s, objs).objectives[0].controller, "p1");
 });
+
+test("a secondary scored now, or in an earlier round, records the round and turn it scored in", () => {
+  const s = started([]); s.turn.round = 3; s.turn.active = "p2";
+  E.setSecondary(s, "p2", { name: "Centre Ground", mode: "tactical" });
+  E.setSecondary(s, "p2", { name: "Centre Ground", done: true });
+  assert.deepEqual([s.score.p2.secondaries[0].doneRound, s.score.p2.secondaries[0].doneSide], [3, "p2"]);
+  E.setSecondary(s, "p2", { name: "Centre Ground", done: false });
+  assert.equal(s.score.p2.secondaries[0].doneRound, undefined);
+  E.setSecondary(s, "p2", { name: "Centre Ground", done: true, round: 2 });
+  assert.equal(s.score.p2.secondaries[0].doneRound, 2);
+});

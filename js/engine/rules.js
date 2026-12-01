@@ -599,9 +599,26 @@ export function attackConditions(ctx = {}) {
   fromText(targetSheet?.abilities, "target", "target");
   return out;
 }
+/* Weapon rules the player can switch on for one attack (a stratagem or an ability may grant them): `likely` are the
+   common ones for this kind of attack, `others` the rest the engine can apply, including a critical-wounds rule for each
+   of the target's keywords. Each is a condition, off, like those from attackConditions; rules in `have` are left out. */
+const OPTION_EFFECT = { critAutoWound: () => ({ critAutoWound: true }), critExtraHits: (v) => ({ critExtraHits: v }), critMortals: () => ({ critMortals: true }),
+  woundReroll: () => ({ rerollWound: "fails" }), stationaryHit: () => ({ hit: 1 }), chargeWound: () => ({ wound: 1 }), ignoreCover: () => ({}),
+  critWoundsVs: (v) => ({ critWound: v.on }) };
+const OPTION_STEP = { ignoreCover: "hit", critWoundsVs: "wound" };
+export function weaponOptions({ melee, targetKeywords = [], have = [] } = {}) {
+  const had = new Set(have.map((c) => String(c.id).split(":")[0]));
+  const opt = (id, value, key) => ({ id: "opt:" + id + (key ? ":" + key : ""), label: effectName(id, value), source: "added", on: false, effect: OPTION_EFFECT[id](value),
+    step: OPTION_STEP[id] ?? conditionStep(OPTION_EFFECT[id](value)), summary: EFFECTS[id](value), kind: "weapon", when: null });
+  const likely = [["critAutoWound", true], ["critExtraHits", "1"], ["critMortals", true], ["woundReroll", true], ...(melee ? [["chargeWound", true]] : [["stationaryHit", true], ["ignoreCover", true]])]
+    .filter(([id]) => !had.has(id)).map(([id, v]) => opt(id, v));
+  const others = [opt("critExtraHits", "2", "2"), ...(melee ? [] : [opt("chargeWound", true)]),
+    ...[...new Set(targetKeywords.map((k) => String(k).toUpperCase()))].map((k) => opt("critWoundsVs", { keyword: k, on: 4 }, k))];
+  return { likely, others };
+}
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
-  const e = { hit: 0, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null };
+  const e = { hit: 0, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null };
   const better = (a, b) => (a === "fails" || b === "fails" ? "fails" : a || b);
   for (const c of conds || []) if (c.on) {
     const x = c.effect || {};
@@ -610,6 +627,7 @@ export function conditionEffects(conds) {
     if (x.critAutoWound) e.critAutoWound = true; if (x.critMortals) e.critMortals = true;
     if (x.rerollHit) e.rerollHit = better(e.rerollHit, x.rerollHit); if (x.rerollWound) e.rerollWound = better(e.rerollWound, x.rerollWound);
     if (x.critHit) e.critHit = Math.min(e.critHit ?? 6, Number(x.critHit));
+    if (x.critWound) e.critWound = Math.min(e.critWound ?? 6, Number(x.critWound));
   }
   return e;
 }

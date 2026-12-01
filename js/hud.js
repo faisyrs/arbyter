@@ -1015,16 +1015,20 @@ async function mcp(name, args) {
 /* ---------- objectives & scoring pages ---------- */
 let missionData = null;
 const drewRedrawable = new Set(); // cards just drawn that may be redrawn in round 1 (this session only)
+const openScored = new Set(), cardRound = new Map(); // scored cards opened again, and the round picked per card (this session only)
 /* A secondary mission card's rules: when drawn, its action (who, when, where, what it does), scoring and notes. */
-function openMissionCard(m, card) {
-  const d = el("dialog", { class: "rulepop" }), s = m?.scoring || {}, a = s.action;
+function openMissionCard(m, card, kind = "secondary") {
+  const d = el("dialog", { class: "rulepop" }), s = Array.isArray(m?.scoring) ? { conditions: m.scoring } : m?.scoring || {}, a = s.action;
   const conds = (s.conditions || []).filter((c) => !c.mode || !card?.mode || c.mode === card.mode);
+  const rounds = (c) => (c.rounds?.length && c.rounds.length < 5 ? " · R" + (c.rounds.length > 1 ? c.rounds[0] + "–R" + c.rounds.at(-1) : c.rounds[0]) : "");
   const row = (k, v) => v ? el("div", { style: "margin:3px 0" }, el("b", {}, k + ": "), ruleText(v)) : null;
   d.append(...[el("div", { class: "dhead" }, el("h2", {}, m?.mission_name || card?.name), el("button", { class: "dx", onclick: () => d.close(), title: "Close", "aria-label": "Close" }, "✕")),
-    el("div", { class: "kind" }, "Secondary mission" + (card ? " · " + card.mode : "") + (m?.fixed_available ? " · can be fixed" : " · tactical only")),
+    el("div", { class: "kind" }, kind === "primary" ? "Primary mission" + (m?.disposition ? " · " + m.disposition + " vs " + m.opponent_disposition : "")
+      : "Secondary mission" + (card ? " · " + card.mode : "") + (m?.fixed_available ? " · can be fixed" : " · tactical only")),
+    typeof s.special_rule === "string" ? el("div", {}, el("h3", {}, "Special rule"), el("p", {}, ruleText(s.special_rule))) : null,
     s.drawn ? el("div", {}, el("h3", {}, "When drawn"), el("p", {}, ruleText(s.drawn))) : null,
-    a ? el("div", {}, el("h3", {}, "Action: " + a.name), row("Units", a.units), row("Starts", a.starts), row("Where", a.where), row("Completes", a.completes), row("Effect", a.effect)) : null,
-    conds.length ? el("div", {}, el("h3", {}, "Scoring"), conds.map((c) => el("div", { style: "margin:3px 0" }, el("b", {}, c.vp + (c.per_each || c.per ? "× " : " ") + "VP"), " · ", ruleText(c.condition), el("span", { class: "muted" }, " (" + c.timing + ")")))) : null,
+    a ? el("div", {}, el("h3", {}, "Action: " + a.name), row("Units", a.units), row("Starts", a.starts), row("Where", a.where), row("Completes", a.completes), row("Effect", a.effect), row("Limit", a.use_limit)) : null,
+    conds.length ? el("div", {}, el("h3", {}, "Scoring"), conds.map((c) => el("div", { style: "margin:3px 0" }, el("b", {}, c.vp + (c.per_each || c.per ? "× " : " ") + "VP"), " · ", ruleText(c.condition), el("span", { class: "muted" }, " (" + c.timing + rounds(c) + ")")))) : null,
     s.notes?.length ? el("div", {}, el("h3", {}, "Notes"), s.notes.map((n) => el("p", { style: "margin:3px 0" }, ruleText(n)))) : null,
     m?.source_url ? el("p", {}, el("a", { href: m.source_url, target: "_blank", rel: "noopener", style: "color:#9fd3ff" }, "Full wording ↗")) : null,
     el("p", { class: "muted", style: "font-size:11px" }, "Short paraphrase for quick reference; the card decides.")].filter(Boolean));
@@ -1100,37 +1104,53 @@ function openObjectives(ctx = {}) {
     const held = oc.objectives.filter((o) => o.controller === side);
     const heldNoHome = held.filter((o) => !(o.kind === "home" && (!o.side || o.side === E.sideRole(st.setup, side)))).length;
     if (oc.objectives.length) b.append(el("p", { class: "muted" }, "Board now: " + SIDE_NAME[side] + " control " + held.length + " objective(s), " + heldNoHome + " excluding home."));
-    const rowFor = (kind, mission, c, i) => {
-      const key = E.conditionKey(kind, mission, i), cur = sc.sheet?.[round]?.[key]?.n || 0;
-      const set = (n) => { E.setCondition(st, side, round, { kind, mission, index: i, vp: c.vp, label: c.condition || c.per, n, eob: isEob(c) }); commitSoon(); rebuild(); };
+    const rowFor = (kind, mission, c, i, r = round) => {
+      const key = E.conditionKey(kind, mission, i), cur = sc.sheet?.[r]?.[key]?.n || 0;
+      const set = (n) => { E.setCondition(st, side, r, { kind, mission, index: i, vp: c.vp, label: c.condition || c.per, n, eob: isEob(c) }); commitSoon(); rebuild(); };
       const text = (c.condition || (c.per ? "Per " + c.per : "")) + (c.max ? " (max " + c.max + ")" : "");
       const hint = E.isCounter(c) && /objective/i.test(text) ? el("small", { class: "muted" }, " board: " + (/excluding your home/i.test(text) ? heldNoHome : held.length)) : "";
       const ctl = E.isCounter(c)
         ? el("span", { class: "ctr" }, btn("−", () => set(cur - 1), { disabled: !cur }), el("b", {}, cur), btn("+", () => set(cur + 1), { disabled: !!(c.max && (cur + 1) * c.vp > c.max) }))
         : (() => { const cb = el("input", { type: "checkbox" }); cb.checked = !!cur; cb.onchange = () => set(cb.checked ? 1 : 0); return cb; })();
-      const now = scoresNow(c, st, side, round);
+      const now = scoresNow(c, st, side, r);
       return el("div", { class: "cond" + (cur ? " got" : "") + (now ? " nowc" : "") }, el("span", { class: "vp" }, c.vp + (E.isCounter(c) ? "×" : "") + " VP"),
         el("span", { class: "txt" }, text, hint, el("div", { class: "when" + (now ? " now" : "") }, "⏱ " + timingText(c) + (now ? " — score now" : ""))), ctl);
     };
-    const subtotal = (kind, mission) => Object.values(sc.sheet?.[round] || {}).filter((e) => e.kind === kind && e.mission === mission).reduce((a, e) => a + e.n * e.vp, 0);
+    const subtotal = (kind, mission, r = round) => Object.values(sc.sheet?.[r] || {}).filter((e) => e.kind === kind && e.mission === mission).reduce((a, e) => a + e.n * e.vp, 0);
     const pm = primaryFor(st, side);
     b.append(el("h3", {}, "Primary", el("span", { class: "tot" }, sc.primary + "/" + E.CAPS.primary)));
     if (!pm) b.append(el("p", { class: "muted" }, dispositionOf(st, side) ? "No primary card found for " + dispositionOf(st, side) + "." : "Set dispositions in the game setup to load the primary card."));
     else {
       const list = conds(pm).map((c, i) => [c, i]).filter(([c]) => !c.rounds || c.rounds.includes(round));
-      b.append(el("div", { class: "card" }, el("div", { class: "cardh" }, el("b", {}, pm.mission_name), el("span", { style: "margin-left:auto" }, "R" + round + ": " + subtotal("primary", pm.mission_name) + " VP")),
+      b.append(el("div", { class: "card" }, el("div", { class: "cardh" }, el("b", { class: "rulelink", role: "button", tabindex: "0", title: "The mission's rules", onclick: () => openMissionCard(pm, null, "primary") }, pm.mission_name), el("span", { style: "margin-left:auto" }, "R" + round + ": " + subtotal("primary", pm.mission_name) + " VP")),
         list.length ? list.map(([c, i]) => rowFor("primary", pm.mission_name, c, i)) : el("p", { class: "muted" }, "Nothing scores in round " + round + ".")));
     }
     b.append(el("h3", {}, "Secondary", el("span", { class: "tot" }, sc.secondary + "/" + E.CAPS.secondary)));
     // Each card: its rules (tap the name), Scored, Discard, and × to put it back if it was picked by mistake.
     const sec = (c) => { snap(); E.setSecondary(st, side, c); commitSoon(); rebuild(); };
+    const nowM = E.moment(st), lastRound = Math.max(1, Number(nowM.round) || 1);
     for (const card of sc.secondaries || []) {
       const m = missionData?.secondary.find((x) => x.mission_name === card.name);
+      const ck = side + "|" + card.name, total = [1, 2, 3, 4, 5].reduce((a, r) => a + subtotal("secondary", card.name, r), 0);
+      // A card scored in an earlier turn shows just its name and score (tap ▸ to open it again).
+      const past = card.done && !(Number(card.doneRound) === Number(nowM.round) && (card.doneSide ?? side) === nowM.active);
+      if (past && !openScored.has(ck)) {
+        b.append(el("div", { class: "card done" }, el("div", { class: "cardh" },
+          el("b", { class: "rulelink", role: "button", tabindex: "0", title: "The card's rules", onclick: () => openMissionCard(m, card) }, card.name),
+          el("small", { class: "muted" }, " scored" + (card.doneRound ? " in R" + card.doneRound : "")), el("span", { style: "margin-left:auto" }, total + " VP"),
+          btn("▸", () => { openScored.add(ck); rebuild(); }, { title: "Show the card's scoring" }))));
+        continue;
+      }
+      // The round this card scores in: this one, or an earlier round picked here.
+      const cr = Math.min(cardRound.get(ck) ?? (card.done ? card.doneRound : null) ?? round, Math.max(round, lastRound));
+      const rSel = el("select", { title: "The round this card scores in" }, Array.from({ length: Math.max(round, lastRound) }, (_, k) => el("option", { value: k + 1, selected: k + 1 === cr }, "R" + (k + 1))));
+      rSel.onchange = () => { cardRound.set(ck, Number(rSel.value)); rebuild(); };
       const list = conds(m).map((c, i) => [c, i]).filter(([c]) => !c.mode || c.mode === card.mode);
       const nameEl = el("b", { class: "rulelink", role: "button", tabindex: "0", title: "The card's rules", onclick: () => openMissionCard(m, card) }, card.name);
       b.append(el("div", { class: "card" + (card.done ? " done" : "") + (card.discarded ? " discarded" : ""), style: card.discarded ? "opacity:.55" : "" },
-        el("div", { class: "cardh" }, nameEl, el("small", { class: "muted" }, " " + card.mode + (card.discarded ? " · discarded" : card.done ? " · scored" : "")), el("span", { style: "margin-left:auto" }, "R" + round + ": " + subtotal("secondary", card.name) + " VP"),
-          card.mode === "tactical" && !card.discarded ? btn(card.done ? "Scored ✓" : "Scored?", () => sec({ name: card.name, done: !card.done }), { title: "Mark this card achieved (scored)" }) : "",
+        el("div", { class: "cardh" }, nameEl, el("small", { class: "muted" }, " " + card.mode + (card.discarded ? " · discarded" : card.done ? " · scored" : "")), el("span", { style: "margin-left:auto" }, rSel, ": " + subtotal("secondary", card.name, cr) + " VP"),
+          card.mode === "tactical" && !card.discarded ? btn(card.done ? "Scored ✓" : "Scored?", () => { openScored.delete(ck); sec({ name: card.name, done: !card.done, round: cr }); }, { title: "Mark this card achieved (scored) in R" + cr }) : "",
+          past ? btn("▾", () => { openScored.delete(ck); rebuild(); }, { title: "Fold it again" }) : "",
           card.mode === "tactical" && !card.done ? btn(card.discarded ? "Undo discard" : "Discard", () => sec({ name: card.name, discard: !card.discarded }), { title: card.discarded ? "Make it active again" : "Discard it (it can't be drawn again)" }) : "",
           drewRedrawable.has(card.name) && Number(E.moment(st).round) === 1 ? btn("Redraw (round 1)", () => {
             snap(); drewRedrawable.delete(card.name); E.setSecondary(st, side, { name: card.name, remove: true });
@@ -1138,7 +1158,7 @@ function openObjectives(ctx = {}) {
             toast(r ? "Shuffled " + card.name + " back; drew " + r.name + "." : "No other card to draw."); commitSoon(); rebuild();
           }, { title: "This card may be shuffled back and redrawn in the first battle round" }) : "",
           btn("×", () => sec({ name: card.name, remove: true }), { title: "Put back: picked by mistake (as if never drawn)" })),
-        card.discarded ? null : list.length ? list.map(([c, i]) => rowFor("secondary", card.name, c, i)) : el("p", { class: "muted" }, m ? "No scoring data for this mode." : "Card not in catalog.")));
+        card.discarded ? null : list.length ? list.map(([c, i]) => rowFor("secondary", card.name, c, i, cr)) : el("p", { class: "muted" }, m ? "No scoring data for this mode." : "Card not in catalog.")));
     }
     b.append(el("div", { class: "btns" }, btn("+ Add secondary", () => pickSecondary(side, () => openObjectives({ side, round }))),
       btn("🎲 Draw at random", () => {
@@ -1656,7 +1676,11 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
   const used = E.stratagemsUsedOn(st, E.attachedGroup(st, m).map((x) => x.id), strats || []);
   const halfRange = opts.melee ? undefined : (q.halfShots || 0) >= (q.shots || 1) ? true : !q.halfShots ? false : undefined;
   const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange });
-  return { attacker, m, w, v, q, opts, setup, near, conds, vs,
+  // Weapon rules the player can switch on: the common ones listed (off) on their steps, the rest under "Other rules".
+  const tk = [...(vs?.keywords || v.keywords || []), ...(vs?.faction_keywords || [])];
+  const options = E.weaponOptions({ melee: !!opts.melee, targetKeywords: tk, have: conds });
+  conds.push(...options.likely);
+  return { attacker, m, w, v, q, opts, setup, near, conds, vs, others: options.others,
     mods: { hit: 0, wound: 0, save: 0 }, rr: { hit: null, wound: null },
     attacks: setup.attacks, atkRoll: null, hitOn: setup.hitOn, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
@@ -1669,7 +1693,7 @@ function attackCalc(A) {
   const nAtk = o.attacks ?? A.attacks ?? 0;
   const hit = R.autoHit ? E.hitStep([], { autoHit: true, attacks: nAtk }) : A.hit && A.hit.length === nAtk ? E.hitStep(A.hit, { hitOn: A.hitOn ?? 6, mod: eff.hit, critOn: Math.min(A.critHitOn, eff.critHit ?? 6), critExtraHits: eff.critExtraHits, critAutoWound: eff.critAutoWound }) : null;
   const toWound = o.hits ?? hit?.toWound ?? 0, auto = hit?.autoWounds ?? 0;
-  const wound = A.wound && A.wound.length === toWound ? E.woundStep(A.wound, { woundOn: A.woundOn ?? 4, mod: eff.wound, critOn: A.critWoundOn ?? 6, critMortals: eff.critMortals }) : null;
+  const wound = A.wound && A.wound.length === toWound ? E.woundStep(A.wound, { woundOn: A.woundOn ?? 4, mod: eff.wound, critOn: Math.min(A.critWoundOn ?? 6, eff.critWound ?? 6), critMortals: eff.critMortals }) : null;
   const wounds = o.wounds ?? (wound ? wound.wounds : 0) + auto, dev = o.dev ?? wound?.critMortals ?? 0;
   const saveOn = A.saveOn ?? 7, saveable = saveOn - Math.max(-1, Math.min(1, eff.save)) <= 6;
   const save = A.save && A.save.length === wounds ? E.saveStep(A.save, { saveOn, mod: eff.save }) : null;
@@ -1677,7 +1701,7 @@ function attackCalc(A) {
   const split = E.attackDamages(failed, dev, A.damage, A.dmg);
   const left = A.ignoreRoll && split ? A.ignoreRoll.saves.left : split?.saves || [], devLeft = A.ignoreRoll && split ? A.ignoreRoll.dev.left : split?.dev || [];
   const sum = (xs) => xs.reduce((x, y) => x + y, 0);
-  return { eff, nAtk, hit, critHit: Math.min(A.critHitOn, eff.critHit ?? 6), toWound, auto, wound, wounds, dev, save, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
+  return { eff, nAtk, hit, critHit: Math.min(A.critHitOn, eff.critHit ?? 6), critWound: Math.min(A.critWoundOn ?? 6, eff.critWound ?? 6), toWound, auto, wound, wounds, dev, save, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
     hitNeed: A.hitOn != null ? Math.min(6, Math.max(2, A.hitOn - Math.max(-1, Math.min(1, eff.hit)))) : null,
     woundNeed: Math.min(6, Math.max(2, (A.woundOn ?? 4) - Math.max(-1, Math.min(1, eff.wound)))),
     saveNeed: Math.min(7, saveOn - Math.max(-1, Math.min(1, eff.save))) };
@@ -1694,7 +1718,7 @@ function attackRoll(A, step) {
     A.hit = d; delete A.over.hits; A.wound = null;
   }
   if (step === "wound") {
-    const d = d6s(c.toWound), ok = E.woundStep(d, { woundOn: A.woundOn ?? 4, mod: c.eff.wound, critOn: A.critWoundOn ?? 6 }).ok;
+    const d = d6s(c.toWound), ok = E.woundStep(d, { woundOn: A.woundOn ?? 4, mod: c.eff.wound, critOn: c.critWound }).ok;
     A.woundFirst = d.slice(); A.woundRe = c.eff.rerollWound ? d.map((x, i) => i).filter((i) => (c.eff.rerollWound === "ones" ? d[i] === 1 : !ok[i])) : [];
     for (const i of A.woundRe) d[i] = d6s(1)[0];
     A.wound = d; delete A.over.wounds; delete A.over.dev; A.save = null;
@@ -1740,8 +1764,17 @@ function conditionsPanel(A, redraw, opts = {}) {
     const sel = el("select", { title: "Re-roll " + label + (from ? " · " + src + " already gives " + (from === "ones" ? "re-roll 1s" : "re-roll fails") : ""), class: from ? "hl" : "" }, ["", "ones", "fails"].map((x) => el("option", { value: x, selected: (A.rr[k] || from || "") === x }, x === "" ? "no re-roll" : (x === "ones" ? "re-roll 1s" : "re-roll fails") + (!A.rr[k] && from === x ? " (" + src + ")" : "")))); sel.onchange = () => { A.rr[k] = sel.value || null; redraw(); };
     return el("span", { class: "mod" + (from ? " hl" : "") }, label + " ", sel, from ? el("small", {}, " " + (from === "ones" ? "1s" : "fails") + " from " + src) : null); };
   return el("div", { class: "conds" }, shown.length ? shown.map(chip) : el("span", { class: "muted" }, A.conds.length ? "Rules are listed on the step they change." : "No special conditions detected."),
+    otherRules(A, redraw),
     el("div", { class: "mods" }, step("hit", "Hit"), step("wound", "Wound"), step("save", "Save"), rr("hit", "Hits:"), rr("wound", "Wounds:")),
     el("div", { class: "muted", style: "font-size:11px" }, "Modifiers to a roll are capped at ±1 when rolled; an unmodified 1 fails and a 6 succeeds."));
+}
+// "Other rules…": the weapon rules not listed, to switch on for this attack (they join the step they change).
+function otherRules(A, redraw) {
+  const left = (A.others || []).filter((o) => !A.conds.some((c) => c.id === o.id));
+  if (!left.length) return null;
+  const sel = el("select", { title: "Switch on another weapon rule for this attack" }, el("option", { value: "" }, "Other rules…"), left.map((o) => el("option", { value: o.id, title: o.summary }, o.label)));
+  sel.onchange = () => { const o = left.find((x) => x.id === sel.value); if (o) { A.conds.push({ ...o, on: true }); redraw(); } };
+  return sel;
 }
 document.head.append(el("style", {}, `.conds{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}.cond-chip{font-size:12px;padding:4px 8px;border-radius:14px;border:1px solid #4e6878;background:#22343f;color:#cfe3ee}
 .cond-chip.on{background:#1f5a3a;border-color:#5cff8a;color:#eafff0;font-weight:700}.cond-chip.sugg:not(.on){border-style:dashed;color:#9fb6c3}
@@ -1797,7 +1830,7 @@ function openAttackPage(A) {
       ...countAdj(A, "hits", c.toWound, rebuild), btn(A.wound ? "Re-roll all" : "Roll " + c.toWound + " dice", () => { attackRoll(A, "wound"); rebuild(); }, { disabled: !c.toWound }), A.wound ? rerollBtn(A, "wound", rebuild) : null,
       c.wound || c.auto ? el("span", { class: "out" }, c.wounds + " wounds" + (c.dev ? " · " + c.dev + " as mortal wounds" : "")) : null),
       el("div", { class: "muted" }, "S " + w.S + " vs T " + (setup.T ?? "?") + (c.auto ? " · " + c.auto + " auto-wound (" + E.effectName("critAutoWound") + ")" : "")));
-    if (A.wound) wb.append(attackDiceRow(A, "wound", (x) => x !== 1 && (x >= (A.critWoundOn ?? 6) || x >= c.woundNeed), (x) => x >= (A.critWoundOn ?? 6), (i, nv) => tapDie(A, "wound", i, nv, rebuild)), rerollHint(A, "wound") || "");
+    if (A.wound) wb.append(attackDiceRow(A, "wound", (x) => x !== 1 && (x >= c.critWound || x >= c.woundNeed), (x) => x >= c.critWound, (i, nv) => tapDie(A, "wound", i, nv, rebuild)), rerollHint(A, "wound") || "");
     { const sr = stepRules(A, "wound", rebuild); if (sr) wb.append(sr); }
     wb.append(el("div", { class: "btns" }, el("label", { class: "muted" }, "Wounds to save ", field(A.over, "wounds", { min: 0, placeholder: String(c.wounds) })), c.eff.critMortals || c.dev ? el("label", { class: "muted" }, " As mortal wounds ", field(A.over, "dev", { min: 0, placeholder: String(c.dev) })) : null));
     b.append(wb);
@@ -1848,7 +1881,7 @@ function openAttackSplash(A) {
   const draw = () => {
     const c = attackCalc(A), { m, w, v, setup } = A, R = setup.rules, fresh = A.fresh; A.lastFresh = fresh; A.fresh = null;
     const mods = (k) => (c.eff[k] ? " (" + (c.eff[k] > 0 ? "+" : "") + Math.max(-1, Math.min(1, c.eff[k])) + ")" : "");
-    const tags = A.conds.map((x) => el("span", { class: "tag" + (x.on ? "" : " off"), title: (x.summary ? x.summary + "\n" : "") + (x.when && !x.on ? "Check: " + x.when + "\n" : "") + "From " + x.source + " · tap to switch", onclick: () => { x.on = !x.on; draw(); } }, x.label.toUpperCase()));
+    const tags = A.conds.filter((x) => x.on || !x.id.startsWith("opt:")).map((x) => el("span", { class: "tag" + (x.on ? "" : " off"), title: (x.summary ? x.summary + "\n" : "") + (x.when && !x.on ? "Check: " + x.when + "\n" : "") + "From " + x.source + " · tap to switch", onclick: () => { x.on = !x.on; draw(); } }, x.label.toUpperCase()));
     const kids = [
       el("button", { class: "dx", onclick: close, title: "Close", "aria-label": "Close" }, "✕"),
       el("div", { class: "big" }, el("span", { class: "n" }, String(A.q.models || A.q.shots || "")), " model" + ((A.q.models || A.q.shots) === 1 ? "" : "s") + " · " + m.name + " · ", el("span", { class: "n" }, String(c.nAtk)), " attacks"),
@@ -1868,7 +1901,7 @@ function openAttackSplash(A) {
     if (R.autoHit || A.hit) {
       kids.push(el("div", { class: "step" }, el("div", { class: "cap" }, "S " + w.S + " vs T " + (setup.T ?? "?") + " → wound on " + c.woundNeed + "+" + mods("wound") + (c.eff.rerollWound ? " · re-roll " + (c.eff.rerollWound === "ones" ? "1s" : "fails") : "") + ((A.critWoundOn ?? 6) < 6 ? " · crit " + A.critWoundOn + "+" : ""))));
       if (!A.wound) kids.push(el("div", { class: "row" }, ...countAdj(A, "hits", c.toWound, draw), btn("🎲 Roll " + c.toWound + " to wound", () => { attackRoll(A, "wound"); draw(); }, { cls: "go", disabled: !c.toWound })));
-      if (A.wound) kids.push(attackDiceRow(A, "wound", (x) => x !== 1 && (x >= (A.critWoundOn ?? 6) || x >= c.woundNeed), (x) => x >= (A.critWoundOn ?? 6), (i, nv) => tapDie(A, "wound", i, nv, draw)), el("div", { class: "row" }, rerollBtn(A, "wound", draw), rerollHint(A, "wound") || ""));
+      if (A.wound) kids.push(attackDiceRow(A, "wound", (x) => x !== 1 && (x >= c.critWound || x >= c.woundNeed), (x) => x >= c.critWound, (i, nv) => tapDie(A, "wound", i, nv, draw)), el("div", { class: "row" }, rerollBtn(A, "wound", draw), rerollHint(A, "wound") || ""));
       if (A.wound || c.auto) kids.push(el("div", { class: "res" }, c.wounds + " wounds" + (c.auto ? " (" + c.auto + " auto-wounding)" : "") + (c.dev ? " · " + c.dev + " as mortal wounds" : "")));
     }
     // Saves
@@ -2008,7 +2041,7 @@ async function openAttackCinema(A) {
     C.clearDice(); C.say("S" + w.S + " vs T" + (setup.T ?? "?"), "Wound on " + c.woundNeed + "+");
     await C.tap("Tap to roll " + c.toWound + " dice"); if (quit) return;
     attackRoll(A, "wound"); c = attackCalc(A);
-    await C.dice(A.wound, (x) => x !== 1 && (x >= (A.critWoundOn ?? 6) || x >= c.woundNeed), (x) => x >= (A.critWoundOn ?? 6));
+    await C.dice(A.wound, (x) => x !== 1 && (x >= c.critWound || x >= c.woundNeed), (x) => x >= c.critWound);
   }
   C.result(c.wounds + " wounds" + (c.dev ? " · " + c.dev + " as mortal wounds" : ""), !c.wounds && !c.dev); await C.wait(900); if (quit) return;
   if (c.wounds && c.saveable) {
