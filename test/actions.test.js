@@ -1,0 +1,71 @@
+// Every change to a game is an action applied by the engine: apply(state, action, world) → { state, events, warnings }.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../js/engine.js";
+
+const inf = (id, side, x, y, n = 5, extra = {}) => ({
+  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+  models: Array.from({ length: n }, (_, i) => ({ x: i * 1.4, y: 0 })), ...extra,
+});
+const started = (units) => {
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units });
+  s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  for (const u of s.units) E.resetOrigin(u);
+  return s;
+};
+const deepFreeze = (o) => { if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
+
+test("apply moves a unit and returns the new state, the log entries it added, and warnings", () => {
+  const s = started([inf(1, "p1", 10, 10), inf(2, "p2", 30, 30)]);
+  const r = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 });
+  assert.equal(r.state.units[0].x, 14);
+  assert.equal(s.units[0].x, 10, "the input is untouched");
+  assert.deepEqual(r.warnings, []);
+  assert.ok(Array.isArray(r.events));
+});
+
+test("apply never mutates its input, for every kind of action", () => {
+  const s = deepFreeze(started([inf(1, "p1", 10, 10), inf(2, "p2", 14, 10, 5, { wounds: 1 })]));
+  const actions = [
+    { type: "move", unit: "U1", x: 12, y: 10 }, { type: "advance", unit: "U1", roll: 3 }, { type: "charge", unit: "U1", dice: [3, 4] },
+    { type: "damage", unit: "U2", wounds: 2, damage: 1 }, { type: "effect", unit: "U1", label: "Charged" },
+    { type: "phase", to: "next" }, { type: "score", side: "p1", kind: "primary", delta: 3 },
+    { type: "stratagem", side: "p1", name: "X", cp: 0 }, { type: "destroy", unit: "U2" }, { type: "set", unit: "U1", fields: { oc: 2 } },
+  ];
+  for (const a of actions) assert.doesNotThrow(() => E.apply(s, a), a.type);
+});
+
+test("the legacy field name op is accepted for type", () => {
+  const s = started([inf(1, "p1", 10, 10)]);
+  assert.equal(E.apply(s, { op: "move", unit: "U1", x: 13, y: 10 }).state.units[0].x, 13);
+});
+
+test("applyAll keeps the order and is all-or-nothing", () => {
+  const s = started([inf(1, "p1", 10, 10), inf(2, "p2", 30, 30)]);
+  const r = E.applyAll(s, [{ type: "move", unit: "U1", x: 12, y: 10 }, { type: "move", unit: "U1", x: 14, y: 10 }]);
+  assert.equal(r.state.units[0].x, 14);
+  assert.equal(r.applied.length, 2);
+  assert.throws(() => E.applyAll(s, [{ type: "move", unit: "U1", x: 12, y: 10 }, { type: "effect", unit: "U1", label: "Charged" }, { type: "move", unit: "Nobody", x: 1, y: 1 }]), /^Error: #3 move Nobody/);
+  assert.equal(s.units[0].x, 10, "a failed batch changes nothing");
+});
+
+test("an action that needs the world works without one where it can, and says so where it can't", () => {
+  const s = started([inf(1, "p1", 10, 10)]);
+  assert.doesNotThrow(() => E.apply(s, { type: "move", unit: "U1", x: 12, y: 10 }, {}));
+  assert.throws(() => E.apply(s, { type: "secondary", side: "p1", name: "Hold Ground" }, {}), /secondary mission catalog/);
+  const world = { secondaries: [{ mission_name: "Hold Ground", fixed_available: true }] };
+  assert.deepEqual(E.apply(s, { type: "secondary", side: "p1", name: "Hold Ground" }, world).state.score.p1.secondaries.map((x) => x.name), ["Hold Ground"]);
+});
+
+test("validateAction names what is wrong; ACTION_TYPES lists the vocabulary", () => {
+  assert.equal(E.validateAction({ type: "move", unit: "U1", x: 1, y: 1 }), null);
+  assert.match(E.validateAction({ type: "teleport" }), /unknown action/);
+  assert.match(E.validateAction(null), /object/);
+  for (const t of ["move", "damage", "phase", "secondary", "set"]) assert.ok(E.ACTION_TYPES.includes(t), t);
+});
+
+test("an action on a state saved before journals works", () => {
+  const s = started([inf(1, "p1", 10, 10)]);
+  delete s.journal;
+  assert.doesNotThrow(() => E.apply(s, { type: "move", unit: "U1", x: 12, y: 10 }));
+});

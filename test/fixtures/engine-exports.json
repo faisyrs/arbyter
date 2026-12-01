@@ -1,4 +1,5 @@
 [
+ "ACTION_TYPES",
  "APP_NAME",
  "APP_SHORT",
  "CAPS",
@@ -28,6 +29,8 @@
  "addVP",
  "advancePhase",
  "allowance",
+ "apply",
+ "applyAll",
  "applyDatasheet",
  "applyFootprints",
  "applyIgnoreWounds",
@@ -211,6 +214,7 @@
  "upgradeUnit",
  "useDatasheets",
  "useStratagem",
+ "validateAction",
  "visibleIntervals",
  "vocabulary",
  "vpTotal",
