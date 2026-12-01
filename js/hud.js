@@ -2649,7 +2649,7 @@ let replay = null;
 window.replayActive = () => !!replay;
 document.head.append(el("style", {}, `
 body.replaying #phaseBar,body.replaying #unitCard,body.replaying #targetBar,body.replaying #topDeploy,body.replaying #topSave,body.replaying #topUndo,body.replaying #topRedo,body.replaying #proposalControls,body.replaying #hudBanner,body.replaying #ruleTips,body.replaying #placementControls{display:none!important}
-#replayBar{position:fixed;left:0;right:0;bottom:0;z-index:70;background:#14212ae8;border-top:1px solid #33505f;padding:6px 44px 6px 8px calc(6px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:4px;color:#eaf1f6;font-size:13px}
+#replayBar{position:fixed;left:0;right:0;bottom:0;z-index:70;background:#14212ae8;border-top:1px solid #33505f;padding:6px 44px calc(6px + env(safe-area-inset-bottom)) 8px;display:flex;flex-direction:column;gap:4px;color:#eaf1f6;font-size:13px}
 #replayBar .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#replayBar input[type=range]{flex:1;min-width:120px}
 #replayBar .cap{max-height:72px;overflow:auto;color:#cfe3ee}#replayBar .cap div{padding:1px 0}#replayBar .where{color:#ffe080;font-weight:700}
 #replayBar button,#replayBar select,#replayBar input[type=text]{font-size:13px;padding:5px 8px}#replayBar input[type=text]{flex:1;min-width:140px}`));
