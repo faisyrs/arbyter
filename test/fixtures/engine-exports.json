@@ -135,6 +135,7 @@
  "rebaseProposal",
  "recentreUnit",
  "recomputeScore",
+ "recordAction",
  "recordMoves",
  "recordSave",
  "removeEffect",

@@ -23,7 +23,15 @@ var ACTION_TYPES = [
   "revive_model",
   "unit_edit",
   "nerve_test",
-  "player_setup"
+  "player_setup",
+  "attack",
+  "dice",
+  "declare",
+  "start_deployment",
+  "finish_deployment",
+  "roster_import",
+  "terrain",
+  "layout"
 ];
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -246,6 +254,17 @@ function applyAll(input, actions, world = {}, opts = {}) {
             if (W2) mm.wounds = mm.wounds == null || mm.wounds === olds[k] ? W2 : Math.min(mm.wounds, W2);
           });
         }
+        if (c.footprint) {
+          u.footprint = { kind: c.footprint.kind || "base", w: Number(c.footprint.w), l: Number(c.footprint.l), set: true };
+          for (const mm of u.models) delete mm.footprint;
+        }
+        if (c.datasheet !== void 0) {
+          u.datasheet = c.datasheet;
+          u.wounds = null;
+          u.oc = null;
+          u.keywords = null;
+        }
+        if (c.gear) setModelGear(state2, u, c.gear.models, c.gear.gear);
         applied.push({ op, unit: u.name, fields: Object.keys(c).filter((k) => !["op", "type", "unit", "by"].includes(k)) });
         break;
       }
@@ -258,6 +277,80 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (passed === true) for (const e of (u.effects || []).filter((x) => x.key === "shaken")) removeEffect(state2, u, e.id);
         if (passed === false && !hasEffect(u, "shaken")) addEffect(state2, u, quickEffects().find((x) => x.key === "shaken"));
         applied.push({ op, unit: u.name, roll, ld, passed });
+        break;
+      }
+      case "attack": {
+        if (!u) fail("unit required");
+        const chunks = (c.chunks || []).map(Number).filter((x) => x > 0), order = c.order || [];
+        const wasSlain = new Set(u.models.filter((mm) => mm.slain).map((mm) => mm.mid));
+        let slain = 0, wiped = false;
+        for (const dmg of chunks) {
+          if (!u.models.length) break;
+          const hurt = u.models.findIndex((mm) => !mm.slain && mm.wounds != null && mm.wounds < maxWounds(u, mm));
+          const chosen = order.map((mid) => u.models.findIndex((mm) => mm.mid === mid && !mm.slain)).find((k2) => k2 >= 0);
+          const k = hurt >= 0 ? hurt : chosen ?? -1;
+          const w = applyWounds(state2, u, 1, { damage: dmg, defer: true, ...k >= 0 && !u.models[k].slain ? { model: k } : {} });
+          slain += w.slain;
+          wiped = w.wiped;
+        }
+        const slainMids = u.models.filter((mm) => mm.slain && !wasSlain.has(mm.mid)).map((mm) => mm.mid);
+        logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...chunks.length ? { wiped, slainMids } : {} });
+        applied.push({ op, unit: u.name, slain, wiped, slainMids });
+        break;
+      }
+      case "dice": {
+        if (!Array.isArray(c.dice) || !c.dice.length) fail("dice required");
+        logEntry(state2, { kind: "dice", dice: c.dice.map(Number), ...c.need ? { need: Number(c.need) } : {}, ...c.d3 ? { d3: true } : {} });
+        applied.push({ op, dice: c.dice });
+        break;
+      }
+      case "declare": {
+        if (!u) fail("unit required");
+        const from = u.locationState;
+        if (!["undeployed", "reserves", "embarked"].includes(c.status)) fail("status must be undeployed, reserves or embarked");
+        const group = c.status === "reserves" && from !== "undeployed" ? attachedGroup(state2, u) : state2.units.filter((v) => v.id === u.id || v.attachedTo === u.id && v.side === u.side && v.locationState === from);
+        const t = c.status === "embarked" ? unitOf(c.transport, fail) : null;
+        for (const v of group) {
+          v.locationState = c.status;
+          if (t) v.transportId = t.id;
+          else delete v.transportId;
+        }
+        applied.push({ op, unit: u.name, status: c.status, ...t ? { transport: t.name } : {} });
+        break;
+      }
+      case "start_deployment": {
+        if (!SIDES.includes(c.attacker)) fail("attacker must be " + SIDES.join(" or "));
+        startDeployment(state2, { attacker: c.attacker, rolloff: c.rolloff ?? null });
+        applied.push({ op, attacker: c.attacker });
+        break;
+      }
+      case "finish_deployment": {
+        if (!SIDES.includes(c.firstSide)) fail("firstSide must be " + SIDES.join(" or "));
+        finishDeployment(state2, { firstSide: c.firstSide, rolloff: c.rolloff });
+        applied.push({ op, firstSide: c.firstSide });
+        break;
+      }
+      case "roster_import": {
+        if (!SIDES.includes(c.side)) fail("side must be " + SIDES.join(" or "));
+        const res = applyRoster(state2, c.side, c.parsed, c.plan, { create: !!c.create });
+        applied.push({ op, side: c.side, linked: res.linked.length, created: res.created.map((x) => x.id) });
+        break;
+      }
+      case "terrain": {
+        state2.obstacles ??= [];
+        if (c.add) {
+          if (!Array.isArray(c.add.polygon) || c.add.polygon.length < 3) fail("polygon of 3+ points required");
+          state2.obstacles.push({ id: c.add.id ?? "ob" + state2.obstacles.length.toString(36) + Date.now().toString(36), kind: c.add.kind || "solid", polygon: c.add.polygon });
+        } else if (c.remove === "last") state2.obstacles.pop();
+        else if (c.remove != null) state2.obstacles = state2.obstacles.filter((o) => o.id !== c.remove);
+        else fail("add or remove required");
+        applied.push({ op, obstacles: state2.obstacles.length });
+        break;
+      }
+      case "layout": {
+        if (!c.map_id) fail("map_id required");
+        state2.map_id = c.map_id;
+        applied.push({ op, map_id: c.map_id });
         break;
       }
       case "player_setup": {
@@ -1505,6 +1598,33 @@ function deploymentStatus(state2) {
   }
   return { active, pending, attacker, defender, next, remaining, placed, reserves, emptyTransports, done: !!defender && !remaining.p1.length && !remaining.p2.length, firstTurn: setup.firstSide || null };
 }
+function startDeployment(state2, { attacker, rolloff } = {}) {
+  if (!SIDES.includes(attacker)) throw Error("attacker must be one of " + SIDES.join(", "));
+  upgradeState(state2);
+  const setup = state2.setup ??= {};
+  setup.attacker = attacker;
+  for (const sd of SIDES) setPlayerSetup(state2, sd, { role: sd === attacker ? "attacker" : "defender" });
+  delete setup.firstSide;
+  delete setup.deployed;
+  if (rolloff) setup.rolloff = rolloff;
+  setup.deploying = true;
+  state2.turn = defaultTurn(setup);
+  log(state2, { kind: "deployment_start", attacker, rolloff: rolloff || null });
+  return deploymentStatus(state2);
+}
+function finishDeployment(state2, { firstSide, rolloff } = {}) {
+  if (!SIDES.includes(firstSide)) throw Error("firstSide must be one of " + SIDES.join(", "));
+  upgradeState(state2);
+  const setup = state2.setup ??= {};
+  setup.deploying = false;
+  setup.deployed = true;
+  setup.firstSide = firstSide;
+  for (const u of state2.units || []) if (isOnTable(u)) resetOrigin(u);
+  if (rolloff) setup.firstTurnRolloff = rolloff;
+  state2.turn = defaultTurn(setup);
+  log(state2, { kind: "deployment_end", first: firstSide, rolloff: rolloff || null });
+  return state2.turn;
+}
 
 // js/engine/geometry.js
 var fpOk = (fp) => fp && (fp.kind === "base" || fp.kind === "hull") && Number(fp.w) > 0 && Number(fp.l) > 0;
@@ -2056,6 +2176,16 @@ function modelCarries(m, profileName) {
   if (!Array.isArray(m?.gear)) return true;
   return m.gear.some((g) => itemNames(g, profileName));
 }
+function setModelGear(state2, u, mids, gear) {
+  upgradeUnit(u);
+  const list = [...new Set((gear || []).map((g) => String(g).trim()).filter(Boolean))];
+  const ms = [...new Set((mids || []).map(Number))].map((id) => u.models.find((m) => m.mid === id) || (() => {
+    throw Error("No model #" + id + " in " + u.name);
+  })());
+  for (const m of ms) m.gear = [...list];
+  log(state2, { kind: "gear", unit: u.id, name: u.name, models: ms.map((m) => m.mid), gear: list });
+  return ms;
+}
 function unmatchedGear(u, sheet) {
   if (!sheet) return [];
   const items = [...new Set((u?.models || []).flatMap((m) => m.gear || []))];
@@ -2065,6 +2195,90 @@ function equippedProfiles(sheet, u, kind = "ranged") {
   const list = sheet?.[kind] || [];
   if (!(u?.models || []).some((m) => Array.isArray(m.gear))) return list;
   return list.filter((w) => u.models.some((m) => modelCarries(m, w.name)));
+}
+function applyRoster(state2, side, parsed, plan, opts = {}) {
+  const res = { linked: [], created: [], skipped: [] };
+  let nextId = Math.max(0, ...(state2.units || []).map((u) => Number(u.id) || 0)) + 1;
+  const nameCount = {};
+  const byIndex = {};
+  for (const p of plan) {
+    const ru = p.roster;
+    let u = p.unit;
+    if (p.skip) {
+      res.skipped.push(ru.name);
+      continue;
+    }
+    if (!u && opts.create && p.sheet) {
+      const same = plan.filter((q) => q.roster.name === ru.name).length;
+      const used = new Set(state2.units.map((x) => x.name));
+      do
+        nameCount[ru.name] = (nameCount[ru.name] || 0) + 1;
+      while (same > 1 && used.has(ru.name + " " + nameCount[ru.name]));
+      const prof = p.sheet.profiles?.[0] || {};
+      let nm = same > 1 ? ru.name + " " + nameCount[ru.name] : ru.name;
+      for (let k = 2; used.has(nm); k++) nm = ru.name + " " + k;
+      u = {
+        id: nextId++,
+        name: nm,
+        side,
+        x: 22,
+        y: 30,
+        angle: 0,
+        move: Number.isFinite(parseFloat(prof.M)) ? parseFloat(prof.M) : null,
+        bonus: 0,
+        spent: 0,
+        vehicle: /VEHICLE|MONSTER/.test((p.sheet.keywords || []).join(" ")),
+        locationState: "undeployed",
+        datasheet: p.sheet.slug,
+        models: p.loadout.map(() => ({ x: 0, y: 0, spent: 0 })),
+        trail: []
+      };
+      state2.units.push(u);
+      res.created.push(u);
+    } else if (!u) {
+      res.skipped.push(ru.name);
+      continue;
+    } else res.linked.push(u);
+    if (p.sheet) u.datasheet = p.sheet.slug;
+    const models = [...u.models || [], ...u.casualties || []];
+    p.loadout.forEach((lo, i) => {
+      if (models[i]) {
+        models[i].gear = [...lo.gear];
+        models[i].kind = lo.kind;
+      }
+    });
+    if (p.sheet) applyFootprints(u, p.sheet);
+    if (ru.enhancement) u.enhancement = ru.enhancement;
+    else delete u.enhancement;
+    if (ru.warlord) u.warlord = true;
+    else delete u.warlord;
+    u.rosterIndex = p.index;
+    byIndex[p.index] = u;
+  }
+  for (const p of plan) {
+    const ru = p.roster, u = byIndex[p.index];
+    if (!u || ru.group == null || !["support", "leader"].includes(ru.role) || !res.created.includes(u)) continue;
+    const bg = plan.find((q) => q.roster.group === ru.group && q.roster.role === "bodyguard");
+    if (bg && byIndex[bg.index]) u.attachedTo = byIndex[bg.index].id;
+  }
+  state2.rosters ??= {};
+  state2.rosters[side] = {
+    raw: parsed.raw,
+    name: parsed.name,
+    points: parsed.points,
+    faction: parsed.faction,
+    subfaction: parsed.subfaction,
+    detachments: parsed.detachments,
+    mission: parsed.mission,
+    size: parsed.size,
+    meta: parsed.meta,
+    importedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    units: parsed.units.map((ru, i) => ({ ...ru, unitId: byIndex[i]?.id ?? null }))
+  };
+  if (parsed.detachments.length) setPlayerSetup(state2, side, { detachment: parsed.detachments.join(", ") });
+  const disposition = dispositionName(parsed.mission);
+  if (disposition) setPlayerSetup(state2, side, { disposition });
+  return res;
 }
 var detachmentList = (d) => (Array.isArray(d) ? d : String(d || "").split(/\s*,\s*/)).map((x) => x.trim()).filter(Boolean);
 

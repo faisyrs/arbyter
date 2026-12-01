@@ -8,7 +8,8 @@ import * as E from "../engine.js";
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
-  "revive_model", "unit_edit", "nerve_test", "player_setup"];
+  "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
+  "finish_deployment", "roster_import", "terrain", "layout"];
 
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -17,6 +18,14 @@ export function validateAction(a) {
   const t = typeOf(a);
   if (!ACTION_TYPES.includes(t)) return "unknown action " + t;
   return null;
+}
+
+/** Record an action that was carried out outside apply (a drag on the board, a placement), so the journal still lists
+    it. Returns the state; changes only its journal. */
+export function recordAction(state, action, by = "player", at = new Date().toISOString()) {
+  const { op, by: _by, ...rest } = action || {};
+  (state.journal ??= []).push({ action: { ...rest, type: action?.type ?? op }, by, at });
+  return state;
 }
 
 /** The state with an empty journal: called after each save, and after undo or redo. */
@@ -175,6 +184,12 @@ export function applyAll(input, actions, world = {}, opts = {}) {
           if (!Object.keys(u.override).length) delete u.override;
           u.models.forEach((mm, k) => { const W2 = E.maxWounds(u, mm); if (W2) mm.wounds = mm.wounds == null || mm.wounds === olds[k] ? W2 : Math.min(mm.wounds, W2); });
         }
+        // The unit's footprint (base or hull size), set by hand for every model.
+        if (c.footprint) { u.footprint = { kind: c.footprint.kind || "base", w: Number(c.footprint.w), l: Number(c.footprint.l), set: true }; for (const mm of u.models) delete mm.footprint; }
+        // A datasheet linked by hand: the stats it gives are looked up again.
+        if (c.datasheet !== undefined) { u.datasheet = c.datasheet; u.wounds = null; u.oc = null; u.keywords = null; }
+        // Gear for some of its models ({ models: [model ids], gear: [names] }).
+        if (c.gear) E.setModelGear(state, u, c.gear.models, c.gear.gear);
         applied.push({ op, unit: u.name, fields: Object.keys(c).filter((k) => !["op", "type", "unit", "by"].includes(k)) });
         break;
       }
@@ -190,6 +205,66 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         applied.push({ op, unit: u.name, roll, ld, passed });
         break;
       }
+      case "attack": {
+        // A resolved attack on unit: chunks are the damage of each allocation (failed saves, then mortal wounds), dealt to a
+        // wounded model first, else the next in order (model ids), else the engine's default; slain models stay marked.
+        // entry: the attack's log fields (dice, steps); the result (slain, wiped, slainMids) is added to it.
+        if (!u) fail("unit required");
+        const chunks = (c.chunks || []).map(Number).filter((x) => x > 0), order = c.order || [];
+        const wasSlain = new Set(u.models.filter((mm) => mm.slain).map((mm) => mm.mid));
+        let slain = 0, wiped = false;
+        for (const dmg of chunks) {
+          if (!u.models.length) break;
+          const hurt = u.models.findIndex((mm) => !mm.slain && mm.wounds != null && mm.wounds < E.maxWounds(u, mm));
+          const chosen = order.map((mid) => u.models.findIndex((mm) => mm.mid === mid && !mm.slain)).find((k) => k >= 0);
+          const k = hurt >= 0 ? hurt : chosen ?? -1;
+          const w = E.applyWounds(state, u, 1, { damage: dmg, defer: true, ...(k >= 0 && !u.models[k].slain ? { model: k } : {}) });
+          slain += w.slain; wiped = w.wiped;
+        }
+        const slainMids = u.models.filter((mm) => mm.slain && !wasSlain.has(mm.mid)).map((mm) => mm.mid);
+        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(chunks.length ? { wiped, slainMids } : {}) });
+        applied.push({ op, unit: u.name, slain, wiped, slainMids });
+        break;
+      }
+      case "dice": {
+        // Dice rolled for no purpose the app knows (a plain D6/2D6/D3, or a batch against a target number): logged only.
+        if (!Array.isArray(c.dice) || !c.dice.length) fail("dice required");
+        E.logEntry(state, { kind: "dice", dice: c.dice.map(Number), ...(c.need ? { need: Number(c.need) } : {}), ...(c.d3 ? { d3: true } : {}) });
+        applied.push({ op, dice: c.dice });
+        break;
+      }
+      case "declare": {
+        // Before it is placed, a unit (with its attached leaders) is declared in reserves, back to be placed, or embarked
+        // in a transport.
+        if (!u) fail("unit required");
+        const from = u.locationState;
+        if (!["undeployed", "reserves", "embarked"].includes(c.status)) fail("status must be undeployed, reserves or embarked");
+        const group = c.status === "reserves" && from !== "undeployed" ? E.attachedGroup(state, u) : state.units.filter((v) => v.id === u.id || (v.attachedTo === u.id && v.side === u.side && v.locationState === from));
+        const t = c.status === "embarked" ? unitOf(c.transport, fail) : null;
+        for (const v of group) { v.locationState = c.status; if (t) v.transportId = t.id; else delete v.transportId; }
+        applied.push({ op, unit: u.name, status: c.status, ...(t ? { transport: t.name } : {}) });
+        break;
+      }
+      case "start_deployment": { if (!E.SIDES.includes(c.attacker)) fail("attacker must be " + E.SIDES.join(" or ")); E.startDeployment(state, { attacker: c.attacker, rolloff: c.rolloff ?? null }); applied.push({ op, attacker: c.attacker }); break; }
+      case "finish_deployment": { if (!E.SIDES.includes(c.firstSide)) fail("firstSide must be " + E.SIDES.join(" or ")); E.finishDeployment(state, { firstSide: c.firstSide, rolloff: c.rolloff }); applied.push({ op, firstSide: c.firstSide }); break; }
+      case "roster_import": {
+        // An army list already parsed and matched (parsed, plan from E.parseArmyList / E.rosterPlan): units linked or added.
+        if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
+        const res = E.applyRoster(state, c.side, c.parsed, c.plan, { create: !!c.create });
+        applied.push({ op, side: c.side, linked: res.linked.length, created: res.created.map((x) => x.id) });
+        break;
+      }
+      case "terrain": {
+        // Obstacles drawn on the table: add one ({kind, polygon}), or remove one by id ("last": the latest).
+        state.obstacles ??= [];
+        if (c.add) { if (!Array.isArray(c.add.polygon) || c.add.polygon.length < 3) fail("polygon of 3+ points required"); state.obstacles.push({ id: c.add.id ?? "ob" + state.obstacles.length.toString(36) + Date.now().toString(36), kind: c.add.kind || "solid", polygon: c.add.polygon }); }
+        else if (c.remove === "last") state.obstacles.pop();
+        else if (c.remove != null) state.obstacles = state.obstacles.filter((o) => o.id !== c.remove);
+        else fail("add or remove required");
+        applied.push({ op, obstacles: state.obstacles.length });
+        break;
+      }
+      case "layout": { if (!c.map_id) fail("map_id required"); state.map_id = c.map_id; applied.push({ op, map_id: c.map_id }); break; }
       case "player_setup": {
         // A player's detachment, role, disposition, or army name (null clears it).
         if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));

@@ -108,3 +108,35 @@ test("app actions: effects by key or id, revived models, wound overrides, nerve 
   r = E.apply(s, { type: "charge", unit: "U1", dice: [3, 4] });
   assert.equal(r.applied[0].roll, 7);
 });
+
+test("app actions: attacks, dice, setup declarations, deployment, unit edits, terrain, layout, recorded gestures", () => {
+  const s = started([inf(1, "p1", 10, 10, 3, { wounds: 2 }), inf(2, "p2", 30, 30, 3, { wounds: 1 })]);
+  let r = E.apply(s, { type: "attack", unit: "U2", chunks: [1, 1], order: [], entry: { kind: "attack", attacker: 1, target: 2, weapon: "W" } });
+  assert.equal(r.applied[0].slain, 2);
+  assert.equal(r.state.units[1].models.filter((m) => m.slain).length, 2, "marked slain, removed after the activation");
+  const last = r.events.find((e) => e.kind === "attack");
+  assert.equal(last.slain, 2); assert.equal(last.weapon, "W");
+  r = E.apply(s, { type: "attack", unit: "U2", chunks: [], entry: { kind: "attack", target: 2, weapon: "W" } });
+  assert.equal(r.events.find((e) => e.kind === "attack").slain, 0, "an attack with no damage is logged");
+  r = E.apply(s, { type: "dice", dice: [3, 5] });
+  assert.equal(r.events.at(-1).kind, "dice");
+  const d = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [inf(1, "p1", 0, 0, 2, { locationState: "undeployed" }), inf(2, "p1", 0, 0, 1, { locationState: "undeployed", transport: true, vehicle: true })] });
+  r = E.apply(d, { type: "declare", unit: "U1", status: "reserves" });
+  assert.equal(r.state.units[0].locationState, "reserves");
+  r = E.apply(r.state, { type: "declare", unit: "U1", status: "undeployed" });
+  r = E.apply(r.state, { type: "declare", unit: "U1", status: "embarked", transport: 2 });
+  assert.deepEqual([r.state.units[0].locationState, r.state.units[0].transportId], ["embarked", 2]);
+  r = E.apply(d, { type: "start_deployment", attacker: "p2" });
+  assert.equal(E.playerSetup(r.state, "p2").role, "attacker");
+  r = E.apply(r.state, { type: "finish_deployment", firstSide: "p1" });
+  assert.equal(r.state.setup.deployed, true);
+  r = E.apply(s, { type: "unit_edit", unit: "U1", footprint: { kind: "base", w: 40, l: 40 }, datasheet: "Test-Grunts" });
+  assert.deepEqual([r.state.units[0].footprint.w, r.state.units[0].datasheet], [40, "Test-Grunts"]);
+  r = E.apply(s, { type: "terrain", add: { kind: "solid", polygon: [[0, 0], [1, 0], [1, 1]] } });
+  assert.equal(r.state.obstacles.length, 1);
+  r = E.apply(r.state, { type: "terrain", remove: "last" });
+  assert.equal(r.state.obstacles.length, 0);
+  assert.equal(E.apply(s, { type: "layout", map_id: "m7" }).state.map_id, "m7");
+  const g = E.recordAction(structuredClone(s), { type: "move", unit: 1, x: 12, y: 10 }, "player");
+  assert.deepEqual(g.journal.map((j) => j.action.type), ["move"]);
+});

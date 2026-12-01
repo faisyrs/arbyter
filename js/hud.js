@@ -43,6 +43,15 @@ function act(action) {
   return r;
 }
 const unitById = (id) => units.find((v) => v.id === id);
+/** A gesture finished on the board (a drag, a rotation, a placement) is recorded as the action it amounts to, so the
+    saved revision's journal lists it; the board already shows its result. */
+function recordGesture(id, type = "move") {
+  const u = unitById(id);
+  if (!u || replay) return;
+  E.recordAction(loadedMetadata, { type, unit: u.id, x: u.x, y: u.y, rotation: u.angle ?? 0, models: (u.models || []).map((m) => ({ x: m.x, y: m.y })) });
+}
+window.recordGesture = recordGesture;
+window.recordAction = (action) => { if (!replay) E.recordAction(loadedMetadata, action); };
 const features = () => (activeCatalogMap?.features || []);
 const objectives = () => E.objectivesFromFeatures(features());
 const terrain = () => E.terrainContext(features(), gs().obstacles);
@@ -462,7 +471,7 @@ function openSize(u) {
     const w = el("input", { type: "number", min: 10, max: 400, step: 0.5, value: fp.w, style: "width:70px" }), l = el("input", { type: "number", min: 10, max: 400, step: 0.5, value: fp.l, style: "width:70px" });
     b.append(el("p", { class: "muted" }, "Now: " + fpText(u) + ". Width is across the model, length front to back, in mm. A base with equal width and length is round."),
       el("div", { class: "btns" }, kind, el("label", {}, "W ", w), el("label", {}, "L ", l),
-        btn("Save", () => { const W = Number(w.value), L = Number(l.value); if (!(W > 0 && L > 0)) return toast("Width and length must be positive."); snap(); u.footprint = { kind: kind.value, w: W, l: L, set: true }; for (const m of u.models) delete m.footprint; d.close(); commit("save", u.name + " size: " + fpText(u)); }, { cls: "primary" })));
+        btn("Save", () => { const W = Number(w.value), L = Number(l.value); if (!(W > 0 && L > 0)) return toast("Width and length must be positive."); snap(); act({ type: "unit_edit", unit: u.id, footprint: { kind: kind.value, w: W, l: L } }); d.close(); commit("save", u.name + " size: " + fpText(unitById(u.id))); }, { cls: "primary" })));
   });
 }
 window.drawMarker = function (u, sel) {
@@ -2018,9 +2027,9 @@ function attackLog(A, c, extra = {}) {
 function allocateAttack(A) {
   const c = attackCalc(A), chunks = [...c.left.filter((x) => x > 0), ...c.devLeft.filter((x) => x > 0)];
   if (!chunks.length) { // nothing to allocate: the attack is still logged with its dice
-    const s2 = gs(); snap();
-    const e = E.logEntry(s2, attackLog(A, c, { slain: 0 }));
-    commit("damage", E.entryText(e, s2));
+    snap();
+    const e = act({ type: "attack", unit: A.v.id, chunks: [], entry: attackLog(A, c, {}) }).events.find((x) => x.kind === "attack");
+    commit("damage", E.entryText(e, gs()));
     attackBack(A);
     return;
   }
@@ -2030,20 +2039,11 @@ function allocateAttack(A) {
 }
 function applyAllocation() {
   const P = picking, { A, chunks } = P.alloc, c = attackCalc(A);
-  const s2 = gs(), tv = units.find((x) => x.id === A.v.id) || A.v;
   snap();
-  let removed = 0, destroyed = false;
-  const wasSlain = new Set(tv.models.filter((mm) => mm.slain).map((mm) => mm.mid));
-  for (const dmg of chunks) {
-    if (!tv.models.length) break;
-    const hurt = tv.models.findIndex((mm) => !mm.slain && mm.wounds != null && mm.wounds < E.maxWounds(tv, mm));
-    const chosen = P.order.map((mid) => tv.models.findIndex((mm) => mm.mid === mid && !mm.slain)).find((i) => i >= 0);
-    const i = hurt >= 0 ? hurt : chosen ?? -1;
-    const r = E.applyWounds(s2, tv, 1, { damage: dmg, defer: true, ...(i >= 0 && !tv.models[i].slain ? { model: i } : {}) });
-    removed += r.slain; destroyed = r.wiped;
-  }
-  E.logEntry(s2, attackLog(A, c, { slain: removed, wiped: destroyed, slainMids: tv.models.filter((mm) => mm.slain && !wasSlain.has(mm.mid)).map((mm) => mm.mid) }));
-  const boomAt = A.cinema ? tv.models.filter((mm) => mm.slain && !wasSlain.has(mm.mid)).map((mm) => E.modelCenter(tv, mm)) : null;
+  const tv0 = units.find((x) => x.id === A.v.id) || A.v;
+  const res = act({ type: "attack", unit: tv0.id, chunks, order: P.order, entry: attackLog(A, c, {}) }).applied[0];
+  const tv = unitById(tv0.id) || tv0, removed = res.slain, destroyed = res.wiped, newlySlain = new Set(res.slainMids);
+  const boomAt = A.cinema ? tv.models.filter((mm) => newlySlain.has(mm.mid)).map((mm) => E.modelCenter(tv, mm)) : null;
   endPick();
   commit("damage", A.w.name + " → " + A.v.name + ": " + c.total + " damage" + (c.mortal ? " + " + c.mortal + " mortal" : "") + " · " + removed + " slain (marked; removed after the activation)" + (destroyed ? " · whole unit slain" : ""));
   if (boomAt?.length) cinemaFinale(boomAt, removed, destroyed, () => attackBack(A)); else attackBack(A);
@@ -2193,8 +2193,9 @@ function openArmy(initialSide) {
       if (busy) return; busy = true;
       try {
         snap();
-        const res = E.applyRoster(gs(), side, parsed, plan, { create });
-        for (const u of res.created) { if (typeof initModels === "function") initModels(u); if (typeof arrange === "function") arrange(u); }
+        const done = act({ type: "roster_import", side, parsed, plan, create }).applied[0];
+        const res = { linked: { length: done.linked }, created: done.created.map(unitById).filter(Boolean) };
+        for (const u of res.created) { if (typeof initModels === "function") initModels(u); if (typeof arrange === "function") arrange(u); } // lay the new models out on the board
         applySheets();
         await commit("save", "Imported " + SIDE_NAME[side] + " list" + (parsed.name ? " “" + parsed.name + "”" : "") + ": " + res.linked.length + " linked, " + res.created.length + " added");
         toast(res.linked.length + " units linked" + (res.created.length ? ", " + res.created.length + " added (deploy them from Deploy)" : "") + (res.skipped.length ? ", " + res.skipped.length + " skipped" : "") + ".");
@@ -2235,7 +2236,7 @@ function drawGear(b, u, s, rebuild) {
   const listId = "gearNames" + u.id;
   b.append(el("datalist", { id: listId }, names.map((n) => el("option", { value: n }))),
     el("p", { class: "muted" }, s ? "Amber items match no weapon on the datasheet: wargear, or a name to fix (remove it and add the right one)." : "No datasheet linked, so names can't be checked."));
-  const save = (ms, gear, what) => { snap(); E.setModelGear(st, u, ms, gear); commit("save", u.name + ": " + what); rebuild(); };
+  const save = (ms, gear, what) => { snap(); act({ type: "unit_edit", unit: u.id, gear: { models: ms, gear } }); u = unitById(u.id); commit("save", u.name + ": " + what); rebuild(); };
   for (const m of u.models) {
     const same = u.models.filter((v) => v !== m && (v.kind || "") === (m.kind || "") && JSON.stringify(v.gear || []) !== JSON.stringify(m.gear || []));
     const add = el("input", { type: "text", list: listId, placeholder: "Add weapon or wargear", style: "flex:1;min-width:120px" });
@@ -2257,7 +2258,7 @@ function openLink(u) {
     if (!sheets?.length) { b.append(el("p", { class: "muted" }, "No datasheets loaded (sign in first).")); return; }
     const q = el("input", { placeholder: "Search", style: "width:100%", value: E.datasheetKey(u.name) });
     const list = el("div");
-    const draw = () => list.replaceChildren(...sheets.filter((s) => s.name.toLowerCase().includes(q.value.toLowerCase())).slice(0, 40).map((s) => el("div", { class: "btns", style: "margin:3px 0" }, el("span", { style: "flex:1" }, s.name + " (" + s.faction + ")"), btn("Use", () => { u.datasheet = s.slug; u.wounds = null; u.oc = null; u.keywords = null; applySheets(); d.close(); commit("save", "Linked " + s.name); }))));
+    const draw = () => list.replaceChildren(...sheets.filter((s) => s.name.toLowerCase().includes(q.value.toLowerCase())).slice(0, 40).map((s) => el("div", { class: "btns", style: "margin:3px 0" }, el("span", { style: "flex:1" }, s.name + " (" + s.faction + ")"), btn("Use", () => { act({ type: "unit_edit", unit: u.id, datasheet: s.slug }); applySheets(); d.close(); commit("save", "Linked " + s.name); }))));
     q.oninput = draw; draw();
     b.append(q, list);
   });
@@ -2295,7 +2296,7 @@ function openReserves() {
    end local undo mid-move); the entry goes with the next save. */
 function logDice(dice, opts = {}) {
   if (replay) return;
-  E.logEntry(gs(), { kind: "dice", dice, ...(opts.need ? { need: opts.need } : {}), ...(opts.d3 ? { d3: true } : {}) });
+  act({ type: "dice", dice, need: opts.need, d3: opts.d3 });
 }
 window.logDice = logDice;
 function openDice() {
@@ -2381,7 +2382,7 @@ function openLog() {
     if (destroyed.length) b.append(el("h3", {}, "Destroyed units"), ...destroyed.map((u) => el("div", { class: "btns" }, el("span", { style: "flex:1;color:" + SIDE_COLOR[u.side] }, u.name + " (R" + (u.destroyedRound ?? "?") + ")"), btn("Select", () => { selected = u.id; render(); }))));
     b.append(el("h3", {}, "Terrain obstacles (movement)"), el("div", { class: "btns" },
       btn("Draw solid", () => startObstacle("solid")), btn("Draw low", () => startObstacle("low")),
-      btn("Remove last", () => { st.obstacles.pop(); commit("save", "Obstacle removed"); }), el("span", { class: "muted" }, (st.obstacles?.length || 0) + " defined")),
+      btn("Remove last", () => { act({ type: "terrain", remove: "last" }); commit("save", "Obstacle removed"); }), el("span", { class: "muted" }, (st.obstacles?.length || 0) + " defined")),
       el("p", { class: "muted" }, "Solid: no model may end on it; only INFANTRY, SWARM, BEASTS, MONSTER, MOBILE (and FLY) cross it. Low: no model may end on it. Line of sight: a sight line passing through a terrain area is blocked; lines into or out of one are fine (Sight in the shooting bar or Layers shades what the selected unit can't see)."));
     // Turn, army and phase: pick a moment of the game, then record things at it (VP scored at the end of the
     // opponent's turn, a forgotten effect), move the turn marker to it, or roll back to it as a copy.
@@ -2419,7 +2420,7 @@ function startObstacle(kind) {
 }
 function finishObstacle() {
   if (!drawObstacle) return;
-  if (drawObstacle.points.length >= 3) { gs().obstacles.push({ id: "ob" + Date.now().toString(36), kind: drawObstacle.kind, polygon: drawObstacle.points }); commit("save", drawObstacle.kind + " terrain added"); }
+  if (drawObstacle.points.length >= 3) { act({ type: "terrain", add: { kind: drawObstacle.kind, polygon: drawObstacle.points } }); commit("save", drawObstacle.kind + " terrain added"); }
   drawObstacle = null; render();
 }
 canvas.addEventListener("pointerdown", (e) => {
@@ -2808,8 +2809,7 @@ function placeUnit(u) {
 }
 function reserveUnit(u) {
   snap();
-  const st = gs();
-  for (const v of E.attachedGroup(st, u)) v.locationState = "reserves"; // the unit with its leaders, whichever was picked
+  act({ type: "declare", unit: u.id, status: "reserves" }); // the unit with its leaders, whichever was picked
   commit("save", u.name + " placed in reserves");
 }
 // Units that deploy on their own: attached leaders go with their unit.
@@ -2817,16 +2817,13 @@ const deployRootsOf = (st, side) => st.units.filter((u) => u.side === side && !(
 // A unit put in reserves during deployment can be brought back and placed after all.
 function unreserveUnit(u) {
   snap();
-  const st = gs();
-  for (const v of st.units.filter((v) => v.id === u.id || (v.attachedTo === u.id && v.side === u.side && v.locationState === "reserves"))) v.locationState = "undeployed";
-  placeUnit(u);
+  act({ type: "declare", unit: u.id, status: "undeployed" });
+  placeUnit(unitById(u.id));
 }
 // Declared embarked before placing: the unit (and its attached leaders) rides in the transport and is never placed itself.
 function embarkUnit(u, t) {
   snap();
-  const st = gs();
-  const from = u.locationState;
-  for (const v of st.units.filter((v) => v.id === u.id || (v.attachedTo === u.id && v.side === u.side && v.locationState === from))) { v.locationState = "embarked"; v.transportId = t.id; }
+  act({ type: "declare", unit: u.id, status: "embarked", transport: t.id });
   commit("save", u.name + " embarked in " + t.name);
 }
 // Which transport: a short list, then back to the Deployment sheet.
@@ -2843,8 +2840,7 @@ function pickTransport(u, rides) {
 }
 function unembarkUnit(u) {
   snap();
-  const st = gs();
-  for (const v of st.units.filter((v) => v.id === u.id || (v.attachedTo === u.id && v.side === u.side && v.locationState === "embarked"))) { v.locationState = "undeployed"; delete v.transportId; }
+  act({ type: "declare", unit: u.id, status: "undeployed" });
   commit("save", u.name + " taken out of its transport");
 }
 function openDeployPick(side) {
@@ -2867,9 +2863,8 @@ function startBattle() {
     else b.append(el("details", {}, el("summary", { class: "muted" }, "Rolled with real dice?"), el("div", { class: "btns" }, ...E.SIDES.map((x) => btn(SIDE_NAME[x] + " won, goes first", () => { d.close(); begin(x, { winner: x }); })))));
   });
   async function begin(first, rolloff) {
-    const st = gs();
     snap();
-    E.finishDeployment(st, { firstSide: first, rolloff });
+    act({ type: "finish_deployment", firstSide: first, rolloff });
     lastDeployNext = undefined;
     await commit("turn", "Battle begins · " + SIDE_NAME[first] + " takes the first turn" + (rolloff?.p1 ? " (" + E.SIDES.map((x) => SIDE_SHORT[x] + " " + rolloff[x]).join(" vs ") + ")" : ""));
     ruleEvent("command_phase", null, { side: first, armyOnly: true });
@@ -2882,7 +2877,7 @@ function openDeployment() {
     // Army names
     const names = E.SIDES.map((x) => {
       const i = el("input", { type: "text", value: setup.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...setup, names: {} } }, x), style: "flex:1;min-width:120px" });
-      i.onchange = () => { (setup.names ??= {})[x] = i.value.trim() || undefined; if (!i.value.trim()) delete setup.names[x]; commit("save", "Army name: " + E.sideName(st, x)); rb(); };
+      i.onchange = () => { act({ type: "player_setup", side: x, name: i.value.trim() || null }); commit("save", "Army name: " + E.sideName(gs(), x)); rb(); };
       return el("label", { class: "btns", style: "flex:1" }, el("span", { style: "color:" + SIDE_COLOR[x] + ";font-weight:700" }, "●"), i);
     });
     b.append(el("h3", {}, "Armies"), el("div", { class: "btns" }, ...names));
@@ -2892,7 +2887,7 @@ function openDeployment() {
       btn(SIDE_NAME[winner] + " attacks", () => begin(winner, winner), { cls: "primary" }), btn(SIDE_NAME[winner] + " defends", () => begin(E.otherSide(winner), winner)));
     const begin = (attacker, winner) => {
       snap();
-      E.startDeployment(st, { attacker, rolloff: roll ? { ...roll } : winner ? { winner } : null });
+      act({ type: "start_deployment", attacker, rolloff: roll ? { ...roll } : winner ? { winner } : null });
       lastDeployNext = undefined;
       commit("turn", "Deployment: " + SIDE_NAME[attacker] + " attacker, " + SIDE_NAME[E.otherSide(attacker)] + " defender (places first)");
       rb();
@@ -2935,10 +2930,15 @@ function openDeployment() {
   });
 }
 // Accepting a placement saves it (so an agent sees deployment progress right away).
-let placingNames = null;
-$("placementConfirm").addEventListener("click", () => { placingNames = units.filter((u) => u.placing).map((u) => u.name); }, true);
+let placingNames = null, placingIds = null;
+$("placementConfirm").addEventListener("click", () => {
+  const placed = units.filter((u) => u.placing);
+  placingNames = placed.map((u) => u.name);
+  placingIds = placed.map((u) => u.id);
+}, true);
 $("placementConfirm").addEventListener("click", () => {
   if (!placingNames?.length || placement) return;
+  for (const id of placingIds || []) recordGesture(id, "deploy");
   const warn = /Warning: (.*?) Adjust/.exec($("status").textContent)?.[1];
   commit("move", "Placed " + placingNames.join(" + ") + (warn ? " · ⚠ " + warn : ""));
   placingNames = null;
@@ -3015,7 +3015,7 @@ function openGames() {
         hist ? el("div", { class: "muted", style: "max-height:140px;overflow:auto;margin-top:4px" }, hist.map((h) => el("div", {}, "r" + h.revision + " · " + h.action + " · " + ago(h.created_at)))) : null,
         el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay, btn("Change", () => lay.value !== curMap() && run(async () => {
           if (!confirm("Change the battlefield layout? Unit positions stay where they are.")) return "";
-          activeCatalogMap = await fetchCatalogMap(lay.value); render(); await commit("save", "Layout: " + mapLabel(activeCatalogMap?.map)); return "Layout changed and saved.";
+          activeCatalogMap = await fetchCatalogMap(lay.value); act({ type: "layout", map_id: lay.value }); render(); await commit("save", "Layout: " + mapLabel(activeCatalogMap?.map)); return "Layout changed and saved.";
         })))));
     } else if (user) box.append(el("section", {}, el("h3", {}, "This game"), el("p", { class: "muted" }, cloudGameId ? "The selected game isn't in your list." : "Not saved to the cloud yet. Create a game below to save this table, or open one of your games.")));
     // New game

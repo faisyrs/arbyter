@@ -1,7 +1,7 @@
 // Grim Dark Battles shared engine: the public entry. Pure functions, no DOM, no network.
 // Used by the browser (index.html, js/hud.js) and the MCP edge function (bundled). The code lives in js/engine/.
 // Coordinates are inches from the board's top-left corner. Angles in degrees.
-export { ACTION_TYPES, apply, applyAll, startJournal, validateAction } from "./engine/actions.js";
+export { ACTION_TYPES, apply, applyAll, recordAction, startJournal, validateAction } from "./engine/actions.js";
 export { EFFECTS, LABELS, RULESET, clampPm1 } from "./ruleset.js";
 export { NOTE_TOOL_GROUPS, PHASE_GUIDE, TOOL_GUIDE, buildReadme, noteMatches } from "./engine/agent.js";
 export { attackDamages, attackSetup, diceFixed, hitOutcome, hitStep, ignoreWoundsOn, parseDice, rerollIndexes, rollDice, rollExpr, saveStep, weaponRules, woundOutcome, woundStep, woundTarget } from "./engine/attack.js";
