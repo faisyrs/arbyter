@@ -75,7 +75,11 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
    The bundle is fetched and frozen into the function at deploy time.
 4. Commit the pin as `Pin MCP entrypoint to <sha> (deployed vNN)`.
 
-The web app needs no release step: Netlify serves the committed files. Content changes are deployed from the private
+The web app: Netlify publishes the `release` branch to production (https://grimdarkbattles.netlify.app) and every push
+to `main` as a free branch deploy (https://main--grimdarkbattles.netlify.app), which is where changes are checked. A
+production deploy costs credits from a small monthly allowance (20 a month on the free plan), so release the web app
+in batches: `git push origin main:release` once `main` has been checked on its branch deploy. Commits that change
+nothing the site serves (the AI server and its pin, migrations, the bundle, tests, docs) skip the deploy (`netlify.toml`). Content changes are deployed from the private
 content repo, not from here.
 
 ## Conventions
