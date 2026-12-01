@@ -1,6 +1,6 @@
 // Engine module: steps. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
-import { clampPm1 } from "../ruleset.js";
-import { attackDamages, diceFixed, hitStep, saveStep, woundStep } from "./attack.js";
+import { RULESET, clampPm1 } from "../ruleset.js";
+import { attackDamages, diceFixed, hitStep, modifyCharacteristic, saveStep, woundStep, woundTarget } from "./attack.js";
 import { conditionEffects } from "./rules.js";
 
 /* ---------- one attack, every step: hit → wound → save → damage ----------
@@ -11,7 +11,11 @@ import { conditionEffects } from "./rules.js";
  *
  * a: { attacks, autoHit, bs, woundOn, critWoundOn, saveOn (7 = none), damage, ignoreOn, conds,
  *      set: {hit, wound, save, critHit, critWound}, adj: {hit, wound, save}, over: {attacks, autoWounds, woundRolls,
- *      dev, saveRolls, unsaved}, dice: {hit, wound, save, damage, ignore}, drop: {hit, wound, save} }
+ *      dev, saveRolls, unsaved}, dice: {hit, wound, save, damage, ignore}, drop: {hit, wound, save},
+ *      weapon?: {A, S, AP, D, instances, bonus, rolledA?: number[]}, target?: {T, Sv, invuln} }
+ * With `weapon`, the attack count, wound target, save target and damage come from the weapon's characteristics as
+ * the rules switched on change them (each step's `char` shows the sum); without it, attacks, woundOn, saveOn and
+ * damage are taken as given.
  * Each step: { count, need, fixed, parts, capped, critOn, rerollAllowed, rolled, short, dropped, suggested, rows,
  *              extra, critRules, decided: {key, n}, toRoll: {key, n} }. */
 const clamp = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
@@ -40,6 +44,15 @@ function sortRows(k, ok, critOn) {
 const partsFor = (conds, key, sign = 1, capped = true) => conds.filter((c) => c.on && Number(c.effect?.[key]))
   .map((c) => ({ id: c.id, label: c.label, delta: sign * Number(c.effect[key]), capped }));
 const labelsWith = (conds, keys) => conds.filter((c) => c.on && keys.some((k) => c.effect?.[k])).map((c) => c.label);
+const numOf = (v) => { const n = parseInt(String(v ?? "").replace(/[^\d-]/g, ""), 10); return Number.isFinite(n) ? n : null; };
+/** A characteristic's number: null for -, * or N/A (never changed) and for dice (changed per roll). */
+const charNum = (v) => (/^\s*(?:-|\*|N\/A)?\s*$/i.test(String(v ?? "")) ? null : diceFixed(v));
+/** One characteristic as the card shows it: {key, base, parts, value}, or null when nothing changes it. */
+function charSum(key, base, changes, limit) {
+  if (!changes.length || /^\s*(?:-|\*|N\/A)?\s*$/i.test(String(base ?? ""))) return null;
+  const n = key === "AP" ? (numOf(base) == null ? null : -numOf(base)) : charNum(base);
+  return { key, base: n ?? String(base), parts: changes.map((c) => ({ label: c.label, op: c.op, v: c.v })), value: n == null ? null : modifyCharacteristic(n, changes, limit) };
+}
 const blank = (k) => ({ rows: { miss: [], hit: [], crit: [] }, dropped: k?.dropped || [], suggested: !!k?.suggested, short: k?.short || 0 });
 
 export function attackSteps(a = {}) {
@@ -48,11 +61,21 @@ export function attackSteps(a = {}) {
   // Snap shooting switches hit crits and hit re-rolls off by default; a rule the player forces back on (force) applies.
   const forced = snap ? conditionEffects(conds.filter((c) => c.force && !c.effect?.snapShot)) : eff;
   const hitCrit = snap ? forced.critAutoWound || forced.critExtraHits || forced.critHit : true;
+  const lim = RULESET.limits, w = a.weapon, tg = a.target || {}, chars = eff.chars || { A: [], S: [], AP: [], D: [] };
+  const chr = w ? { A: charSum("A", w.A, chars.A, lim.A), S: charSum("S", w.S, chars.S, lim.S), AP: charSum("AP", w.AP, chars.AP, lim.AP), D: charSum("D", w.D, chars.D, lim.D) } : {};
+  // The attack count: each model's A (fixed, or its rolled total) changed per model, plus any bonus attacks.
+  let fromWeapon;
+  if (w) {
+    const per = charNum(w.A), n = Number(w.instances) || 0;
+    const each = per != null ? Array(n).fill(per) : Array.isArray(w.rolledA) && w.rolledA.length === n ? w.rolledA : null;
+    if (each) fromWeapon = sum(each.map((x) => modifyCharacteristic(x, chars.A, lim.A))) + (Number(w.bonus) || 0);
+  }
 
   /* hit */
   const hitMods = partsFor(conds, "hit"), rawHit = sum(hitMods.map((p) => p.delta));
   const hit = { count: 0, need: null, fixed: false, parts: [], capped: false, critOn: null, rerollAllowed: !snap || !!forced.rerollHit, rolled: false, extra: 0, critRules: [], ...blank() };
-  const known = over.attacks ?? a.attacks, attacks = known ?? 0;
+  const known = over.attacks ?? fromWeapon ?? a.attacks, attacks = known ?? 0;
+  hit.char = chr.A ?? null;
   let autoWounds = 0, woundRolls = 0;
   if (a.autoHit) {
     Object.assign(hit, { rolled: known != null, rerollAllowed: false });
@@ -86,7 +109,9 @@ export function attackSteps(a = {}) {
   const wMods = partsFor(conds, "wound"), rawW = sum(wMods.map((p) => p.delta));
   const wound = { count: hit.toRoll.n, need: null, fixed: set.wound != null, parts: wMods, capped: clampPm1(rawW) !== rawW, critOn: set.critWound ?? Math.min(6, a.critWoundOn ?? 6, eff.critWound ?? 6),
     rerollAllowed: true, rolled: false, extra: 0, critRules: labelsWith(conds, ["critMortals", "critWound"]) };
-  wound.need = set.wound ?? (a.woundOn == null ? null : clamp(2, 6, a.woundOn - clampPm1(eff.wound) + (adj.wound ?? 0)));
+  wound.char = chr.S ?? null;
+  const woundOn = w && charNum(w.S) != null && tg.T != null ? woundTarget(modifyCharacteristic(charNum(w.S), chars.S, lim.S), tg.T) : a.woundOn;
+  wound.need = set.wound ?? (woundOn == null ? null : clamp(2, 6, woundOn - clampPm1(eff.wound) + (adj.wound ?? 0)));
   const kw = keep(dice.wound, wound.count, drop.wound);
   Object.assign(wound, blank(kw));
   let dev = 0, wounds = 0;
@@ -104,7 +129,14 @@ export function attackSteps(a = {}) {
   const sMods = partsFor(conds, "save"), rawS = sum(sMods.map((p) => p.delta));
   // Save rolls take every modifier: only hit and wound rolls are capped at ±1.
   const save = { count: wound.toRoll.n, need: null, fixed: set.save != null, parts: sMods.map((p) => ({ ...p, capped: false })), capped: false, critOn: null, rerollAllowed: true, rolled: false, extra: 0, critRules: [] };
-  save.need = set.save ?? clamp(2, 7, (a.saveOn ?? 7) - (Number(eff.save) || 0) + (adj.save ?? 0));
+  save.char = chr.AP ?? null;
+  // AP worsens the armour save only; an invulnerable save ignores it.
+  let saveOn = a.saveOn;
+  if (w && tg.Sv != null) {
+    const pen = numOf(w.AP) == null ? 0 : modifyCharacteristic(-numOf(w.AP), chars.AP, lim.AP), sv = numOf(tg.Sv), inv = numOf(tg.invuln);
+    saveOn = Math.min(sv == null || sv >= 7 ? 7 : Math.min(7, sv + pen), inv ?? 7);
+  }
+  save.need = set.save ?? clamp(2, 7, (saveOn ?? 7) - (Number(eff.save) || 0) + (adj.save ?? 0));
   const ks = keep(dice.save, save.count, drop.save);
   Object.assign(save, blank(ks));
   let failed = 0;
@@ -115,17 +147,20 @@ export function attackSteps(a = {}) {
     if (ks.short === 0) { save.rolled = true; failed = r.failed; }
   }
   save.decided = { key: "unsaved", n: over.unsaved ?? (save.rolled ? failed + wound.decided.n : 0) };
-  save.toRoll = { key: "damageRolls", n: diceFixed(a.damage) != null ? 0 : save.decided.n };
+  save.toRoll = { key: "damageRolls", n: diceFixed(w ? w.D : a.damage) != null ? 0 : save.decided.n };
 
   /* damage */
   const devN = Math.min(wound.decided.n, save.decided.n), failedN = save.decided.n - devN;
-  const split = save.rolled ? attackDamages(failedN, devN, a.damage ?? "1", dice.damage) : null;
+  const split0 = save.rolled ? attackDamages(failedN, devN, (w ? w.D : a.damage) ?? "1", dice.damage) : null;
+  // Each damage roll, or the fixed D, is changed per wound and is never below 1.
+  const dmod = (xs) => (w && chars.D.length ? xs.map((x) => modifyCharacteristic(x, chars.D, lim.D)) : xs);
+  const split = split0 && { saves: dmod(split0.saves), dev: dmod(split0.dev) };
   const perWound = split ? [...split.saves, ...split.dev] : null;
   // An ignore-wounds roll made for a different set of wounds no longer applies.
   const ig0 = dice.ignore, ig = ig0 && split && (ig0.saves?.left || []).length === split.saves.length && (ig0.dev?.left || []).length === split.dev.length ? ig0 : null;
   const left = ig ? [...ig.saves.left, ...ig.dev.left] : perWound;
   const dealt = left ? sum(left) : 0, ignored = perWound && left ? sum(perWound) - sum(left) : 0;
-  const damage = { count: save.decided.n, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
+  const damage = { count: save.decided.n, char: chr.D ?? null, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
     decided: { key: "dealt", n: dealt }, toRoll: { key: "ignored", n: ignored } };
 
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };

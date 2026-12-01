@@ -162,3 +162,34 @@ test("limits hold after every change: A, S and D at least 1; AP no worse than 0"
   assert.equal(E.modifyCharacteristic(0, [{ op: "sub", v: 1 }], E.RULESET.limits.AP), 0); // pen 0 worsened stays 0
   assert.equal(E.modifyCharacteristic(1, [{ op: "add", v: 1 }], E.RULESET.limits.AP), 2); // AP -1 improved by 1 is -2
 });
+
+/* ---------- characteristics: the weapon's A, S, AP and D, changed by rules, feed each step ---------- */
+const wpn = (x = {}) => ({ A: "2", S: "4", AP: "-1", D: "1", instances: 3, bonus: 0, ...x });
+const ch = (id, chars, label = id) => ({ id, label, on: true, effect: { chars } });
+test("+1 A adds one attack per model firing; +2 S changes the wound target; +1 AP worsens the armour save", () => {
+  const s = E.attackSteps(base({ weapon: wpn(), target: { T: 5, Sv: 3, invuln: null },
+    conds: [ch("a", { A: [{ op: "add", v: 1 }] }), ch("s", { S: [{ op: "add", v: 2 }] }), ch("p", { AP: [{ op: "add", v: 1 }] })] }));
+  assert.equal(s.hit.count, 9);
+  assert.deepEqual([s.wound.need, s.wound.char.value], [3, 6]);
+  assert.deepEqual([s.save.need, s.save.char.value], [5, 2]);
+});
+test("an invulnerable save ignores AP", () => {
+  const s = E.attackSteps(base({ weapon: wpn({ AP: "-3" }), target: { T: 4, Sv: 3, invuln: 4 }, conds: [ch("p", { AP: [{ op: "add", v: 1 }] })] }));
+  assert.equal(s.save.need, 4);
+});
+test("dice Attacks get the change per rolled instance; dice Damage per roll, never below 1", () => {
+  const s = E.attackSteps(base({ weapon: wpn({ A: "D6", D: "D3", instances: 2, rolledA: [3, 5] }), target: { T: 4, Sv: 7, invuln: null },
+    conds: [ch("a", { A: [{ op: "add", v: 1 }] }), ch("d", { D: [{ op: "sub", v: 1 }] })],
+    dice: { hit: [6, 6, 6, 6, 6, 6, 6, 6, 6, 6], wound: [6, 6, 6, 6, 6, 6, 6, 6, 6, 6], damage: [1, 3, 2, 1, 1, 1, 1, 1, 1, 1] } }));
+  assert.equal(s.hit.count, 10);
+  assert.deepEqual(s.damage.perWound.slice(0, 3), [1, 2, 1]);
+});
+test("a weapon characteristic of N/A is never changed", () => {
+  const s = E.attackSteps(base({ weapon: wpn({ S: "N/A" }), target: { T: 4, Sv: 3, invuln: null }, conds: [ch("s", { S: [{ op: "add", v: 2 }] })] }));
+  assert.equal(s.wound.char?.value ?? null, null);
+});
+test("each change shows on its step as a sum: base, the rules' parts, the value", () => {
+  const s = E.attackSteps(base({ weapon: wpn(), target: { T: 4, Sv: 3, invuln: null }, conds: [ch("d", { D: [{ op: "add", v: 1 }] }, "Rule D")] }));
+  assert.deepEqual(s.damage.char, { key: "D", base: 1, parts: [{ label: "Rule D", op: "add", v: 1 }], value: 2 });
+  assert.equal(s.hit.char, null);
+});
