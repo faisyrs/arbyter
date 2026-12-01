@@ -45,10 +45,11 @@ function act(action) {
 const unitById = (id) => units.find((v) => v.id === id);
 /** A gesture finished on the board (a drag, a rotation, a placement) is recorded as the action it amounts to, so the
     saved revision's journal lists it; the board already shows its result. */
-function recordGesture(id, type = "move") {
+// A whole-unit drag is one move (the other members of the unit follow it); a single model or a turn moves alone.
+function recordGesture(id, type = "move", extra = {}) {
   const u = unitById(id);
   if (!u || replay) return;
-  E.recordAction(loadedMetadata, { type, unit: u.id, x: u.x, y: u.y, rotation: u.angle ?? 0, models: (u.models || []).map((m) => ({ x: m.x, y: m.y })) });
+  E.recordAction(loadedMetadata, { type, unit: u.id, x: u.x, y: u.y, rotation: u.angle ?? 0, models: (u.models || []).map((m) => ({ x: m.x, y: m.y })), ...(extra.alone ? { alone: true } : {}) });
 }
 window.recordGesture = recordGesture;
 window.recordAction = (action) => { if (!replay) E.recordAction(loadedMetadata, action); };
@@ -508,16 +509,8 @@ window.drawMarker = function (u, sel) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const poly of polys) for (const [x, y] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const cx = ((x0 + x1) / 2) * Sx;
-    // Attached units: a leader shows a dashed line to the unit it leads and names it; the unit names its leaders.
-    const lead = leaderOf(u), led = ledBy(u);
-    if (lead) {
-      const a = footprintCentre(u), b = footprintCentre(lead);
-      if (a && b) { ctx.save(); ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = (SIDE_COLOR[u.side] || "#fff") + "cc"; ctx.beginPath(); ctx.moveTo(a.x * Sx, a.y * Sx); ctx.lineTo(b.x * Sx, b.y * Sx); ctx.stroke(); ctx.restore(); }
-    }
     const lines = [];
     if (show("labels") || sel) lines.push([u.name.length > 24 ? u.name.slice(0, 22) + "…" : u.name, "#fff", "bold 13px system-ui"]);
-    if ((show("labels") || sel) && lead) lines.push(["leading " + lead.name, "#cfe3ee", "11px system-ui"]);
-    if ((show("labels") || sel) && led.length) { const t = "with " + led.map((v) => v.name).join(", "); lines.push([t.length > 40 ? t.slice(0, 38) + "…" : t, "#cfe3ee", "11px system-ui"]); }
     if (E.sizeUnknown(u)) lines.push(["size unknown", "#ffb000", "bold 11px system-ui"]);
     if (show("status") && u.effects?.length) lines.push([u.effects.map((e) => e.label.split(/[ /]/)[0]).join(" · "), "#ffe080", "bold 11px system-ui"]);
     let ty = y0 * Sx - 5;
@@ -532,19 +525,15 @@ window.drawMarker = function (u, sel) {
   } catch (e) { console.warn("marker", e); }
 };
 
-/** The unit a deployed leader is attached to (on the table too), or null; and the leaders attached to a unit. */
-function leaderOf(u) {
-  if (u?.attachedTo == null) return null;
-  const p = units.find((v) => v.id === u.attachedTo && v.side === u.side);
-  return p && E.isOnTable(p) && E.isOnTable(u) ? p : null;
-}
-const ledBy = (u) => (E.isOnTable(u) ? units.filter((v) => v.attachedTo === u.id && v.side === u.side && E.isOnTable(v)) : []);
-function footprintCentre(u) {
-  const pts = E.modelPolygons(u).flat();
-  if (!pts.length) return null;
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-}
+/* A leader and the bodyguard it is attached to are one unit: selecting, moving, targeting and damage take every member
+   on the table (E.unitMembers; the bodyguard first). */
+const membersOf = (u) => { try { return u ? E.unitMembers(gs(), u) : []; } catch { return u ? [u] : []; } };
+const repOf = (u) => membersOf(u)[0] || u;
+const sameUnit = (a, b) => !!a && !!b && (a.id === b.id || membersOf(a).some((v) => v.id === b.id));
+/** A unit's name in lists: the bodyguard, then its leaders. */
+const unitTitle = (u) => { const m = membersOf(u); return m.length > 1 ? m[0].name + " + " + m.slice(1).map((v) => v.name).join(", ") : u.name; };
+window.unitMembersOf = (u) => membersOf(u).filter((v) => E.isOnTable(v));
+window.inSelectedUnit = (u) => sameUnit(selUnit(), u);
 
 /* ---------- proposal preview: draw each pending proposal as a diff against the board ---------- */
 const GHOST = { p1: "#e06a55", p2: "#3cc79a" };
@@ -899,6 +888,9 @@ function updateCard() {
   const lost = u.casualties?.length || 0, alive = u.models.length;
   const head = el("h3", {}, el("span", { style: "color:" + SIDE_COLOR[u.side] }, "●"), u.name, btn("⚡", () => openSheet(u, s, "strats"), { title: "Stratagems for this unit", cls: "stratBtn" }), el("small", { style: "margin-left:auto;color:#9fb6c3" }, alive + "/" + (alive + lost)), btn(cardMin ? "▸" : "▾", () => { cardMin = !cardMin; updateCard(); }));
   const body = el("div", { class: "body" });
+  // One unit of several members (a leader with its bodyguard): a tab per member; the card below shows the chosen one.
+  const members = membersOf(u);
+  if (members.length > 1) body.append(el("div", { class: "row members" }, members.map((v) => btn(v.name + " · " + v.models.filter((m) => !m.slain).length, () => { selected = v.id; cardMin = false; render(); }, { cls: v.id === u.id ? "on" : "", title: "This member's datasheet, models and wounds" }))));
   if (p) body.append(el("div", { class: "stats" }, ["M", "T", "Sv", "W", "Ld", "OC"].map((k) => k + " " + (p[k] ?? "–")).join(" · ") + (p.invuln ? " · " + p.invuln + "++" : "")));
   if (E.isOnTable(u) && gs().obstacles?.length && u.origin) {
     const issues = E.terrainMoveIssues(terrain(), { ...u, x: u.origin.x, y: u.origin.y, angle: u.origin.angle, models: u.models }, u.x, u.y, u.angle);
@@ -930,12 +922,6 @@ function updateCard() {
   body.append(el("div", { class: "row" },
     (u.effects || []).map((e) => el("span", { class: "chip", title: "Tap to remove · expires " + (typeof e.expires === "string" ? e.expires.replace(/_/g, " ") : "later"), onclick: () => { snap(); act({ type: "effect", unit: u.id, id: e.id, remove: true }); commit("effect"); } }, e.label, " ×")),
     btn("+Effect", () => openEffects(u)), s ? btn("Datasheet", () => openSheet(u, s)) : btn("Link sheet", () => openLink(u)), btn("Gear", () => openSheet(u, s, "gear"), { title: "Each model's weapons and wargear; fix them by hand" })));
-  // Attached units: a unit lists its leaders, a leader names the unit it leads; tapping one opens its card.
-  const parent = u.attachedTo != null ? units.find((v) => v.id === u.attachedTo && v.side === u.side) : null;
-  const leaders = units.filter((v) => v.attachedTo === u.id && v.side === u.side);
-  const open = (v) => () => { selected = v.id; cardMin = false; render(); };
-  if (parent) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Leading:"), btn(parent.name, open(parent), { title: "Open this unit's card" })));
-  if (leaders.length) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Attached:"), leaders.map((v) => btn(v.name, open(v), { title: "Open this leader's card" }))));
   // A transport lists the units embarked in it; tapping one opens its card.
   const aboard = passengersOf(u, false);
   if (aboard.length) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Embarked:"),
@@ -957,7 +943,7 @@ function chargeUnit(u) {
 function pileIn(u, label) { if (!u) return; snap(); act({ type: label === "Consolidate" ? "consolidate" : "pile_in", unit: u.id }); commit("move", u.name + ": " + label + " up to 3″ (drag the unit)"); }
 function nerveTest(u) {
   if (!u) return;
-  const s = sheetFor(u), ld = parseInt(String(s?.profiles?.[0]?.Ld ?? "").replace("+", "")) || null;
+  const ld = E.bestLeadership(membersOf(u).map((v) => sheetFor(v)?.profiles?.[0]?.Ld)); // one test for the unit, its best Ld
   const a = d6(), b = d6(), r = a + b;
   snap();
   act({ type: "nerve_test", unit: u.id, dice: [a, b], ld });
@@ -1324,15 +1310,21 @@ const groupOf = (u) => { try { return E.attachedGroup(gs(), u).filter((v) => E.i
 const weaponReach = (w) => (w.length ? Math.max(...w.map((x) => x.range)) : undefined);
 function visTo(u, v) { const w = weaponsOf(u); return E.unitVisibility(terrain(), u, v, { weapons: w, range: weaponReach(w) }); }
 function eligibleTargets(u) {
-  const out = new Map();
+  // Keyed by every member of a target unit; the unit is visible if any member is (its best view counts).
+  const out = new Map(), w = weaponsOf(u), done = new Set();
   for (const v of units) {
-    if (v.side === u.side || !E.isOnTable(v)) continue;
-    const vis = visTo(u, v), w = weaponsOf(u);
-    if (vis.visible && (!w.length || vis.attackersEligible > 0)) out.set(v.id, vis);
+    if (v.side === u.side || !E.isOnTable(v) || done.has(v.id)) continue;
+    const ms = membersOf(v).filter((x) => E.isOnTable(x));
+    ms.forEach((x) => done.add(x.id));
+    const views = ms.map((x) => visTo(u, x)).filter((vis) => vis.visible && (!w.length || vis.attackersEligible > 0));
+    if (!views.length) continue;
+    const best = views.sort((a, b) => b.attackersEligible - a.attackersEligible || a.distance - b.distance)[0];
+    for (const x of ms) out.set(x.id, best);
   }
   return out;
 }
 function enterTargeting(u) {
+  u = repOf(u);
   if (shooter && shooter.id !== u.id) shooter = null; // only one unit fires at a time
   targeting = { id: u.id, eligible: eligibleTargets(u), picks: [], multi: false };
   selected = u.id; targetBar(); render(); ruleEvent("select_to_shoot", u);
@@ -1374,14 +1366,15 @@ canvas.addEventListener("pointerdown", (e) => {
     e.stopImmediatePropagation(); e.preventDefault();
     // A long press on the shooter or on a unit that isn't a target still opens the unit menu.
     const holdMenu = (st) => { tapState = st; clearTimeout(holdTimer); holdTimer = setTimeout(() => { if (tapState !== st) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit); }, 550); };
-    if (hit.id === targeting.id) { holdMenu({ kind: "done" }); return; }
+    if (sameUnit(unitById(targeting.id), hit)) { holdMenu({ kind: "done" }); return; }
     if (!targeting.eligible.has(hit.id)) { holdMenu({ kind: "swallow" }); return; }
-    tapState = { kind: "target", id: hit.id };
+    const tid = repOf(hit).id; // a member stands for its whole unit
+    tapState = { kind: "target", id: tid };
     clearTimeout(holdTimer);
     holdTimer = setTimeout(() => {
-      if (!tapState || tapState.id !== hit.id) return;
+      if (!tapState || tapState.id !== tid) return;
       tapState.held = true; targeting.multi = true;
-      if (!targeting.picks.includes(hit.id)) targeting.picks.push(hit.id);
+      if (!targeting.picks.includes(tid)) targeting.picks.push(tid);
       navigator.vibrate?.(25); targetBar(); render();
     }, 500);
     return;
@@ -1658,11 +1651,11 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
   const faction = factionOf(m, ms), det = E.playerSetup(st, m.side).detachment || null;
   const attackerRules = [...E.detachmentList(det).map((dn) => rules?.detachments?.[faction]?.[dn]).filter(Boolean), ...(rules?.factions?.[faction]?.army || [])];
   // Units attached to the attacker (a leader and its bodyguard) bring their abilities; a leader's apply while it leads.
-  const group = E.attachedGroup(st, m).filter((x) => x.id !== m.id).map((x) => ({ sheet: sheetFor(x), leading: x.attachedTo != null })).filter((g) => g.sheet);
+  const group = E.attachedGroup(st, m).filter((x) => x.id !== m.id).map((x) => ({ sheet: sheetFor(x), leading: E.isLeading(st, x) })).filter((g) => g.sheet);
   if (!strats) loadStrats();
   const used = E.stratagemsUsedOn(st, E.attachedGroup(st, m).map((x) => x.id), strats || []);
   const halfRange = opts.melee ? undefined : (q.halfShots || 0) >= (q.shots || 1) ? true : !q.halfShots ? false : undefined;
-  const conds = E.attackConditions({ weapon: w, attacker: m, target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange });
+  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange });
   return { attacker, m, w, v, q, opts, setup, near, conds, vs,
     mods: { hit: 0, wound: 0, save: 0 }, rr: { hit: null, wound: null },
     attacks: setup.attacks, atkRoll: null, hitOn: setup.hitOn, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
@@ -2068,16 +2061,17 @@ function allocateAttack(A) {
     return;
   }
   const tv = units.find((x) => x.id === A.v.id) || A.v;
-  picking = { id: tv.id, mids: new Set(), order: [], alloc: { A, chunks, mortal: c.mortal, total: c.total } };
+  picking = { id: tv.id, mids: new Set(), order: [], alloc: { A, chunks, mortal: c.mortal, total: c.total, precision: !!A.setup.rules?.precision } };
   pickBar(); render();
 }
 function applyAllocation() {
   const P = picking, { A, chunks } = P.alloc, c = attackCalc(A);
   snap();
   const tv0 = units.find((x) => x.id === A.v.id) || A.v;
-  const res = act({ type: "attack", unit: tv0.id, chunks, order: P.order, entry: attackLog(A, c, {}) }).applied[0];
-  const tv = unitById(tv0.id) || tv0, removed = res.slain, destroyed = res.wiped, newlySlain = new Set(res.slainMids);
-  const boomAt = A.cinema ? tv.models.filter((mm) => newlySlain.has(mm.mid)).map((mm) => E.modelCenter(tv, mm)) : null;
+  const order = P.order.map((k) => { const [unit, mid] = k.split(":"); return { unit: units.find((v) => String(v.id) === unit)?.id ?? unit, mid: Number(mid) }; });
+  const res = act({ type: "attack", unit: tv0.id, chunks, order, precision: P.alloc.precision, entry: attackLog(A, c, {}) }).applied[0];
+  const removed = res.slain, destroyed = res.wiped;
+  const boomAt = A.cinema ? (res.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
   endPick();
   commit("damage", A.w.name + " → " + A.v.name + ": " + c.total + " damage" + (c.mortal ? " + " + c.mortal + " mortal" : "") + " · " + removed + " slain (marked; removed after the activation)" + (destroyed ? " · whole unit slain" : ""));
   if (boomAt?.length) cinemaFinale(boomAt, removed, destroyed, () => attackBack(A)); else attackBack(A);
@@ -2552,6 +2546,18 @@ canvas.addEventListener("pointerup", () => { const u = selUnit(); if (u && !drag
    them, then remove exactly those. The numbers (E.modelLabel) are the ones the AI uses in remove_models. */
 let picking = null; // { id, mids: Set } removing casualties, or { id, order: [mids], alloc } allocating an attack's damage
 const pickUnit = () => picking && units.find((v) => v.id === picking.id);
+// The units whose models the picker shows: the whole target unit when allocating damage, else the one unit.
+const pickUnits = () => { const u = pickUnit(); return !u ? [] : picking.alloc ? membersOf(u).filter((v) => E.isOnTable(v)) : [u]; };
+const pickKey = (v, m) => (picking?.alloc ? v.id + ":" + m.mid : m.mid);
+// While allocating: the bodyguard takes damage before its characters, unless the attack can pick them out (precision).
+// A character may still be put later in the order when the damage outnumbers the bodyguard's living models: it takes
+// whatever is left once they fall (the engine skips it until then).
+const mayTake = (v) => {
+  if (!picking?.alloc || picking.alloc.precision) return true;
+  const ms = pickUnits(), guard = ms[0];
+  if (v.id === guard?.id || guard?.attachedTo != null) return true;
+  return (guard?.models.filter((m) => !m.slain).length || 0) < picking.alloc.chunks.length;
+};
 function startPick(u) {
   if (!u?.models?.length) return;
   E.upgradeUnit(u);
@@ -2574,10 +2580,11 @@ function pickBar() {
   bar.classList.toggle("top", Number(u.y) > 30); // keep the unit's models in view
   const W = (m) => (E.maxWounds(u, m) ? " · " + (m.wounds ?? E.maxWounds(u, m)) + "/" + E.maxWounds(u, m) + "W" : "");
   if (picking.alloc) {
-    const P = picking, { chunks, A } = P.alloc, ord = (mid) => P.order.indexOf(mid);
+    const P = picking, { chunks, A } = P.alloc, ord = (k) => P.order.indexOf(k), ms = pickUnits();
+    const Wv = (v, m) => (E.maxWounds(v, m) ? " · " + (m.wounds ?? E.maxWounds(v, m)) + "/" + E.maxWounds(v, m) + "W" : "");
     return bar.replaceChildren(
-      el("div", { class: "head" }, el("b", {}, u.name), el("span", { class: "muted" }, " · takes " + chunks.join(", ") + " damage · tap models in the order they take it (a wounded model goes first)")),
-      el("div", { class: "list" }, u.models.map((m) => btn((m.slain ? "☠ " : ord(m.mid) >= 0 ? (ord(m.mid) + 1) + "▸ " : "") + E.modelLabel(u, m) + (m.slain ? " · slain" : W(m)), () => togglePick(m.mid), { cls: ord(m.mid) >= 0 ? "on" : "", disabled: !!m.slain }))),
+      el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · takes " + chunks.join(", ") + " damage · tap models in the order they take it (a wounded model goes first" + (ms.length > 1 ? (P.alloc.precision ? "; precision: characters may be picked" : "; the bodyguard before its characters") : "") + ")")),
+      el("div", { class: "list" }, ms.flatMap((v) => v.models.map((m) => { const k = pickKey(v, m), o = ord(k); return btn((m.slain ? "☠ " : o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + (m.slain ? " · slain" : Wv(v, m)), () => togglePick(k), { cls: o >= 0 ? "on" : "", disabled: !!m.slain || !mayTake(v) }); }))),
       el("div", { class: "btns" }, btn("◂ Attack", () => { endPick(); attackView === "cinema" ? openAttackCinema(A) : attackView === "splash" ? openAttackSplash(A) : openAttackPage(A); }, { title: "Back to the dice" }),
         btn("Apply" + (P.order.length ? "" : " (default order)"), applyAllocation, { cls: "primary" }), btn("Cancel", endPick)));
   }
@@ -2601,21 +2608,25 @@ document.head.append(el("style", {}, `#pickBar{position:absolute;left:50%;transf
 // While choosing, a tap on the board marks the model under it (of that unit) instead of moving anything.
 canvas.addEventListener("pointerdown", (e) => {
   const u = pickUnit(); if (!u || !e.isPrimary || replay || !E.isOnTable(u)) return;
-  const q = pt(e), p = [q.x, q.y], polys = E.modelPolygons(u);
-  const near = polys.map((poly, k) => [E.pointPoly(p, poly), k]).sort((a, b) => a[0] - b[0])[0];
-  const i = near && near[0] < 0.3 ? near[1] : -1;
-  if (i < 0) return; // elsewhere: let the board pan
+  const q = pt(e), p = [q.x, q.y];
+  const near = pickUnits().filter(mayTake).flatMap((v) => E.modelPolygons(v).map((poly, k) => [E.pointPoly(p, poly), v, k])).sort((a, b) => a[0] - b[0])[0];
+  if (!near || near[0] >= 0.3) return; // elsewhere: let the board pan
   e.stopImmediatePropagation(); e.preventDefault();
-  togglePick(u.models[i].mid);
+  const [, v, k] = near;
+  if (!v.models[k].slain) togglePick(pickKey(v, v.models[k]));
 }, { capture: true });
 // Drawn over the board: each model's number, and a red cross on the ones marked.
 function drawPick() {
-  const u = pickUnit(); if (!u || replay || !E.isOnTable(u)) return;
+  const u0 = pickUnit(); if (!u0 || replay || !E.isOnTable(u0)) return;
+  for (const u of pickUnits()) drawPickOf(u);
+}
+function drawPickOf(u) {
   const Sx = 20, polys = E.modelPolygons(u);
+  if (!mayTake(u)) return;
   u.models.forEach((m, i) => {
     const poly = polys[i], c = poly.reduce((a, q) => [a[0] + q[0] / poly.length, a[1] + q[1] / poly.length], [0, 0]);
     const r = Math.max(0.35, Math.min(...poly.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])))) * Sx;
-    const ord = picking.alloc ? picking.order.indexOf(m.mid) : -1;
+    const ord = picking.alloc ? picking.order.indexOf(pickKey(u, m)) : -1;
     if (ord >= 0) { ctx.strokeStyle = "#ffd45c"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c[0] * Sx, c[1] * Sx, r + 3, 0, Math.PI * 2); ctx.stroke(); ctx.font = "bold 12px system-ui"; ctx.fillStyle = "#ffd45c"; ctx.fillText((ord + 1) + "▸", c[0] * Sx + r, c[1] * Sx - r); }
     if (picking.mids?.has(m.mid)) {
       ctx.strokeStyle = "#ff4d4d"; ctx.lineWidth = 3;
@@ -3269,7 +3280,7 @@ function openUnits() {
     q.oninput = () => { unitQ = q.value; clearTimeout(q.t); q.t = setTimeout(() => { rebuild(); const n = document.querySelector("dialog.hud input[type=search]"); n?.focus(); n?.setSelectionRange(n.value.length, n.value.length); }, 200); };
     b.append(q);
     const match = (u) => !unitQ.trim() || [u, ...E.attachedUnits(gs(), u)].some((v) => v.name.toLowerCase().includes(unitQ.trim().toLowerCase()));
-    const st = gs(), lead = (u) => u.attachedTo != null && st.units.some((v) => v.id === u.attachedTo && v.side === u.side);
+    const st = gs(), lead = (u) => E.isLeading(st, u) && st.units.some((v) => v.id === u.attachedTo && v.side === u.side);
     const choose = (u) => { selected = u.id; cardMin = false; document.querySelector("dialog.hud")?.close(); centerOn(u); render(); };
     for (const side of E.SIDES) {
       const mine = units.filter((u) => u.side === side && !lead(u) && match(u));

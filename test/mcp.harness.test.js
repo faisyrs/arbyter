@@ -540,3 +540,23 @@ test("the AI proposes only the changes it has always had; app-only actions are r
   assert.match(r.error || "", /unknown op/);
   db.proposals.length = 0;
 });
+
+test("a leader and its bodyguard are one unit for the AI: listed once, moved together, damaged bodyguard first", async () => {
+  const before = db.game.state.units.length;
+  try {
+    db.game.state.units.push(inf(70, "p2", 30, 40, 3, { name: "Guard", wounds: 1 }), inf(71, "p2", 27, 40, 1, { name: "Chief", attachedTo: 70, wounds: 3 }));
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p2" });
+    const mine = b.yours.filter((u) => u.id === 70 || u.id === 71);
+    assert.deepEqual(mine.map((u) => u.id), [70], "the leader is not listed on its own");
+    assert.equal(mine[0].unit, "Guard + Chief");
+    assert.deepEqual(mine[0].attached.map((u) => u.id), [71]);
+    db.proposals.length = 0;
+    await call("propose_changes", { game_id: "g1", side: "p2", changes: [{ op: "attack", unit: "Chief", chunks: [1, 1] }] });
+    const st = db.proposals.at(-1).proposed_state.units;
+    assert.equal(st.find((u) => u.id === 70).models.filter((m) => m.slain).length, 2);
+    assert.equal(st.find((u) => u.id === 71).models[0].wounds ?? 3, 3);
+  } finally {
+    db.game.state.units.length = before;
+    db.proposals.length = 0;
+  }
+});

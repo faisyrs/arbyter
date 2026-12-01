@@ -7,7 +7,7 @@ import * as E from "../engine.js";
 import { catalog } from "./datasheets.js";
 
 /** The changes an AI player can propose (propose_changes); the rest of the vocabulary is the app's. */
-export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
+export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage", "attack",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set"];
 
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
@@ -75,6 +75,15 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     touched.add(E.rootOf(state, u));
     applied.push({ op, unit: u.name, moved: E.round2(used), allowance: allow == null ? "no limit" : E.round2(allow) });
   };
+  /** A leader and its bodyguard are one unit: when one member moves, the others on the table move by the same amount
+      (each against its own allowance), unless the action says alone: true (a single model or member repositioned). */
+  /** The other members of u's unit on the table: rolls that set how far a unit moves apply to all of them. */
+  const mates = (u) => E.unitMembers(state, u).filter((v) => v.id !== u.id && v.locationState === "deployed");
+  const together = (u, from, c, op, fail) => {
+    const dx = u.x - from.x, dy = u.y - from.y;
+    if (c.alone || (!dx && !dy)) return;
+    for (const v of E.unitMembers(state, u)) if (v.id !== u.id && v.locationState === "deployed") relocate(v, { x: v.x + dx, y: v.y + dy, rotation: v.angle ?? 0 }, op, fail);
+  };
   // The journal: every action applied since the last save, each { action, by, at }; a saved revision's journal is the
   // list of actions that produced it.
   if (!Array.isArray(state.journal)) state.journal = [];
@@ -89,22 +98,24 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     if (bad) fail(bad);
     const u = c.unit != null ? unitOf(c.unit, fail) : null;
     switch (op) {
-      case "move": if (!u) fail("unit required"); relocate(u, c, "move", fail); break;
+      case "move": { if (!u) fail("unit required"); const from = { x: u.x, y: u.y }; relocate(u, c, "move", fail); together(u, from, c, "move", fail); break; }
       case "pile_in": case "consolidate": {
         if (!u) fail("unit required");
         if (u.locationState !== "deployed") fail("unit is off-board");
         E.startPileIn(state, u, op);
-        if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail);
+        for (const v of mates(u)) { E.resetOrigin(v, op); v.bonus = E.PILE_IN - Number(v.move || 0); }
+        if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) { const from = { x: u.x, y: u.y }; relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail); together(u, from, c, op, fail); }
         else applied.push({ op, unit: u.name, allowance: E.allowance(u) });
         break;
       }
-      case "advance": if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); E.rollAdvance(state, u, c.roll); applied.push({ op: "advance", unit: u.name, allowance: E.allowance(u) }); break;
+      case "advance": if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); E.rollAdvance(state, u, c.roll); for (const v of mates(u)) { v.bonus = Number(c.roll); if (!E.hasEffect(v, "Advanced")) E.addEffect(state, v, { label: "Advanced", expires: "end_of_turn" }); } applied.push({ op: "advance", unit: u.name, allowance: E.allowance(u) }); break;
       case "charge": {
         if (!u) fail("unit required");
         const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null, roll = dice ? dice[0] + dice[1] : Number(c.roll);
         if (!(roll >= 2 && roll <= 12) || (dice && dice.some((d) => !(d >= 1 && d <= 6)))) fail("roll 2-12 (or dice: two D6) required");
         if (c.target != null && !E.findUnit(state, c.target)) fail("charge target not found: " + c.target);
         const e = E.rollCharge(state, u, dice || [roll], { target: c.target });
+        for (const v of mates(u)) { E.resetOrigin(v, "charge"); v.bonus = roll - Number(v.move || 0); if (!E.hasEffect(v, "Charged")) E.addEffect(state, v, { label: "Charged", expires: "end_of_turn" }); }
         applied.push({ op: "charge", unit: u.name, roll: e.roll, allowance: E.allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
         break;
       }
@@ -204,31 +215,43 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null;
         if (!dice || dice.some((d) => !(d >= 1 && d <= 6))) fail("dice: two D6 required");
         const ld = c.ld == null ? null : Number(c.ld), roll = dice[0] + dice[1], passed = ld == null ? null : roll >= ld;
+        // One test for the whole unit (a leader and its bodyguard): the result goes on every member.
         E.logEntry(state, { kind: "nerve", unit: u.id, name: u.name, dice, ld, passed });
-        if (passed === true) for (const e of (u.effects || []).filter((x) => x.key === "shaken")) E.removeEffect(state, u, e.id);
-        if (passed === false && !E.hasEffect(u, "shaken")) E.addEffect(state, u, E.quickEffects().find((x) => x.key === "shaken"));
+        for (const v of E.unitMembers(state, u)) {
+          if (passed === true) for (const e of (v.effects || []).filter((x) => x.key === "shaken")) E.removeEffect(state, v, e.id);
+          if (passed === false && !E.hasEffect(v, "shaken")) E.addEffect(state, v, E.quickEffects().find((x) => x.key === "shaken"));
+        }
         applied.push({ op, unit: u.name, roll, ld, passed });
         break;
       }
       case "attack": {
-        // A resolved attack on unit: chunks are the damage of each allocation (failed saves, then mortal wounds), dealt to a
-        // wounded model first, else the next in order (model ids), else the engine's default; slain models stay marked.
-        // entry: the attack's log fields (dice, steps); the result (slain, wiped, slainMids) is added to it.
+        // A resolved attack on unit (any member of it): chunks are the damage of each allocation (failed saves, then mortal
+        // wounds). The bodyguard takes damage before the characters attached to it, unless precision lets the attacker
+        // pick a character. Among the models that may take it, a wounded one takes it first, else the next in order
+        // ({unit, mid}, or a bare model id of unit), else the engine's default. Slain models stay marked.
+        // entry: the attack's log fields (dice, steps); the result (slain, wiped, slainMids, slainModels) is added to it.
         if (!u) fail("unit required");
-        const chunks = (c.chunks || []).map(Number).filter((x) => x > 0), order = c.order || [];
-        const wasSlain = new Set(u.models.filter((mm) => mm.slain).map((mm) => mm.mid));
-        let slain = 0, wiped = false;
+        const chunks = (c.chunks || []).map(Number).filter((x) => x > 0);
+        const order = (c.order || []).map((o) => (o && typeof o === "object" ? { unit: String(o.unit), mid: Number(o.mid) } : { unit: String(u.id), mid: Number(o) }));
+        const members = E.unitMembers(state, u), root = E.rootOf(state, u);
+        const alive = (v) => v.models.some((mm) => !mm.slain);
+        const was = new Set(members.flatMap((v) => v.models.filter((mm) => mm.slain).map((mm) => v.id + ":" + mm.mid)));
+        let slain = 0;
         for (const dmg of chunks) {
-          if (!u.models.length) break;
-          const hurt = u.models.findIndex((mm) => !mm.slain && mm.wounds != null && mm.wounds < E.maxWounds(u, mm));
-          const chosen = order.map((mid) => u.models.findIndex((mm) => mm.mid === mid && !mm.slain)).find((k) => k >= 0);
-          const k = hurt >= 0 ? hurt : chosen ?? -1;
-          const w = E.applyWounds(state, u, 1, { damage: dmg, defer: true, ...(k >= 0 && !u.models[k].slain ? { model: k } : {}) });
-          slain += w.slain; wiped = w.wiped;
+          const guard = members.filter((v) => String(v.id) === root && alive(v));
+          const open = (c.precision || !guard.length ? members : guard).filter(alive);
+          if (!open.length) break;
+          const hurt = open.flatMap((v) => v.models.map((mm, k) => ({ v, k, mm }))).find(({ v, mm }) => !mm.slain && mm.wounds != null && mm.wounds < E.maxWounds(v, mm));
+          const chosen = order.map((o) => { const v = open.find((x) => String(x.id) === o.unit), k = v ? v.models.findIndex((mm) => mm.mid === o.mid && !mm.slain) : -1; return k >= 0 ? { v, k } : null; }).find(Boolean);
+          // Precision: the attacker's chosen character takes it; otherwise a wounded model goes first.
+          const pick = (c.precision ? chosen || hurt : hurt || chosen) || { v: open[0], k: -1 };
+          slain += E.applyWounds(state, pick.v, 1, { damage: dmg, defer: true, ...(pick.k >= 0 ? { model: pick.k } : {}) }).slain;
         }
-        const slainMids = u.models.filter((mm) => mm.slain && !wasSlain.has(mm.mid)).map((mm) => mm.mid);
-        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(chunks.length ? { wiped, slainMids } : {}) });
-        applied.push({ op, unit: u.name, slain, wiped, slainMids });
+        const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
+        const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
+        const wiped = chunks.length > 0 && !members.some(alive);
+        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(chunks.length ? { wiped, slainMids, slainModels } : {}) });
+        applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels });
         break;
       }
       case "dice": {

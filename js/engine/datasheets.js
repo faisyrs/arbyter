@@ -77,6 +77,23 @@ export function attachedGroup(state, u) {
   const root = rootOf(state, u);
   return state.units.filter((v) => rootOf(state, v) === root && v.locationState === u.locationState);
 }
+/** The members of u's unit: u, the unit it is attached to and the units attached with it, in the same place (a member
+ *  destroyed or not yet arrived is left out). The bodyguard comes first. */
+export function unitMembers(state, u) {
+  const all = attachedGroup(state, u), root = rootOf(state, u);
+  return [...all.filter((v) => String(v.id) === root), ...all.filter((v) => String(v.id) !== root)];
+}
+/** The best (lowest) Leadership among the members' values ("6+", 7, ...); null when none is known. */
+export function bestLeadership(values) {
+  const n = (values || []).map((v) => parseInt(String(v ?? "").replace("+", ""), 10)).filter((v) => v > 0);
+  return n.length ? Math.min(...n) : null;
+}
+/** Whether u is leading a unit: attached to a bodyguard that is still in the battle. */
+export function isLeading(state, u) {
+  if (u?.attachedTo == null) return false;
+  const b = state.units.find((v) => String(v.id) === String(u.attachedTo));
+  return !!b && b.locationState !== "destroyed" && b.locationState === u.locationState;
+}
 export function rootOf(state, u) {
   let cur = u;
   const seen = new Set();

@@ -22,7 +22,11 @@ const changeSchema = {
   type: "object",
   required: ["op"],
   properties: {
-    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain"] },
+    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain"] },
+    alone: { type: "boolean", description: "move/pile_in/consolidate: move only this member of a unit with attached leaders (by default the whole unit moves by the same amount)" },
+    chunks: { type: "array", items: { type: "number" }, description: "attack: the damage of each failed save, then each mortal wound" },
+    order: { type: "array", items: { type: "object" }, description: "attack: [{unit, mid}] models in the order they take the damage (a wounded model goes first; the bodyguard before its characters)" },
+    precision: { type: "boolean", description: "attack: the weapon can pick out characters, so a chosen character may take the damage first" },
     unit: UNIT,
     x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" },
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
@@ -53,7 +57,7 @@ const tools: any[] = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: move, location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -232,7 +236,12 @@ Deno.serve(async (req) => {
     const oc = objectives.length ? E.objectiveControl(s, objectives) : null;
     const pending = await api("tabletop_proposals?game_id=eq." + game.id + "&status=eq.pending&select=id,note,based_on_revision&order=created_at.asc").catch(() => []);
     const me = side || s.turn.active;
-    const army = (sd: string) => s.units.filter((u: any) => u.side === sd && u.locationState !== "destroyed").map((u: any) => E.unitSummary(u));
+    // A leader and its bodyguard are one unit: listed once, under the bodyguard, with the leaders as `attached`.
+    const army = (sd: string) => s.units.filter((u: any) => u.side === sd && u.locationState !== "destroyed" && E.unitMembers(s, u)[0]?.id === u.id).map((u: any) => {
+      const sum: any = E.unitSummary(u), rest = E.unitMembers(s, u).filter((v: any) => v.id !== u.id);
+      if (rest.length) { sum.unit = [u, ...rest].map((v: any) => v.name).join(" + "); sum.attached = rest.map((v: any) => E.unitSummary(v)); }
+      return sum;
+    });
     return {
       game: game.name, revision: game.revision, map: s.map_id || null, setup: s.setup,
       turn: { ...s.turn, yourTurn: s.turn.active === me }, you: me, armies: Object.fromEntries(E.SIDES.map((x) => [x, E.sideName(s, x)])),
@@ -334,12 +343,12 @@ Deno.serve(async (req) => {
         }).filter(Boolean).sort((x: any, y: any) => x.distance - y.distance);
         // The rules that change this unit's ranged attacks now (its own, attached units', army, detachment, stratagems used on it this phase).
         const group = E.attachedGroup(g.state, u), others = group.filter((x: any) => x.id !== u.id);
-        const groupSheets = (await Promise.all(others.map(async (x: any) => ({ sheet: await datasheetFor(x), leading: x.attachedTo != null })))).filter((x: any) => x.sheet);
+        const groupSheets = (await Promise.all(others.map(async (x: any) => ({ sheet: await datasheetFor(x), leading: E.isLeading(g.state, x) })))).filter((x: any) => x.sheet);
         const faction = ds ? E.stratFaction(ds) : E.sideFaction(g.state, u.side);
         const det = E.playerSetup(g.state, u.side).detachment || null;
         const RULES = await contentDoc("rules");
         const armyRules = [...E.detachmentList(det).map((dn: string) => RULES?.detachments?.[faction]?.[dn]).filter(Boolean), ...(RULES?.factions?.[faction]?.army || [])];
-        const conds = E.attackConditions({ weapon: {}, attacker: u, target: {}, attackerSheet: ds, melee: false, attackerRules: armyRules, groupSheets,
+        const conds = E.attackConditions({ weapon: {}, attacker: u, attackerLeading: E.isLeading(g.state, u), target: {}, attackerSheet: ds, melee: false, attackerRules: armyRules, groupSheets,
           stratagems: E.stratagemsUsedOn(g.state, group.map((x: any) => x.id), await allStrats()), turn: g.state.turn?.started ? g.state.turn : null });
         const attack_rules = conds.map((c: any) => ({ rule: c.source, kind: c.kind, step: c.step, effect: c.label.replace(/^[^:]*:\s*/, "").replace(/ — if .*$/, ""), applies: c.on ? true : "if " + (c.when || "it applies"), text: c.summary || undefined }));
         return reply(result({ unit: u.name, datasheet: ds?.name || null, weapons, melee: (ds?.melee || []).map((w: any) => w.name), targets: out, attack_rules,

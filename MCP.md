@@ -15,11 +15,18 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
 1. `get_turn_brief(game_id, side)` — one compact call per phase: turn, VP/CP, both armies, objective control, threats, pending proposals.
 2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
    `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).
-3. Stage everything for the phase in one `propose_changes` call (move, advance, charge, pile_in, consolidate, location, deploy, damage, remove_models, destroy, effect, score, phase, set, stratagem).
+3. Stage everything for the phase in one `propose_changes` call (move, advance, charge, pile_in, consolidate, location, deploy, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
    A new proposal replaces the AI's earlier pending ones (they are marked withdrawn), so to revise a proposal, propose
    again; pass `keep_pending: true` to leave them standing. `withdraw_proposal` cancels one, or all, without proposing.
    Deploying, arriving or going into reserves takes a unit's attached leaders and support characters along: they are
    placed side by side to the unit's left and checked like the unit.
+   A leader and its bodyguard are one unit. The brief lists it once, under the bodyguard, as `unit` ("Guard + Chief")
+   with the leaders in `attached`. A `move`, `pile_in` or `consolidate` of any member moves the others by the same
+   amount, each against its own allowance; `alone: true` moves one member only. Advance, charge and pile-in rolls apply to every
+   member. To inflict damage on such a unit, use
+   `attack` (`chunks`: the damage of each failed save, then mortal wounds; `precision: true` when the attack can pick out
+   characters): the bodyguard takes it before the characters, a wounded model first. A member whose models are all
+   removed drops out, and the survivors stay one unit; a nerve test covers every member, with the best Leadership.
    During deployment a `move` repositions a unit with no movement budget; it is checked instead for its deployment zone,
    more than 8″ from enemy models, overlaps and coherency (warnings).
    Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules). Hard errors reject the batch; warnings are returned.

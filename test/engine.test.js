@@ -104,12 +104,13 @@ test("removing models and reviving", () => {
   assert.ok(E.belowHalf({ models: [1, 2], casualties: [1, 2, 3] }));
 });
 
-test("destroying a bodyguard detaches leaders and flags embarked units", () => {
+test("destroying a bodyguard keeps its leaders together as one unit, and flags embarked units", () => {
   const body = inf(1, "p2", 10, 10), lead = inf(2, "p2", 12, 10, 1, { attachedTo: 1 });
   const tr = inf(3, "p2", 20, 20, 1, { vehicle: true, diam: 3 }), pass = inf(4, "p2", 0, 0, 5, { locationState: "embarked", transportId: 3 });
   const s = game([body, lead, tr, pass]);
   E.destroyUnit(s, body);
-  assert.equal(lead.attachedTo, undefined);
+  assert.equal(lead.attachedTo, 1);
+  assert.deepEqual(E.unitMembers(s, lead).map((u) => u.id), [2]);
   E.destroyUnit(s, tr);
   assert.ok(pass.needsEmergencyDisembark);
 });

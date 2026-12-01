@@ -199,8 +199,8 @@ export function destroyUnit(state, u, opts = {}) {
   u.locationState = "destroyed";
   u.destroyedRound = state.turn?.round;
   u.destroyedBy = opts.by || null;
-  // Leaders attached to a destroyed bodyguard become their own unit.
-  for (const v of state.units) if (String(v.attachedTo) === String(u.id)) delete v.attachedTo;
+  // Leaders attached to a destroyed bodyguard keep their link, so the survivors stay one unit (unitMembers leaves the
+  // destroyed bodyguard out).
   if (!opts.silent) log(state, { kind: "destroyed", unit: u.id, name: u.name });
   return u;
 }
@@ -580,7 +580,7 @@ export function attackConditions(ctx = {}) {
     if (!c.ok) continue;
     add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " — if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
   } };
-  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: attacker.attachedTo != null });
+  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null });
   for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading });
   fromText(ctx.attackerRules, "attacker", "army");
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true });

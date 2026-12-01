@@ -513,7 +513,6 @@ function destroyUnit(state2, u, opts = {}) {
   u.locationState = "destroyed";
   u.destroyedRound = state2.turn?.round;
   u.destroyedBy = opts.by || null;
-  for (const v of state2.units) if (String(v.attachedTo) === String(u.id)) delete v.attachedTo;
   if (!opts.silent) log(state2, { kind: "destroyed", unit: u.id, name: u.name });
   return u;
 }
@@ -882,7 +881,7 @@ function attackConditions(ctx = {}) {
       add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " \u2014 if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
     }
   };
-  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: attacker.attachedTo != null });
+  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null });
   for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading });
   fromText(ctx.attackerRules, "attacker", "army");
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true });
@@ -1668,6 +1667,15 @@ function attachedGroup(state2, u) {
   const root = rootOf(state2, u);
   return state2.units.filter((v) => rootOf(state2, v) === root && v.locationState === u.locationState);
 }
+function unitMembers(state2, u) {
+  const all = attachedGroup(state2, u), root = rootOf(state2, u);
+  return [...all.filter((v) => String(v.id) === root), ...all.filter((v) => String(v.id) !== root)];
+}
+function isLeading(state2, u) {
+  if (u?.attachedTo == null) return false;
+  const b = state2.units.find((v) => String(v.id) === String(u.attachedTo));
+  return !!b && b.locationState !== "destroyed" && b.locationState === u.locationState;
+}
 function rootOf(state2, u) {
   let cur = u;
   const seen = /* @__PURE__ */ new Set();
@@ -1863,6 +1871,7 @@ var AGENT_ACTIONS = [
   "location",
   "deploy",
   "damage",
+  "attack",
   "remove_slain",
   "remove_models",
   "destroy",
@@ -1961,6 +1970,12 @@ function applyAll(input, actions, world = {}, opts = {}) {
     touched.add(rootOf(state2, u));
     applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
   };
+  const mates = (u) => unitMembers(state2, u).filter((v) => v.id !== u.id && v.locationState === "deployed");
+  const together = (u, from, c, op, fail) => {
+    const dx = u.x - from.x, dy = u.y - from.y;
+    if (c.alone || !dx && !dy) return;
+    for (const v of unitMembers(state2, u)) if (v.id !== u.id && v.locationState === "deployed") relocate(v, { x: v.x + dx, y: v.y + dy, rotation: v.angle ?? 0 }, op, fail);
+  };
   if (!Array.isArray(state2.journal)) state2.journal = [];
   const at2 = opts.at ?? (/* @__PURE__ */ new Date()).toISOString();
   for (const [i, c0] of actions.entries()) {
@@ -1975,23 +1990,37 @@ function applyAll(input, actions, world = {}, opts = {}) {
     if (bad) fail(bad);
     const u = c.unit != null ? unitOf(c.unit, fail) : null;
     switch (op) {
-      case "move":
+      case "move": {
         if (!u) fail("unit required");
+        const from = { x: u.x, y: u.y };
         relocate(u, c, "move", fail);
+        together(u, from, c, "move", fail);
         break;
+      }
       case "pile_in":
       case "consolidate": {
         if (!u) fail("unit required");
         if (u.locationState !== "deployed") fail("unit is off-board");
         startPileIn(state2, u, op);
-        if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail);
-        else applied.push({ op, unit: u.name, allowance: allowance(u) });
+        for (const v of mates(u)) {
+          resetOrigin(v, op);
+          v.bonus = PILE_IN - Number(v.move || 0);
+        }
+        if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) {
+          const from = { x: u.x, y: u.y };
+          relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail);
+          together(u, from, c, op, fail);
+        } else applied.push({ op, unit: u.name, allowance: allowance(u) });
         break;
       }
       case "advance":
         if (!u) fail("unit required");
         if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required");
         rollAdvance(state2, u, c.roll);
+        for (const v of mates(u)) {
+          v.bonus = Number(c.roll);
+          if (!hasEffect(v, "Advanced")) addEffect(state2, v, { label: "Advanced", expires: "end_of_turn" });
+        }
         applied.push({ op: "advance", unit: u.name, allowance: allowance(u) });
         break;
       case "charge": {
@@ -2000,6 +2029,11 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (!(roll >= 2 && roll <= 12) || dice && dice.some((d) => !(d >= 1 && d <= 6))) fail("roll 2-12 (or dice: two D6) required");
         if (c.target != null && !findUnit(state2, c.target)) fail("charge target not found: " + c.target);
         const e = rollCharge(state2, u, dice || [roll], { target: c.target });
+        for (const v of mates(u)) {
+          resetOrigin(v, "charge");
+          v.bonus = roll - Number(v.move || 0);
+          if (!hasEffect(v, "Charged")) addEffect(state2, v, { label: "Charged", expires: "end_of_turn" });
+        }
         applied.push({ op: "charge", unit: u.name, roll: e.roll, allowance: allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
         break;
       }
@@ -2147,28 +2181,38 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (!dice || dice.some((d) => !(d >= 1 && d <= 6))) fail("dice: two D6 required");
         const ld = c.ld == null ? null : Number(c.ld), roll = dice[0] + dice[1], passed = ld == null ? null : roll >= ld;
         logEntry(state2, { kind: "nerve", unit: u.id, name: u.name, dice, ld, passed });
-        if (passed === true) for (const e of (u.effects || []).filter((x) => x.key === "shaken")) removeEffect(state2, u, e.id);
-        if (passed === false && !hasEffect(u, "shaken")) addEffect(state2, u, quickEffects().find((x) => x.key === "shaken"));
+        for (const v of unitMembers(state2, u)) {
+          if (passed === true) for (const e of (v.effects || []).filter((x) => x.key === "shaken")) removeEffect(state2, v, e.id);
+          if (passed === false && !hasEffect(v, "shaken")) addEffect(state2, v, quickEffects().find((x) => x.key === "shaken"));
+        }
         applied.push({ op, unit: u.name, roll, ld, passed });
         break;
       }
       case "attack": {
         if (!u) fail("unit required");
-        const chunks = (c.chunks || []).map(Number).filter((x) => x > 0), order = c.order || [];
-        const wasSlain = new Set(u.models.filter((mm) => mm.slain).map((mm) => mm.mid));
-        let slain = 0, wiped = false;
+        const chunks = (c.chunks || []).map(Number).filter((x) => x > 0);
+        const order = (c.order || []).map((o) => o && typeof o === "object" ? { unit: String(o.unit), mid: Number(o.mid) } : { unit: String(u.id), mid: Number(o) });
+        const members = unitMembers(state2, u), root = rootOf(state2, u);
+        const alive = (v) => v.models.some((mm) => !mm.slain);
+        const was = new Set(members.flatMap((v) => v.models.filter((mm) => mm.slain).map((mm) => v.id + ":" + mm.mid)));
+        let slain = 0;
         for (const dmg of chunks) {
-          if (!u.models.length) break;
-          const hurt = u.models.findIndex((mm) => !mm.slain && mm.wounds != null && mm.wounds < maxWounds(u, mm));
-          const chosen = order.map((mid) => u.models.findIndex((mm) => mm.mid === mid && !mm.slain)).find((k2) => k2 >= 0);
-          const k = hurt >= 0 ? hurt : chosen ?? -1;
-          const w = applyWounds(state2, u, 1, { damage: dmg, defer: true, ...k >= 0 && !u.models[k].slain ? { model: k } : {} });
-          slain += w.slain;
-          wiped = w.wiped;
+          const guard = members.filter((v) => String(v.id) === root && alive(v));
+          const open = (c.precision || !guard.length ? members : guard).filter(alive);
+          if (!open.length) break;
+          const hurt = open.flatMap((v) => v.models.map((mm, k) => ({ v, k, mm }))).find(({ v, mm }) => !mm.slain && mm.wounds != null && mm.wounds < maxWounds(v, mm));
+          const chosen = order.map((o) => {
+            const v = open.find((x) => String(x.id) === o.unit), k = v ? v.models.findIndex((mm) => mm.mid === o.mid && !mm.slain) : -1;
+            return k >= 0 ? { v, k } : null;
+          }).find(Boolean);
+          const pick = (c.precision ? chosen || hurt : hurt || chosen) || { v: open[0], k: -1 };
+          slain += applyWounds(state2, pick.v, 1, { damage: dmg, defer: true, ...pick.k >= 0 ? { model: pick.k } : {} }).slain;
         }
-        const slainMids = u.models.filter((mm) => mm.slain && !wasSlain.has(mm.mid)).map((mm) => mm.mid);
-        logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...chunks.length ? { wiped, slainMids } : {} });
-        applied.push({ op, unit: u.name, slain, wiped, slainMids });
+        const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
+        const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
+        const wiped = chunks.length > 0 && !members.some(alive);
+        logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...chunks.length ? { wiped, slainMids, slainModels } : {} });
+        applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels });
         break;
       }
       case "dice": {
@@ -2562,7 +2606,11 @@ var changeSchema = {
   type: "object",
   required: ["op"],
   properties: {
-    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain"] },
+    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain"] },
+    alone: { type: "boolean", description: "move/pile_in/consolidate: move only this member of a unit with attached leaders (by default the whole unit moves by the same amount)" },
+    chunks: { type: "array", items: { type: "number" }, description: "attack: the damage of each failed save, then each mortal wound" },
+    order: { type: "array", items: { type: "object" }, description: "attack: [{unit, mid}] models in the order they take the damage (a wounded model goes first; the bodyguard before its characters)" },
+    precision: { type: "boolean", description: "attack: the weapon can pick out characters, so a chosen character may take the damage first" },
     unit: UNIT,
     x: { type: "number" },
     y: { type: "number" },
@@ -2611,7 +2659,7 @@ var tools = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: move, location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -2798,7 +2846,14 @@ Deno.serve(async (req) => {
     const oc = objectives.length ? objectiveControl(s, objectives) : null;
     const pending = await api("tabletop_proposals?game_id=eq." + game.id + "&status=eq.pending&select=id,note,based_on_revision&order=created_at.asc").catch(() => []);
     const me = side || s.turn.active;
-    const army = (sd) => s.units.filter((u) => u.side === sd && u.locationState !== "destroyed").map((u) => unitSummary(u));
+    const army = (sd) => s.units.filter((u) => u.side === sd && u.locationState !== "destroyed" && unitMembers(s, u)[0]?.id === u.id).map((u) => {
+      const sum = unitSummary(u), rest = unitMembers(s, u).filter((v) => v.id !== u.id);
+      if (rest.length) {
+        sum.unit = [u, ...rest].map((v) => v.name).join(" + ");
+        sum.attached = rest.map((v) => unitSummary(v));
+      }
+      return sum;
+    });
     return {
       game: game.name,
       revision: game.revision,
@@ -2920,7 +2975,7 @@ Deno.serve(async (req) => {
           };
         }).filter(Boolean).sort((x, y) => x.distance - y.distance);
         const group = attachedGroup(g.state, u), others = group.filter((x) => x.id !== u.id);
-        const groupSheets = (await Promise.all(others.map(async (x) => ({ sheet: await datasheetFor(x), leading: x.attachedTo != null })))).filter((x) => x.sheet);
+        const groupSheets = (await Promise.all(others.map(async (x) => ({ sheet: await datasheetFor(x), leading: isLeading(g.state, x) })))).filter((x) => x.sheet);
         const faction = ds ? stratFaction(ds) : sideFaction(g.state, u.side);
         const det = playerSetup(g.state, u.side).detachment || null;
         const RULES = await contentDoc("rules");
@@ -2928,6 +2983,7 @@ Deno.serve(async (req) => {
         const conds = attackConditions({
           weapon: {},
           attacker: u,
+          attackerLeading: isLeading(g.state, u),
           target: {},
           attackerSheet: ds,
           melee: false,
