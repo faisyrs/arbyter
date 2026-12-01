@@ -2418,7 +2418,9 @@ function buildReadme(ctx) {
 
 // js/engine/board.js
 function objectivesFromFeatures(features = []) {
-  const areas = features.filter((f) => f.feature_type === "terrain_area").map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
+  const all = features.filter((f) => f.feature_type === "terrain_area");
+  const logical = all.filter((f) => !f.geometry?.physical_component);
+  const areas = (logical.length ? logical : all).map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
   return features.filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point").map((f, i) => {
     const p = f.geometry.coordinates;
     let area = areas.find((a) => a.rings.some((r) => insidePoly(p, r)));

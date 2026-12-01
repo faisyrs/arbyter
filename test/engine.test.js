@@ -1156,3 +1156,14 @@ test("with no faction known (no army list), only core stratagems are listed", ()
 test("no coined mechanic name is left in the condition checker", () => {
   assert.ok(!/battle/i.test(E.UNCHECKED_SOURCE), E.UNCHECKED_SOURCE);
 });
+
+test("an objective in a ruin made of two physical pieces uses the whole logical area, not the piece its marker touches", () => {
+  const top = { feature_id: "piece-a", feature_type: "terrain_area", geometry: { type: "Polygon", physical_component: true, coordinates: [[[10, 10], [20, 10], [10, 20], [10, 10]]] } };
+  const bottom = { feature_id: "piece-b", feature_type: "terrain_area", geometry: { type: "Polygon", physical_component: true, coordinates: [[[20, 10], [20, 20], [10, 20], [20, 10]]] } };
+  const whole = { feature_id: "whole", feature_type: "terrain_area", geometry: { type: "Polygon", physical_component: false, coordinates: [[[10, 10], [20, 10], [20, 20], [10, 20], [10, 10]]] } };
+  const marker = { feature_id: "o1", feature_type: "central_objective", geometry: { type: "Point", coordinates: [14, 14] } };
+  const objs = E.objectivesFromFeatures([top, bottom, whole, marker]);
+  assert.equal(objs[0].area, "whole");
+  const s = game([inf(1, "p1", 19, 19, 1)]); // only in the far piece
+  assert.equal(E.objectiveControl(s, objs).objectives[0].controller, "p1");
+});

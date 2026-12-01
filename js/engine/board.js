@@ -6,12 +6,16 @@ import { ENGAGEMENT_RANGE, EPS, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, hasEffect,
 /* ---------- objectives ---------- */
 
 /**
- * 11th edition: an objective is the terrain area whose footprint holds the marker.
+ * 11th edition: an objective is the terrain area whose footprint holds the marker (the logical area, when a map
+ * also stores the area's physical pieces).
  * Each objective gets the rings of that area (MultiPolygon members); if no area
  * contains the marker, it falls back to a 3″ radius around the marker.
  */
 export function objectivesFromFeatures(features = []) {
-  const areas = features.filter((f) => f.feature_type === "terrain_area").map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
+  // A ruin can be stored as its physical pieces plus one logical area for the whole; the objective is the whole.
+  const all = features.filter((f) => f.feature_type === "terrain_area");
+  const logical = all.filter((f) => !f.geometry?.physical_component);
+  const areas = (logical.length ? logical : all).map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
   return features
     .filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point")
     .map((f, i) => {
