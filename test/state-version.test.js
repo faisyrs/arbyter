@@ -32,3 +32,10 @@ test("setup per player: role, detachment and disposition live under the player's
   assert.deepEqual(E.playerSetup(st, "p2"), { role: "attacker", detachment: "Test Wing" });
   assert.deepEqual(E.playerSetup(st, "p1"), {});
 });
+
+test("sideShort: two armies with the same name are P1 and P2, without brackets", () => {
+  const twins = { rosters: { p1: { faction: "Grunts" }, p2: { faction: "Grunts" } } };
+  assert.equal(E.sideShort(twins, "p1"), "P1");
+  assert.equal(E.sideShort(twins, "p2"), "P2");
+  assert.equal(E.sideShort({}, "p2"), "P2", "no army lists");
+});

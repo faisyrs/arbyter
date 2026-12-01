@@ -2651,6 +2651,9 @@ export function sideName(state, side) {
   return o && o.toLowerCase() === n.toLowerCase() ? PLAYER_NAME[side] + " (" + n + ")" : n;
 }
 export function sideShort(state, side) {
+  // No army name, or both armies share it: the player slot ("P1"), never part of "Player 1 (name)".
+  const mine = armyName(state, side), theirs = armyName(state, side === "p1" ? "p2" : "p1");
+  if (!mine || (theirs && theirs.toLowerCase() === mine.toLowerCase())) return side.toUpperCase();
   const n = String(sideName(state, side)).trim(), words = n.split(/\s+/).filter(Boolean);
   const s = words.length > 1 ? words.map((w) => w[0]).join("") : n.slice(0, 4);
   const other = SIDES.find((x) => x !== side);
