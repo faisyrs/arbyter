@@ -199,3 +199,10 @@ test("the app passes the weapon and target characteristics and draws their sums"
   assert.match(src, /\.char\b/);
   assert.match(src, /rulesBox\("damage"\)/);
 });
+test("a typed unsaved count still gets the Damage changes", () => {
+  const s = E.attackSteps(base({ weapon: wpn(), target: { T: 4, Sv: 3, invuln: null }, over: { unsaved: 3 }, conds: [ch("d", { D: [{ op: "add", v: 1 }] })] }));
+  assert.deepEqual(s.damage.perWound, [2, 2, 2]);
+});
+test("AP written as 1 or with a true minus sign is still AP -1", () => {
+  for (const AP of ["1", "−1", "-1"]) assert.equal(E.attackSteps(base({ weapon: wpn({ AP }), target: { T: 4, Sv: 3, invuln: null } })).save.need, 4, AP);
+});

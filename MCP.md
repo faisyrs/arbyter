@@ -96,7 +96,7 @@ can fire, how many can fire each weapon (visible + in range), and how many only 
 The app's Sight toggle shades the union of ray fans cast from points on the unit's outlines (`sightFans`).
 
 ## Rules that change an attack
-`E.attackConditions` lists every rule that changes one attack, each with the step it changes (hit, wound, save), its
+`E.attackConditions` lists every rule that changes one attack, each with the step it changes (hit, wound, save, damage), its
 one-line text and its source: weapon abilities (each keyword the content maps to an engine effect: extra hits or auto-wounds on critical hits,
 critical wounds as mortal wounds, wound re-rolls, stationary and charge bonuses, critical wounds against a keyword,
 no cover), effects with modifiers on either unit, the target's hard-to-hit ability, Damaged N (its penalty at N or fewer wounds left),
@@ -107,6 +107,14 @@ stationary/advanced/charged effects. A rule whose checked clauses fail is left o
 check is listed as an "if ..." reminder, not applied. The app's attack card shows them on the step they change and
 highlights a re-roll a rule already gives. `find_targets` returns the same list for the unit's ranged attacks as
 `attack_rules`: `{rule, kind, step, effect, applies: true | "if ..."}`.
+
+Rules that change the weapon's characteristics ("+1 Attacks", "+2 Strength", "+1 AP", "-1 Damage", "halve the Damage")
+are read the same way; they show on the step they feed (A on hit, S on wound, AP on save, D on damage). A target's rule
+that changes the Damage of attacks against it applies to attacks on it, never to its own. `E.modifyCharacteristic`
+applies the changes in the core order (set, ×, +, ÷, −, then round up) and keeps them within `RULESET.limits` (A, S and D
+at least 1, AP no worse than 0), and `E.attackSteps` carries them into the attack count, wound target, armour save (an
+invulnerable save ignores AP) and damage per wound. A rule whose text is a D6 table ("roll one D6: 1-2 ...; 3-4 ...") is
+one entry per row the engine can apply, each `applies: "if the D6 roll gives 1-2"`; rows it can't apply are left out.
 
 ## Rolls in the log
 Every roll the app knows the purpose of is a log entry, so `get_events_since` (which describes each revision's entries with

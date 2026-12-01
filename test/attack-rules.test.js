@@ -241,3 +241,19 @@ test("a target's rule that halves the Damage of attacks against it is a damage-s
   const d = c.find((x) => x.source === "Rule D");
   assert.deepEqual([d.on, d.step, d.effect.chars], [true, "damage", { D: [{ op: "div", v: 2 }] }]);
 });
+test("a table whose lead-in has a second colon keeps every row", () => {
+  const rule = { name: "Rule E", summary: "In your Shooting phase or the Fight phase, when a friendly WALKER unit is selected to attack, you can roll one D6 or two D6 (re-roll duplicates until they differ): its attacks get the bonus for each die: 1-2 +1 Attacks; 3-4 +2 Strength; 5-6 +1 AP. If you rolled two D6, the unit makes one hazard roll once it has attacked." };
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [rule] });
+  assert.deepEqual(c.filter((x) => x.source === "Rule E").map((x) => x.id.split(":row:")[1]), ["1-2", "3-4", "5-6"]);
+});
+test("a Damage change for attacks against a unit applies to attacks on it, never to that unit's own attacks", () => {
+  const guard = { name: "Rule F", summary: "-1 Damage to attacks against it." };
+  const own = E.attackConditions({ weapon: { name: "W", WS: "3+" }, attacker: {}, target: {}, melee: true, stratagems: [guard] });
+  assert.equal(own.filter((x) => x.source === "Rule F").length, 0);
+  const halve = { name: "Rule D", summary: "Each time an attack is allocated to this model, halve the Damage characteristic of that attack." };
+  assert.equal(E.attackConditions({ weapon: { name: "W" }, attacker: {}, target: {}, attackerSheet: { abilities: [halve] } }).filter((x) => x.source === "Rule D").length, 0);
+  const boost = { name: "Rule G", summary: "This unit's melee weapons have +1 Damage." };
+  assert.equal(E.attackConditions({ weapon: { name: "W" }, attacker: {}, target: { name: "T" }, targetSheet: { abilities: [boost] } }).filter((x) => x.source === "Rule G").length, 0);
+  const vs = E.attackConditions({ weapon: { name: "W" }, attacker: {}, target: { name: "T" }, targetSheet: { abilities: [guard] } }).find((x) => x.source === "Rule F");
+  assert.deepEqual([vs.on, vs.step, vs.effect.chars], [true, "damage", { D: [{ op: "sub", v: 1 }] }]);
+});

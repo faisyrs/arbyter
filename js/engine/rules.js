@@ -531,6 +531,9 @@ function charChanges(t, keys = ["A", "S", "AP", "D"]) {
   if (HALVE_RE.test(t)) push("D", { op: "div", v: 2 });
   return Object.keys(out).length ? out : null;
 }
+/** Text about attacks made against the unit ("-1 Damage to attacks against it", "allocated to this model"): its
+ * Damage changes are for the attacker's weapon, not the unit's own. */
+const AGAINST_RE = /\b(?:against (?:it|this|that)|allocated to (?:it|this|that)|(?:that )?targets? (?:it|this unit|this model))\b/i;
 /** Rule text with its characteristic changes taken out, so "+1 Strength" isn't read as a Strength condition. */
 const withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
 /** What a rule does to an attack, read from its text: {hit, wound, rerollHit, rerollWound, critExtraHits, critAutoWound, critMortals, critHit, chars}. */
@@ -539,7 +542,7 @@ export function ruleAttackEffect(text, side) {
   if (side === "target") {
     if (/(-1|subtract 1)[^.]*\bwound/i.test(t)) e.wound = -1;
     if (/(-1|subtract 1)[^.]*\bhit/i.test(t)) e.hit = -1;
-    const d = charChanges(t, ["D"]); // a target's rule can change the Damage of attacks against it
+    const d = AGAINST_RE.test(t) && charChanges(t, ["D"]); // a target's rule can change the Damage of attacks against it
     if (d) e.chars = d;
     return e;
   }
@@ -556,7 +559,7 @@ export function ruleAttackEffect(text, side) {
     if (k?.effect === "snapShot") e.snapShot = true;
   }
   if ((m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i))) e.critHit = Number(m[1]);
-  const ch = charChanges(t);
+  const ch = !AGAINST_RE.test(t) && charChanges(t); // changes for attacks against the unit are not its own
   if (ch) e.chars = ch;
   return e;
 }
@@ -568,7 +571,7 @@ function d6Table(text) {
   const m = /\broll (?:one |a |two |either one or two )?D6\b([^.:]*):\s*/i.exec(text);
   if (!m) return null;
   const body = text.slice(m.index + m[0].length).split(/\.\s+(?=[A-Z])/)[0].replace(/\.\s*$/, "");
-  const rows = body.split(";").map((x) => /^\s*(\d)(?:\s*[-\u2013]\s*(\d)|(\+))?[:.]?\s+(.*)$/.exec(x)).filter(Boolean)
+  const rows = body.split(/[;:]/).map((x) => /^\s*(\d)(?:\s*[-\u2013]\s*(\d)|(\+))?[:.]?\s+(.*)$/.exec(x)).filter(Boolean)
     .map((r) => ({ range: r[1] + (r[2] ? "-" + r[2] : r[3] ? "-6" : ""), text: r[4].trim() }));
   return rows.length ? { lead: text.slice(0, m.index), rows } : null;
 }

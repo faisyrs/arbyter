@@ -45,12 +45,14 @@ const partsFor = (conds, key, sign = 1, capped = true) => conds.filter((c) => c.
   .map((c) => ({ id: c.id, label: c.label, delta: sign * Number(c.effect[key]), capped }));
 const labelsWith = (conds, keys) => conds.filter((c) => c.on && keys.some((k) => c.effect?.[k])).map((c) => c.label);
 const numOf = (v) => { const n = parseInt(String(v ?? "").replace(/[^\d-]/g, ""), 10); return Number.isFinite(n) ? n : null; };
+/** AP as penetration: AP -1, "1" or "−1" is 1; null when the weapon has none. */
+const penOf = (v) => (numOf(v) == null ? null : Math.abs(numOf(v)));
 /** A characteristic's number: null for -, * or N/A (never changed) and for dice (changed per roll). */
 const charNum = (v) => (/^\s*(?:-|\*|N\/A)?\s*$/i.test(String(v ?? "")) ? null : diceFixed(v));
 /** One characteristic as the card shows it: {key, base, parts, value}, or null when nothing changes it. */
 function charSum(key, base, changes, limit) {
   if (!changes.length || /^\s*(?:-|\*|N\/A)?\s*$/i.test(String(base ?? ""))) return null;
-  const n = key === "AP" ? (numOf(base) == null ? null : -numOf(base)) : charNum(base);
+  const n = key === "AP" ? penOf(base) : charNum(base);
   return { key, base: n ?? String(base), parts: changes.map((c) => ({ label: c.label, op: c.op, v: c.v })), value: n == null ? null : modifyCharacteristic(n, changes, limit) };
 }
 const blank = (k) => ({ rows: { miss: [], hit: [], crit: [] }, dropped: k?.dropped || [], suggested: !!k?.suggested, short: k?.short || 0 });
@@ -133,7 +135,7 @@ export function attackSteps(a = {}) {
   // AP worsens the armour save only; an invulnerable save ignores it.
   let saveOn = a.saveOn;
   if (w && tg.Sv != null) {
-    const pen = numOf(w.AP) == null ? 0 : modifyCharacteristic(-numOf(w.AP), chars.AP, lim.AP), sv = numOf(tg.Sv), inv = numOf(tg.invuln);
+    const pen = penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP), sv = numOf(tg.Sv), inv = numOf(tg.invuln);
     saveOn = Math.min(sv == null || sv >= 7 ? 7 : Math.min(7, sv + pen), inv ?? 7);
   }
   save.need = set.save ?? clamp(2, 7, (saveOn ?? 7) - (Number(eff.save) || 0) + (adj.save ?? 0));
@@ -151,7 +153,8 @@ export function attackSteps(a = {}) {
 
   /* damage */
   const devN = Math.min(wound.decided.n, save.decided.n), failedN = save.decided.n - devN;
-  const split0 = save.rolled ? attackDamages(failedN, devN, (w ? w.D : a.damage) ?? "1", dice.damage) : null;
+  // Known once the saves are rolled or the unsaved count is typed.
+  const split0 = save.rolled || over.unsaved != null ? attackDamages(failedN, devN, (w ? w.D : a.damage) ?? "1", dice.damage) : null;
   // Each damage roll, or the fixed D, is changed per wound and is never below 1.
   const dmod = (xs) => (w && chars.D.length ? xs.map((x) => modifyCharacteristic(x, chars.D, lim.D)) : xs);
   const split = split0 && { saves: dmod(split0.saves), dev: dmod(split0.dev) };

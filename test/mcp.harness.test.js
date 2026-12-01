@@ -485,6 +485,22 @@ test("find_targets lists the rules that change the unit's attacks now, applied o
   } finally { db.datasheets = sheets; db.game.state.turn = turn; }
 });
 
+test("find_targets lists a characteristic change on its step, and a D6 table as one reminder per row", async () => {
+  const sheets = db.datasheets, turn = db.game.state.turn;
+  const sheet = { edition: 11, faction: "marauders", faction_keywords: ["MARAUDERS"], slug: "Grunts", name: "Grunts", ranged: [{ name: "Sidearm", range: '12"' }], melee: [], keywords: ["INFANTRY"],
+    abilities: [{ name: "Heavy Rounds", summary: "This unit's ranged weapons have +1 Strength." },
+      { name: "Lucky Dial", summary: "When this unit is selected to shoot, roll one D6: 1-3 +1 Attacks; 4-6 +1 Damage." }] };
+  db.datasheets = [sheet];
+  db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "shooting", started: true };
+  try {
+    const t = await call("find_targets", { game_id: "g1", unit: "Grunts" });
+    const hr = t.attack_rules.find((r) => r.rule === "Heavy Rounds");
+    assert.deepEqual([hr.step, hr.effect, hr.applies], ["wound", "+1 S", true], JSON.stringify(t.attack_rules));
+    assert.deepEqual(t.attack_rules.filter((r) => r.rule === "Lucky Dial").map((r) => [r.step, r.effect, r.applies]),
+      [["hit", "+1 A", "if the D6 roll gives 1-3"], ["damage", "+1 D", "if the D6 roll gives 4-6"]]);
+  } finally { db.datasheets = sheets; db.game.state.turn = turn; }
+});
+
 test("get_events_since gives an attack's dice and steps, also when it did no damage", async () => {
   const saved = structuredClone(db.game), events = db.events;
   const prior = structuredClone(db.game.state), next = structuredClone(db.game.state);
