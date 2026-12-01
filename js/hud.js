@@ -1791,7 +1791,7 @@ document.head.append(el("style", {}, `.conds{display:flex;flex-wrap:wrap;gap:4px
 
 function openAttack(shooterUnit, m, w, v, q, opts = {}) {
   const A = newAttack(shooterUnit, m, w, v, q, opts);
-  return attackView === "cinema" ? openAttackCinema(A) : attackView === "splash" ? openAttackSplash(A) : openAttackPage(A);
+  return openAttackCard(A);
 }
 const attackBack = (A) => (A.opts.melee ? openFightCard(A.attacker) : openShootCard(A.attacker));
 function attackDiceRow(A, key, okFn, critFn, onEdit) {
@@ -1800,6 +1800,180 @@ function attackDiceRow(A, key, okFn, critFn, onEdit) {
   if (re.size && first) row.prepend(el("span", { class: "muted", style: "font-size:11px;align-self:center" }, "re-rolled " + re.size + ": " + [...re].map((i) => first[i]).join(", ") + " →"));
   return row;
 }
+/* ---------- the attack card: one fixed-height card over the bottom of the board ----------
+   One step at a time (hit, wound, save, damage, as the engine lists them). Before a step's roll: the rules for that
+   step, each with a switch and a description that opens in place; the target as a sum; the dice count; Roll. After
+   it: the rules fold to one line, the dice sort into miss / hit / crit, and two counters carry the result forward.
+   Every number can be corrected, every die changed, re-rolled or dropped; the card's height never changes. */
+document.head.append(el("style", {}, `#attackCard{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;z-index:9;width:min(96%,560px);height:min(560px,calc(100% - 16px));
+display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#12202af7;border:2px solid #3a4c57;color:#e8f1f6;font:14px system-ui;box-shadow:0 10px 40px #000a}
+#attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
+#attackCard .ac-d6{display:flex;align-items:center;gap:4px;border:1px solid #9fd3ff;border-radius:9px;padding:2px 3px;background:#1b2c36}#attackCard .ac-d6 button{border:none;background:none;color:#fff;font-weight:800;padding:2px 6px}
+#attackCard .ac-d6 .r{min-width:24px;height:24px;border-radius:5px;background:#ffd45c;color:#111;font:800 14px system-ui;display:grid;place-items:center}#attackCard .ac-d6 .r:empty{background:#2b3d48}
+#attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
+#attackCard .ac-lbl{font:700 10.5px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8fb0c2}
+#attackCard .ac-rules{height:170px;flex:none;overflow-y:auto;border:1px solid #ffffff1a;border-radius:8px;padding:3px}
+#attackCard .ac-rule{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:7px;margin:1px 0}#attackCard .ac-rule.on{background:#1f3a2c}#attackCard .ac-rule.hint{opacity:.6}
+#attackCard .ac-sw{width:28px;height:15px;border-radius:9px;background:#4a5a64;position:relative;flex:none;border:none;padding:0}#attackCard .ac-sw::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#12202a}
+#attackCard .ac-sw.on{background:#5cff8a}#attackCard .ac-sw.on::after{left:auto;right:2px}
+#attackCard .ac-rn{flex:1;text-decoration:underline dotted;cursor:pointer;min-width:0}#attackCard .ac-fx{font:700 12px ui-monospace,monospace;color:#ffd45c;white-space:nowrap}#attackCard .ac-src{font-size:11px;color:#8fb0c2}
+#attackCard .ac-inl{margin:0 0 4px 36px;padding:6px 8px;background:#1b2c36;border-left:3px solid #ffd45c;border-radius:6px;font-size:12px}
+#attackCard .ac-more{display:flex;gap:6px;align-items:center;padding:4px 6px}#attackCard .ac-more select{max-width:60%}
+#attackCard .ac-strip{font-size:12px;color:#cfe3ee;padding:5px 8px;border:1px solid #ffffff1a;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+#attackCard .ac-line{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid #ffffff22;border-radius:8px;font:600 14px ui-monospace,monospace;flex-wrap:wrap;flex:none}
+#attackCard .ac-box{font:800 17px system-ui;background:#ffd45c;color:#111;border-radius:6px;padding:0 8px;cursor:pointer}#attackCard .ac-box.crit{background:#fff}#attackCard .ac-line input{width:52px}
+#attackCard .ac-line button{padding:2px 8px}#attackCard .ac-roll{margin-left:auto;background:#226c89;border:1px solid #9fd3ff;color:#fff;border-radius:8px;padding:5px 12px;font:800 14px system-ui}
+#attackCard .ac-zone{flex:1;min-height:0;border:1px solid #ffffff1a;border-radius:8px;padding:6px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+#attackCard .ac-bk{display:flex;align-items:center;gap:6px;padding:4px;border-radius:8px}#attackCard .ac-bk .n{width:62px;font:800 13px system-ui;flex:none}#attackCard .ac-bk .dice{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+#attackCard .die{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;font:800 14px system-ui;cursor:pointer;user-select:none;background:#2b3d48;color:#cfe3ee}
+#attackCard .miss{background:#2a1e22}#attackCard .miss .die{background:#3a2b30;color:#c99}#attackCard .hit{background:#163323}#attackCard .hit .die{background:#1f5a3a;color:#fff}
+#attackCard .crit{background:#3a3214;border:1px solid #ffd45c}#attackCard .crit .die{background:#ffd45c;color:#111}#attackCard .die.extra{background:#1f5a3a;color:#fff;box-shadow:inset 0 0 0 2px #ffd45c;cursor:default}
+#attackCard .drop .die{opacity:.5;text-decoration:line-through}#attackCard .die.re{outline:2px solid #9fd3ff}#attackCard .die.pick{outline:2px dashed #ffd45c}
+#attackCard .ac-crits{font:700 12px system-ui;color:#ffd45c}#attackCard .ac-crits u{text-decoration:underline dotted;cursor:pointer}
+#attackCard .ac-tally{display:flex;gap:8px;border-top:1px solid #ffffff1a;padding-top:6px}#attackCard .ac-t{flex:1;display:flex;flex-direction:column;align-items:center;background:#1b2c36;border-radius:8px;padding:4px}
+#attackCard .ac-t .adj{display:flex;align-items:center;gap:6px}#attackCard .ac-t b{font:800 22px system-ui;color:#5cff8a}#attackCard .ac-t span{font:700 12px system-ui}#attackCard .ac-t button{padding:0 8px}
+#attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
+#attackCard .ac-x{border:none;background:none;color:#cfe3ee;font-size:18px;padding:0 4px}`));
+
+const STEP_LABEL = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
+const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Unsaved", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
+// The A.over key each counter corrects (none: the counter follows from the others).
+const COUNTER_OVER = { hit: { decided: "autoWounds", toRoll: "woundRolls" }, wound: { decided: "dev", toRoll: "saveRolls" }, save: { decided: "unsaved" } };
+const ruleFx = (c) => {
+  const e = c.effect || {}, sg = (v) => (v > 0 ? "+" : "") + v, out = [];
+  if (e.snapShot) out.push("6s only");
+  if (e.hitOn) out.push("−" + e.hitOn + " BS");
+  if (e.hit) out.push(sg(e.hit) + " hit"); if (e.wound) out.push(sg(e.wound) + " wound"); if (e.save) out.push(sg(e.save) + " save");
+  if (e.rerollHit) out.push("re-roll " + (e.rerollHit === "ones" ? "1s" : "fails")); if (e.rerollWound) out.push("re-roll " + (e.rerollWound === "ones" ? "1s" : "fails"));
+  if (e.critExtraHits) out.push("crit +" + e.critExtraHits + " hit"); if (e.critAutoWound) out.push("crit wounds"); if (e.critMortals) out.push("crit → mortal");
+  if (e.critHit) out.push("crit " + e.critHit + "+"); if (e.critWound) out.push("crit " + e.critWound + "+");
+  return out.join(", ");
+};
+function openAttackCard(A) {
+  document.querySelector("dialog.hud")?.close();
+  document.getElementById("attackCard")?.remove(); document.getElementById("splash")?.remove();
+  const box = el("div", { id: "attackCard" });
+  document.getElementById("boardArea")?.append(box);
+  A.ui = A.ui || { step: "hit", open: new Set(), more: false, folded: true, pickDrop: null, d6: null };
+  const close = () => box.remove();
+  const draw = () => {
+    const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
+    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled);
+    const head = el("div", { class: "ac-head" },
+      el("div", { class: "ac-title" }, A.m.name + " → " + A.v.name, el("small", {}, A.w.name + " · " + (A.setup.attacksExpr && A.attacks == null ? A.setup.attacksExpr + " attacks" : c.nAtk + " attacks"))),
+      el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
+        btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
+      el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
+    const strip = el("div", { class: "ac-steps" }, S.order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: firstOpen >= 0 && i > firstOpen,
+      onclick: () => { ui.step = k; ui.folded = true; draw(); } }, STEP_LABEL[k] || k)));
+    box.replaceChildren(head, strip, ...(step === "damage" ? damageParts(c) : stepParts(c, step)));
+  };
+  // The rules for one step: a switch, the name (tap for its text, in place), what it does.
+  const rulesBox = (key) => {
+    const cs = A.conds.filter((x) => x.step === key), ui = A.ui;
+    const shown = ui.more ? cs : cs.slice(0, 5), rest = cs.length - shown.length;
+    const rows = [];
+    for (const x of shown) {
+      const fx = ruleFx(x), reminder = !fx;
+      rows.push(el("div", { class: "ac-rule" + (x.on ? " on" : "") + (reminder ? " hint" : "") },
+        el("button", { class: "ac-sw" + (x.on ? " on" : ""), title: x.on ? "Applied: tap to switch off" : "Tap to switch on", onclick: () => { x.on = !x.on; draw(); } }),
+        el("span", { class: "ac-rn", onclick: () => { ui.open.has(x.id) ? ui.open.delete(x.id) : ui.open.add(x.id); draw(); } }, x.label.split(" — ")[0] + (ui.open.has(x.id) ? " ▾" : "")),
+        reminder ? el("span", { class: "ac-src" }, "reminder") : el("span", { class: "ac-fx" }, fx)));
+      if (ui.open.has(x.id)) rows.push(el("div", { class: "ac-inl" }, x.summary || x.label, x.when ? el("div", { class: "ac-src" }, "Check: " + x.when) : null,
+        el("div", { class: "ac-src" }, "From " + x.source + (x.kind ? " (" + x.kind + ")" : "") + " · ", el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); openRule(x.source); } }, "full rule"))));
+    }
+    if (!cs.length) rows.push(el("div", { class: "ac-src", style: "padding:6px" }, "No rules found for this step."));
+    rows.push(el("div", { class: "ac-more" }, rest > 0 ? btn("More… (" + rest + ")", () => { ui.more = true; draw(); }) : ui.more && cs.length > 5 ? btn("Fewer", () => { ui.more = false; draw(); }) : null,
+      key === "hit" || key === "wound" ? otherRules(A, draw) : null));
+    return el("div", { class: "ac-rules" }, rows);
+  };
+  const foldedLine = (key) => {
+    const cs = A.conds.filter((x) => x.step === key), on = cs.filter((x) => x.on && ruleFx(x)), rem = cs.filter((x) => !ruleFx(x)).length;
+    return el("div", { class: "ac-strip", onclick: () => { A.ui.folded = false; draw(); } }, "▸ " + (on.map((x) => x.label.split(":")[0].split(" — ")[0] + " " + ruleFx(x)).join(" · ") || "No rules applied") + (rem ? " · " + rem + " reminder" + (rem > 1 ? "s" : "") : ""));
+  };
+  // A number in a box: tap to type it.
+  const typed = (value, cls, title, onSet) => {
+    const b = el("span", { class: "ac-box" + (cls ? " " + cls : ""), title }, value);
+    b.onclick = () => { const i = el("input", { type: "number", min: 2, max: 7, value: String(value).replace(/\D/g, "") }); i.onchange = () => { onSet(i.value === "" ? null : Number(i.value)); draw(); }; b.replaceWith(i); i.focus(); };
+    return b;
+  };
+  const targetLine = (c, key, st, after) => {
+    const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+" : key === "wound" ? "S" + (A.w.S ?? "?") + " v T" + (A.setup.T ?? "?") : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
+    const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
+    if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically");
+    const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";
+    return el("div", { class: "ac-line" }, after ? "Need" : base,
+      after ? null : st.parts.map((p) => el("span", { title: p.label }, (p.delta > 0 ? "+" : "−") + Math.abs(p.delta))),
+      "=", typed(need, "", "Tap to type the number", (v) => { if (v == null) delete A.set[setKey]; else A.set[setKey] = v; }),
+      st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : st.capped ? el("span", { class: "ac-src" }, "(max ±1)") : null,
+      btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: "One easier" }), btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: "One harder" }),
+      st.critOn != null ? ["crit on", typed(st.critOn, "crit", "Tap to type the crit number", (v) => { if (v == null) delete A.set[critKey]; else A.set[critKey] = v; })] : null,
+      after ? el("span", { style: "margin-left:auto;display:flex;gap:4px" }, rerollBtn(A, key, draw), btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" })) : null);
+  };
+  const tapOne = (key, i, v) => {
+    if (A.ui.pickDrop === key) {
+      const st = attackCalc(A).steps[key], cur = new Set(st.dropped);
+      cur.has(i) ? cur.delete(i) : cur.add(i); A.drop[key] = [...cur].sort((a, b) => a - b); draw(); return;
+    }
+    tapDie(A, key, i, (v % 6) + 1, draw);
+  };
+  const dieEl = (key, i, extraCls = "") => { const v = A[key][i], re = (A[key + "Re"] || []).includes(i);
+    return el("span", { class: "die" + (re ? " re" : "") + (A.ui.pickDrop === key || A.pickRe === key ? " pick" : "") + extraCls, title: re ? "Re-rolled from " + A[key + "First"]?.[i] : "Tap to change", onclick: () => tapOne(key, i, v) }, String(v)); };
+  const rowsFor = (key, st) => {
+    const out = [], names = key === "save" ? { miss: "Failed", hit: "Saved" } : { miss: "Miss", hit: key === "wound" ? "Wound" : "Hit", crit: "Crit" };
+    for (const r of key === "save" ? ["miss", "hit"] : ["miss", "hit", "crit"]) {
+      const idx = st.rows[r], extra = r === "hit" ? st.extra : 0;
+      out.push(el("div", { class: "ac-bk " + r }, el("span", { class: "n" }, names[r] + " " + (idx.length + extra)),
+        el("div", { class: "dice" }, idx.map((i) => dieEl(key, i)), Array.from({ length: extra }, () => el("span", { class: "die extra", title: "An extra hit from a crit" }, "✓")))));
+    }
+    if (st.dropped.length) out.push(el("div", { class: "ac-bk drop" }, el("span", { class: "n" }, "Dropped " + st.dropped.length),
+      el("div", { class: "dice" }, st.dropped.map((i) => dieEl(key, i))), el("span", { class: "ac-src" }, st.suggested ? "suggested: tap Drop dice… to change" : "")));
+    if (st.critRules.length && key !== "save") out.push(el("div", { class: "ac-crits" }, "Crits: ", st.critRules.flatMap((n, k) => [k ? " · " : "", el("u", { onclick: () => openRule(n.split(":")[0]) }, n.split(" — ")[0])])));
+    return out;
+  };
+  const tally = (key, st) => el("div", { class: "ac-tally" }, ["decided", "toRoll"].map((w) => {
+    const ov = COUNTER_OVER[key]?.[w], n = st[w].n;
+    return el("div", { class: "ac-t" }, el("div", { class: "adj" }, ov ? btn("−", () => { A.over[ov] = Math.max(0, n - 1); draw(); }) : null, el("b", {}, n), ov ? btn("+", () => { A.over[ov] = n + 1; draw(); }) : null),
+      el("span", {}, COUNTER_LABEL[st[w].key] || st[w].key));
+  }));
+  const COUNT_OVER = { hit: "attacks", wound: "woundRolls", save: "saveRolls" };
+  const stepParts = (c, key) => {
+    const st = c.steps[key], has = Array.isArray(A[key]) && A[key].length > 0, ui = A.ui, out = [];
+    const after = has && ui.folded;
+    if (!after) out.push(el("div", { class: "ac-lbl" }, "Rules for the " + STEP_LABEL[key].toLowerCase() + " roll"), rulesBox(key));
+    else out.push(foldedLine(key));
+    out.push(targetLine(c, key, st, after));
+    if (!(key === "hit" && A.setup.rules?.autoHit)) {
+      const ov = COUNT_OVER[key], needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
+      out.push(el("div", { class: "ac-line" }, "Dice", btn("−", () => { A.over[ov] = Math.max(0, st.count - 1); draw(); }), el("b", {}, st.count), btn("+", () => { A.over[ov] = st.count + 1; draw(); }),
+        needAtk ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")
+          : key === "save" && st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")
+          : el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
+            has && st.short ? "Roll " + st.short + " more" : has ? "Roll again" : "Roll " + st.count)));
+    }
+    out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? rowsFor(key, st) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
+    const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1], ns = c.steps[nk];
+    const go = () => { ui.step = nk; ui.folded = true; ui.more = false; if (nk !== "damage" && ns.count && !(Array.isArray(A[nk]) && A[nk].length) && !(nk === "save" && ns.need >= 7)) attackRoll(A, nk); draw(); };
+    const label = nk === "damage" ? "Damage ▸" : ns.count && !(nk === "save" && ns.need >= 7) && !(Array.isArray(A[nk]) && A[nk].length) ? "Roll " + ns.count + (nk === "wound" ? " to wound" : " saves") + " ▸" : STEP_LABEL[nk] + " ▸";
+    out.push(el("button", { class: "ac-next", disabled: !st.rolled, onclick: go }, label));
+    return out;
+  };
+  const damageParts = (c) => {
+    const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
+    out.push(el("div", { class: "ac-line" }, "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.dev ? " (" + c.dev + " mortal)" : "")) : null,
+      !fixed && d.count ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "damage"); draw(); } }, A.dmg ? "Roll again" : "Roll damage") : null));
+    if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),
+      el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "ignoreOn"); draw(); } }, A.ignoreRoll ? "Roll again" : "Roll ignore-wounds")));
+    const rows = (c.split ? [...c.split.saves, ...c.split.dev] : []).map((n, k) => el("div", { class: "ac-bk hit" }, el("span", { class: "n" }, "Wound " + (k + 1)), el("div", { class: "dice" }, el("span", { class: "die" }, n))));
+    out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, d.count ? "Roll the damage." : "Nothing got through."),
+      el("div", { class: "ac-tally" }, el("div", { class: "ac-t" }, el("b", {}, c.total + c.mortal), el("span", {}, "Damage dealt")), el("div", { class: "ac-t" }, el("b", {}, d.ignored), el("span", {}, "Ignored")))));
+    out.push(el("button", { class: "ac-next", disabled: !!d.count && !c.split, onclick: () => { close(); allocateAttack(A); } },
+      !c.total && !c.mortal ? "Log the attack (no damage) ▸" : "Choose who takes " + c.total + (c.mortal ? " + " + c.mortal + " mortal" : "") + " ▸"));
+    return out;
+  };
+  draw();
+}
+
 function openAttackPage(A) {
   const { m, w, v, setup } = A, R = setup.rules;
   const field = (obj, key, attrs = {}) => { const i = el("input", { type: "number", value: obj[key] ?? "", ...attrs }); i.onchange = () => { obj[key] = i.value === "" ? null : Number(i.value); if (obj === A.over && i.value === "") delete A.over[key]; rebuild(); }; return i; };
@@ -2645,7 +2819,7 @@ function pickBar() {
     return bar.replaceChildren(
       el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · takes " + chunks.join(", ") + " damage · tap models in the order they take it (a wounded model goes first" + (ms.length > 1 ? (P.alloc.precision ? "; precision: characters may be picked" : "; the bodyguard before its characters") : "") + ")")),
       el("div", { class: "list" }, ms.flatMap((v) => v.models.map((m) => { const k = pickKey(v, m), o = ord(k); return btn((m.slain ? "☠ " : o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + (m.slain ? " · slain" : Wv(v, m)), () => togglePick(k), { cls: o >= 0 ? "on" : "", disabled: !!m.slain || !mayTake(v) }); }))),
-      el("div", { class: "btns" }, btn("◂ Attack", () => { endPick(); attackView === "cinema" ? openAttackCinema(A) : attackView === "splash" ? openAttackSplash(A) : openAttackPage(A); }, { title: "Back to the dice" }),
+      el("div", { class: "btns" }, btn("◂ Attack", () => { endPick(); openAttackCard(A); }, { title: "Back to the dice" }),
         btn("Apply" + (P.order.length ? "" : " (default order)"), applyAllocation, { cls: "primary" }), btn("Cancel", endPick)));
   }
   bar.replaceChildren(

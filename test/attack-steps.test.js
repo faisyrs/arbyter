@@ -89,3 +89,9 @@ test("the app builds the attack from attackSteps and no longer adds cover into t
   assert.match(src, /E\.attackSteps\(attackInput\(A\)\)/);
   assert.doesNotMatch(src, /hitOn: setup\.hitOn/);
 });
+
+test("the attack card exists and the free die logs its roll", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /function openAttackCard\(A\)/);
+  assert.match(src, /logDice\(\[/);
+});
