@@ -150,3 +150,15 @@ test("save-roll modifiers are not capped at ±1 (only hit and wound rolls are)",
   assert.deepEqual([s.need, s.capped], [3, false]);
   assert.deepEqual(E.saveStep([3], { saveOn: 5, mod: 2 }).ok, [true]);
 });
+
+test("characteristic changes go in the core order and round up, whatever order the rules came in", () => {
+  assert.equal(E.modifyCharacteristic(2, [{ op: "add", v: 1 }, { op: "mul", v: 2 }]), 5);
+  assert.equal(E.modifyCharacteristic(5, [{ op: "div", v: 2 }]), 3);
+  assert.equal(E.modifyCharacteristic(3, [{ op: "set", v: 0 }, { op: "add", v: 2 }]), 0);
+  assert.equal(E.modifyCharacteristic(null, [{ op: "add", v: 1 }]), null);
+});
+test("limits hold after every change: A, S and D at least 1; AP no worse than 0", () => {
+  assert.equal(E.modifyCharacteristic(1, [{ op: "sub", v: 1 }], E.RULESET.limits.D), 1);
+  assert.equal(E.modifyCharacteristic(0, [{ op: "sub", v: 1 }], E.RULESET.limits.AP), 0); // pen 0 worsened stays 0
+  assert.equal(E.modifyCharacteristic(1, [{ op: "add", v: 1 }], E.RULESET.limits.AP), 2); // AP -1 improved by 1 is -2
+});

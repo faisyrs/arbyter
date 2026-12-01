@@ -45,6 +45,24 @@ export function weaponRules(w, targetKeywords = []) {
   }
   return out;
 }
+const CHAR_ORDER = ["mul", "add", "div", "sub"];
+/** A characteristic after its changes, in the core order: set first (a value set to 0 takes nothing more), then
+ * multiply, add, divide and subtract, then round up, then the limit. null (a characteristic of -, * or N/A) stays null. */
+export function modifyCharacteristic(base, changes = [], limit = {}) {
+  if (base == null || !Number.isFinite(Number(base))) return base ?? null;
+  const cs = (changes || []).filter((c) => c && Number.isFinite(Number(c.v)));
+  let v = Number(base);
+  for (const c of cs) if (c.op === "set") v = Number(c.v);
+  if (v === 0 && cs.some((c) => c.op === "set")) return 0;
+  for (const op of CHAR_ORDER) for (const c of cs) if (c.op === op) {
+    const n = Number(c.v);
+    v = op === "mul" ? v * n : op === "add" ? v + n : op === "div" ? (n ? v / n : v) : v - n;
+  }
+  v = Math.ceil(v - 1e-9);
+  if (limit?.min != null) v = Math.max(limit.min, v);
+  if (limit?.max != null) v = Math.min(limit.max, v);
+  return v;
+}
 export function woundTarget(S, T) {
   S = num(S); T = num(T);
   if (S == null || T == null) return 4;

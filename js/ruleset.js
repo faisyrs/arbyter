@@ -15,6 +15,11 @@ export const RULESET = Object.freeze({
   coherency: Object.freeze({ range: 2, bigUnit: 7, bigUnitNeighbours: 2, maxSpread: 8 }), // neighbours within range; a unit of bigUnit+ models needs 2; no two models more than maxSpread apart
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),               // arrival round and keep-out (inches)
   chargeRange: 12,                 // targets a charge can be declared against (inches)
+  // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.
+  limits: Object.freeze({
+    A: Object.freeze({ min: 1 }), S: Object.freeze({ min: 1 }), D: Object.freeze({ min: 1 }), AP: Object.freeze({ min: 0 }),
+    Ld: Object.freeze({ min: 5, max: 8 }), charge: Object.freeze({ max: 12 }), cpRise: 1,
+  }),
 });
 
 /** Display names for the ruleset's mechanics when the content's vocabulary has none. */
