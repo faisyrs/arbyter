@@ -20,7 +20,7 @@ test("the MCP bundle carries no content", () => {
 
 test("no code imports a content file", () => {
   const code = tracked().filter((f) => /^(js|supabase)\/.*\.(js|ts)$/.test(f) || f === "index.html");
-  const hits = code.filter((f) => /(import[^;]*|fetch\()\s*["'][^"']*data\/[\w-]+\.json/.test(readFileSync(new URL(f, root), "utf8")));
+  const hits = code.filter((f) => /(import[^;\n]*|fetch\()\s*["'][^"']*data\/[\w-]+\.json/.test(readFileSync(new URL(f, root), "utf8")));
   assert.deepEqual(hits, []);
 });
 

@@ -7,7 +7,7 @@ import { PHASE_LABEL, hasEffect, log, resetOrigin, sideName } from "./state.js";
 import { PHRASES, VOCAB, canonicalTag, effectName, keywordEffect, label } from "./vocabulary.js";
 
 /* ---------- rule look-up for any keyword or ability name ----------
-   lib is data/rules.json (core glossary, army and detachment rules); opts.sheet adds that unit's datasheet abilities.
+   lib is the rules content document (core glossary, army and detachment rules); opts.sheet adds that unit's datasheet abilities.
    Values are ignored ("Final Blast D3" is Final Blast, "Bane-Infantry 4+" is Bane-). A plain unit keyword
    (INFANTRY) has no rule of its own: it returns the rules that mention it. Texts are short paraphrases; source is the
    page with the full wording. */
@@ -416,7 +416,7 @@ export function weaponAbilityNames(sheet, kind) {
 /**
  * All rules that apply to a unit, tagged: its (and its attached units') abilities, matching core/weapon glossary
  * entries, army rules, the detachment rule and stratagems it can use.
- * lib: { rules (data/rules.json), strats, abilities (data/abilities.json units map) }, opts: { group:[sheets], detachment }
+ * lib: { rules (the rules document), strats, abilities (the abilities document's units map) }, opts: { group:[sheets], detachment }
  */
 export function rulesForUnit(lib, sheets, opts = {}) {
   const out = [], seen = new Set();
