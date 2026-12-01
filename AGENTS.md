@@ -35,6 +35,8 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
   - `rules.js`: rule look-up and tags, stratagems, rules that change an attack.
   - `attack.js`: weapon keywords and the attack steps from dice.
   - `scoring.js`: scoring and secondaries. `agent.js`: guidance for AI players.
+  - `actions.js`: `apply`/`applyAll`, the action vocabulary and the journal. Change a game only through an action
+    (`E.apply` in the engine, `act()` in the HUD); board gestures record theirs with `E.recordAction`.
 - `supabase/functions/battlefield-mcp/server.ts` is the MCP tool server.
   `index.ts` is a thin entrypoint that imports the bundle from jsDelivr at a pinned commit.
 - `supabase/functions/battlefield-oauth/index.ts` is the MCP gateway. It publishes

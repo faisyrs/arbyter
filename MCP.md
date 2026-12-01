@@ -152,6 +152,26 @@ Catalog: the `stratagems` table (core + each army's detachments), deployed from 
 (`target_any` groups, `A+B` = both; `target_none`), short paraphrased WHEN/TARGET/effect and judgement-call tags
 (`offensive`/`defensive`/`utility`). Detachment per army is saved in the game setup as `orkDetachment` / `daDetachment`.
 
+## Actions
+Every change to a game is an action applied by the engine (`js/engine/actions.js`): `E.apply(state, action, world)` and
+`E.applyAll(state, actions, world)` return `{ state, events, warnings, applied }`. They are pure (the input is cloned)
+and synchronous; `applyAll` is all-or-nothing and throws `"#<n> <type> <unit>: <reason>"`. `world` carries what isn't
+in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with a `type` (`op` is accepted) from
+`E.ACTION_TYPES`:
+
+- the changes `propose_changes` takes: `move`, `pile_in`, `consolidate`, `advance`, `charge`, `location`, `deploy`,
+  `damage`, `remove_slain`, `remove_models`, `destroy`, `restore`, `effect`, `score`, `phase`, `stratagem`, `secondary`,
+  `set`;
+- the app's: `revive_model`, `unit_edit` (wounds override, footprint, datasheet link, gear), `nerve_test`,
+  `player_setup` (detachment, role, disposition, army name), `attack` (a resolved attack's damage allocations and log
+  entry), `dice`, `declare` (reserves or embarked before placing), `start_deployment`, `finish_deployment`,
+  `roster_import`, `terrain`, `layout`.
+
+The journal: each state carries `journal`, the actions applied since the last save (`{ action, by, at }`), so a saved
+revision's `next_state.journal` lists the actions that produced it. The server starts a fresh journal for each proposal
+(`by: "ai"`); the app starts one after each save and load. Gestures on the board (dragging, rotating, placing units)
+change the units directly and are recorded with `E.recordAction`.
+
 ## State model (v2)
 Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}`, `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,
 `log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),
