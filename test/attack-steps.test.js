@@ -95,3 +95,9 @@ test("the attack card exists and the free die logs its roll", async () => {
   assert.match(src, /function openAttackCard\(A\)/);
   assert.match(src, /logDice\(\[/);
 });
+
+test("one live attack view; the replay layer stays", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /function openAttackPage|function openAttackSplash|setAttackView/);
+  assert.match(src, /async function cinemaReplay/);
+});

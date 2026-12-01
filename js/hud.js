@@ -1661,9 +1661,6 @@ function diceRow(rolls, okFn, { critFn, onEdit, fresh } = {}) {
    engine (E.hitStep, E.woundStep, E.saveStep), applying the conditions that are switched on (E.attackConditions:
    weapon abilities and effects automatically, ability text as suggestions) plus the player's own modifiers and
    re-rolls. Any die can be changed by tapping it, and any count can be typed over. */
-const ATTACK_VIEW_KEY = "gdb-attack-view";
-let attackView = (() => { try { return localStorage.getItem(ATTACK_VIEW_KEY) || "page"; } catch { return "page"; } })();
-function setAttackView(v) { attackView = v; try { localStorage.setItem(ATTACK_VIEW_KEY, v); } catch { /* per-device preference only */ } }
 function newAttack(attacker, m, w, v, q, opts = {}) {
   const vs = sheetFor(v), ms = sheetFor(m), st = gs();
   const near = opts.melee ? E.meleeReach(m, v) : visTo(m, v);
@@ -1681,26 +1678,22 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
   const options = E.weaponOptions({ melee: !!opts.melee, targetKeywords: tk, have: conds });
   conds.push(...options.likely);
   return { attacker, m, w, v, q, opts, setup, near, conds, vs, others: options.others,
-    mods: { hit: 0, wound: 0, save: 0 }, rr: { hit: null, wound: null }, set: {}, adj: {}, drop: {},
+    set: {}, adj: {}, drop: {},
     attacks: setup.attacks, atkRoll: null, hitOn: setup.bs, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
     hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
     over: {}, fresh: null };
 }
-// The engine's input for this attack: the base numbers, the rules (plus the player's modifiers and re-rolls as one
-// more rule), typed numbers, corrections, and every die rolled or dropped. Counter corrections from the older views'
-// names (hits, wounds, failed) are read as the engine's.
+// The engine's input for this attack: the base numbers, the rules, typed numbers, corrections, and every die rolled
+// or dropped.
 function attackInput(A) {
-  const o = A.over, mine = { id: "mods", label: "Your modifier", source: "you", on: true,
-    effect: { hit: A.mods.hit, wound: A.mods.wound, save: A.mods.save, rerollHit: A.rr.hit, rerollWound: A.rr.wound } };
+  const o = A.over;
   return { attacks: o.attacks ?? A.attacks, autoHit: !!A.setup.rules?.autoHit, bs: A.hitOn, woundOn: A.woundOn, critWoundOn: A.critWoundOn,
-    saveOn: A.saveOn ?? 7, damage: A.damage, ignoreOn: A.ignoreOn, conds: [...A.conds, mine],
+    saveOn: A.saveOn ?? 7, damage: A.damage, ignoreOn: A.ignoreOn, conds: A.conds,
     set: { ...A.set, ...(A.critHitOn !== 6 ? { critHit: A.critHitOn } : {}) }, adj: A.adj,
-    over: { attacks: o.attacks, autoWounds: o.autoWounds, woundRolls: o.woundRolls ?? o.hits, dev: o.dev, saveRolls: o.saveRolls ?? o.wounds,
-      unsaved: o.unsaved ?? (o.failed != null ? o.failed + (o.dev ?? 0) : undefined) },
+    over: { attacks: o.attacks, autoWounds: o.autoWounds, woundRolls: o.woundRolls, dev: o.dev, saveRolls: o.saveRolls, unsaved: o.unsaved },
     dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll }, drop: A.drop };
 }
-const attackEff = (A) => E.attackSteps(attackInput(A)).eff;
 // Every step of the attack, from the engine, in the shape the views and the log read.
 function attackCalc(A) {
   const steps = E.attackSteps(attackInput(A)), sh = steps.hit, sw = steps.wound, ss = steps.save, R = A.setup.rules;
@@ -1732,9 +1725,9 @@ function rollStep(A, key, st, mode) {
 function attackRoll(A, step) {
   const c = attackCalc(A), S = c.steps;
   if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
-  if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.hits; delete A.over.woundRolls; delete A.over.autoWounds; }
-  if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.wounds; delete A.over.saveRolls; delete A.over.dev; }
-  if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.failed; delete A.over.unsaved; }
+  if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.woundRolls; delete A.over.autoWounds; }
+  if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.saveRolls; delete A.over.dev; }
+  if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.unsaved; }
   if (step === "damage") { A.dmg = Array.from({ length: c.failed + c.dev }, () => E.rollExpr(A.damage)); A.ignoreRoll = null; }
   if (step === "ignoreOn" && c.split) A.ignoreRoll = { saves: E.applyIgnoreWounds(c.split.saves, A.ignoreOn), dev: E.applyIgnoreWounds(c.split.dev, A.ignoreOn) };
   A.fresh = step; A.pickRe = null;
@@ -1751,31 +1744,6 @@ function tapDie(A, key, i, nv, redraw) {
 const rerollBtn = (A, key, redraw) => btn(A.pickRe === key ? "✓ Done re-rolling" : "Re-roll dice…", () => { A.pickRe = A.pickRe === key ? null : key; redraw(); },
   { cls: A.pickRe === key ? "primary" : "", title: "Then tap each die to re-roll it" });
 const rerollHint = (A, key) => (A.pickRe === key ? el("span", { class: "muted", style: "font-size:11px" }, "Tap the dice to re-roll; each die once.") : null);
-// − / + on the number of dice a step will roll (an attack's own count, the hits, the wounds, the failed saves).
-const countAdj = (A, key, cur, redraw) => [
-  btn("−", () => { A.over[key] = Math.max(0, cur - 1); redraw(); }, { title: "One die fewer", disabled: cur <= 0 }),
-  btn("+", () => { A.over[key] = cur + 1; redraw(); }, { title: "One die more" })];
-// Conditions panel: each one a toggle; detected ones start on, suggestions (from ability text) start off.
-const condChip = (c, redraw) => el("button", { class: "cond-chip" + (c.on ? " on" : "") + (c.id.startsWith("text:") ? " sugg" : ""),
-  title: (c.summary ? c.summary + "\n" : "") + (c.on ? "Applied" : c.when ? "Check: " + c.when : "Not applied") + " · from " + c.source + (c.kind ? " (" + c.kind + ")" : "") + " · tap to switch",
-  onclick: () => { c.on = !c.on; redraw(); } }, (c.on ? "✓ " : c.when ? "? " : "+ ") + c.label);
-// The rules that change one step (hit, wound, save), listed on that step.
-function stepRules(A, step, redraw) {
-  const cs = A.conds.filter((c) => c.step === step);
-  return cs.length ? el("div", { class: "conds step-rules" }, cs.map((c) => condChip(c, redraw))) : null;
-}
-function conditionsPanel(A, redraw, opts = {}) {
-  const chip = (c) => condChip(c, redraw), shown = opts.byStep ? A.conds.filter((c) => !c.step) : A.conds;
-  const ruled = E.conditionEffects(A.conds), who = (k) => A.conds.filter((c) => c.on && c.effect?.[k]).map((c) => c.source).join(", ");
-  const step = (k, label) => el("span", { class: "mod" }, label + " ", btn("−", () => { A.mods[k] = Math.max(-3, A.mods[k] - 1); redraw(); }), el("b", {}, (A.mods[k] > 0 ? "+" : "") + A.mods[k]), btn("+", () => { A.mods[k] = Math.min(3, A.mods[k] + 1); redraw(); }));
-  const rr = (k, label) => { const from = ruled["reroll" + k[0].toUpperCase() + k.slice(1)], src = who("reroll" + k[0].toUpperCase() + k.slice(1));
-    const sel = el("select", { title: "Re-roll " + label + (from ? " · " + src + " already gives " + (from === "ones" ? "re-roll 1s" : "re-roll fails") : ""), class: from ? "hl" : "" }, ["", "ones", "fails"].map((x) => el("option", { value: x, selected: (A.rr[k] || from || "") === x }, x === "" ? "no re-roll" : (x === "ones" ? "re-roll 1s" : "re-roll fails") + (!A.rr[k] && from === x ? " (" + src + ")" : "")))); sel.onchange = () => { A.rr[k] = sel.value || null; redraw(); };
-    return el("span", { class: "mod" + (from ? " hl" : "") }, label + " ", sel, from ? el("small", {}, " " + (from === "ones" ? "1s" : "fails") + " from " + src) : null); };
-  return el("div", { class: "conds" }, shown.length ? shown.map(chip) : el("span", { class: "muted" }, A.conds.length ? "Rules are listed on the step they change." : "No special conditions detected."),
-    otherRules(A, redraw),
-    el("div", { class: "mods" }, step("hit", "Hit"), step("wound", "Wound"), step("save", "Save"), rr("hit", "Hits:"), rr("wound", "Wounds:")),
-    el("div", { class: "muted", style: "font-size:11px" }, "Modifiers to a roll are capped at ±1 when rolled; an unmodified 1 fails and a 6 succeeds."));
-}
 // "Other rules…": the weapon rules not listed, to switch on for this attack (they join the step they change).
 function otherRules(A, redraw) {
   const left = (A.others || []).filter((o) => !A.conds.some((c) => c.id === o.id));
@@ -1784,22 +1752,11 @@ function otherRules(A, redraw) {
   sel.onchange = () => { const o = left.find((x) => x.id === sel.value); if (o) { A.conds.push({ ...o, on: true }); redraw(); } };
   return sel;
 }
-document.head.append(el("style", {}, `.conds{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px}.cond-chip{font-size:12px;padding:4px 8px;border-radius:14px;border:1px solid #4e6878;background:#22343f;color:#cfe3ee}
-.cond-chip.on{background:#1f5a3a;border-color:#5cff8a;color:#eafff0;font-weight:700}.cond-chip.sugg:not(.on){border-style:dashed;color:#9fb6c3}
-.conds .mods{display:flex;flex-wrap:wrap;gap:8px;width:100%;margin-top:4px;font-size:12px}.conds .mod{display:inline-flex;align-items:center;gap:3px}.conds .mod button{padding:2px 7px}
-.conds .mod.hl{color:#ffe080}.conds select.hl{border-color:#ffd45c;box-shadow:0 0 0 1px #ffd45c}.step-rules{margin:2px 0}.die.re{outline:2px solid #ffd45c}.die.was{opacity:.45;text-decoration:line-through}`));
-
 function openAttack(shooterUnit, m, w, v, q, opts = {}) {
   const A = newAttack(shooterUnit, m, w, v, q, opts);
   return openAttackCard(A);
 }
 const attackBack = (A) => (A.opts.melee ? openFightCard(A.attacker) : openShootCard(A.attacker));
-function attackDiceRow(A, key, okFn, critFn, onEdit) {
-  const dice = A[key], re = new Set(A[key + "Re"] || []), first = A[key + "First"];
-  const row = diceRow(dice, okFn, { critFn, fresh: A.lastFresh === key, onEdit });
-  if (re.size && first) row.prepend(el("span", { class: "muted", style: "font-size:11px;align-self:center" }, "re-rolled " + re.size + ": " + [...re].map((i) => first[i]).join(", ") + " →"));
-  return row;
-}
 /* ---------- the attack card: one fixed-height card over the bottom of the board ----------
    One step at a time (hit, wound, save, damage, as the engine lists them). Before a step's roll: the rules for that
    step, each with a switch and a description that opens in place; the target as a sum; the dice count; Roll. After
@@ -1851,7 +1808,7 @@ const ruleFx = (c) => {
 };
 function openAttackCard(A) {
   document.querySelector("dialog.hud")?.close();
-  document.getElementById("attackCard")?.remove(); document.getElementById("splash")?.remove();
+  document.getElementById("attackCard")?.remove();
   const box = el("div", { id: "attackCard" });
   document.getElementById("boardArea")?.append(box);
   A.ui = A.ui || { step: "hit", open: new Set(), more: false, folded: true, pickDrop: null, d6: null };
@@ -1974,143 +1931,6 @@ function openAttackCard(A) {
   draw();
 }
 
-function openAttackPage(A) {
-  const { m, w, v, setup } = A, R = setup.rules;
-  const field = (obj, key, attrs = {}) => { const i = el("input", { type: "number", value: obj[key] ?? "", ...attrs }); i.onchange = () => { obj[key] = i.value === "" ? null : Number(i.value); if (obj === A.over && i.value === "") delete A.over[key]; rebuild(); }; return i; };
-  let rebuild = () => {};
-  const d = sheet((A.opts.melee ? "⚔️ " : "🎯 ") + w.name + " → " + v.name, (b, rb) => {
-    rebuild = rb;
-    const c = attackCalc(A), fresh = A.fresh; A.lastFresh = fresh; A.fresh = null;
-    b.append(el("div", { class: "btns", style: "justify-content:space-between" },
-      el("div", { class: "muted" }, [m.name, "A " + w.A, w.BS != null ? "BS " + w.BS : "WS " + w.WS, "S " + w.S, "AP " + w.AP, "D " + w.D, A.near.distance.toFixed(1) + "″"].join(" · ")),
-      el("span", { class: "btns" }, btn("✨ Splash", () => { setAttackView("splash"); d.close(); openAttackSplash(A); }, { title: "Keep the board in view and roll in an overlay" }),
-        btn("🎬 Cinema", () => { setAttackView("cinema"); d.close(); openAttackCinema(A); }, { title: "Big animated words and dice across the board" }))),
-      el("div", { class: "muted" }, v.name + ": T " + (setup.T ?? "?") + " · Sv " + (setup.Sv ?? "?") + "+" + (setup.invuln ? " · " + setup.invuln + "++" : "") + (setup.ignoreOn ? " · " + E.label("ignoreWounds") + " " + setup.ignoreOn + "+" : "") + (A.vs ? "" : " · no datasheet linked: set the numbers by hand")),
-      conditionsPanel(A, rb, { byStep: true }));
-    // Attacks
-    const atk = el("div", { class: "atk done" }, el("h4", {}, "Attacks", field(A.over, "attacks", { min: 0, placeholder: String(A.attacks ?? "") }),
-      setup.attacksExpr ? btn("Roll " + setup.instances + "×" + setup.attacksExpr, () => { attackRoll(A, "attacks"); rebuild(); }) : null,
-      el("span", { class: "muted" }, setup.instances + " weapon(s)" + (setup.bonus ? " + " + setup.bonus : ""))));
-    if (A.atkRoll) atk.append(diceRow(A.atkRoll, () => true, { fresh: fresh === "attacks" }));
-    b.append(atk);
-    // Hits
-    const hb = el("div", { class: "atk" + (c.nAtk ? "" : " off") });
-    if (R.autoHit) hb.append(el("h4", {}, "Hits: automatic, all " + c.nAtk + " hit"));
-    else {
-      hb.append(el("h4", {}, "Hit on", field(A, "hitOn", { min: 2, max: 6 }), "+", c.eff.hit ? el("span", { class: "muted" }, "(" + (c.eff.hit > 0 ? "+" : "") + Math.max(-1, Math.min(1, c.eff.hit)) + " → " + c.hitNeed + "+)") : null,
-        ...countAdj(A, "attacks", c.nAtk, rebuild), btn(A.hit ? "Re-roll all" : "Roll " + c.nAtk + " dice", () => { attackRoll(A, "hit"); rebuild(); }, { disabled: !c.nAtk }), A.hit ? rerollBtn(A, "hit", rebuild) : null,
-        c.hit ? el("span", { class: "out" }, c.hit.hits + " hits" + (c.hit.extra ? " (" + c.hit.extra + " extra)" : "") + (c.hit.autoWounds ? " · " + c.hit.autoWounds + " auto-wounding" : "")) : null));
-      if (A.hit) hb.append(attackDiceRow(A, "hit", (x) => x !== 1 && (x >= c.critHit || x >= c.hitNeed), (x) => x >= c.critHit, (i, nv) => tapDie(A, "hit", i, nv, rebuild)), rerollHint(A, "hit") || "");
-    }
-    { const sr = stepRules(A, "hit", rebuild); if (sr) hb.append(sr); }
-    hb.append(el("div", { class: "btns" }, el("label", { class: "muted" }, "Hits to wound ", field(A.over, "hits", { min: 0, placeholder: String(c.hit?.toWound ?? 0) })), el("span", { class: "muted" }, "Tap a die to change it.")));
-    b.append(hb);
-    // Wounds
-    const wb = el("div", { class: "atk" + (c.toWound || c.auto ? "" : " off") });
-    wb.append(el("h4", {}, "Wound on", field(A, "woundOn", { min: 2, max: 6 }), "+", el("span", { class: "muted" }, "crit", field(A, "critWoundOn", { min: 2, max: 6 }), "+"),
-      c.eff.wound ? el("span", { class: "muted" }, "(" + (c.eff.wound > 0 ? "+" : "") + Math.max(-1, Math.min(1, c.eff.wound)) + " → " + c.woundNeed + "+)") : null,
-      ...countAdj(A, "hits", c.toWound, rebuild), btn(A.wound ? "Re-roll all" : "Roll " + c.toWound + " dice", () => { attackRoll(A, "wound"); rebuild(); }, { disabled: !c.toWound }), A.wound ? rerollBtn(A, "wound", rebuild) : null,
-      c.wound || c.auto ? el("span", { class: "out" }, c.wounds + " wounds" + (c.dev ? " · " + c.dev + " as mortal wounds" : "")) : null),
-      el("div", { class: "muted" }, "S " + w.S + " vs T " + (setup.T ?? "?") + (c.auto ? " · " + c.auto + " auto-wound (" + E.effectName("critAutoWound") + ")" : "")));
-    if (A.wound) wb.append(attackDiceRow(A, "wound", (x) => x !== 1 && (x >= c.critWound || x >= c.woundNeed), (x) => x >= c.critWound, (i, nv) => tapDie(A, "wound", i, nv, rebuild)), rerollHint(A, "wound") || "");
-    { const sr = stepRules(A, "wound", rebuild); if (sr) wb.append(sr); }
-    wb.append(el("div", { class: "btns" }, el("label", { class: "muted" }, "Wounds to save ", field(A.over, "wounds", { min: 0, placeholder: String(c.wounds) })), c.eff.critMortals || c.dev ? el("label", { class: "muted" }, " As mortal wounds ", field(A.over, "dev", { min: 0, placeholder: String(c.dev) })) : null));
-    b.append(wb);
-    // Saves
-    const sb = el("div", { class: "atk" + (c.wounds ? "" : " off") });
-    sb.append(el("h4", {}, "Save on", field(A, "saveOn", { min: 2, max: 7 }), "+", el("span", { class: "muted" }, setup.saveKind + (c.saveable ? "" : " · no save") + (c.eff.save ? " (" + (c.eff.save > 0 ? "+" : "") + Math.max(-1, Math.min(1, c.eff.save)) + " → " + c.saveNeed + "+)" : "")),
-      ...(c.saveable ? countAdj(A, "wounds", c.wounds, rebuild) : []), c.saveable ? btn(A.save ? "Re-roll all" : "Roll " + c.wounds + " dice", () => { attackRoll(A, "save"); rebuild(); }, { disabled: !c.wounds }) : null, A.save ? rerollBtn(A, "save", rebuild) : null,
-      c.save || !c.saveable ? el("span", { class: "out" }, c.failed + " failed") : null),
-      el("div", { class: "muted" }, "Armour " + (setup.Sv != null ? setup.Sv + "+ with AP " + w.AP : "?") + (setup.invuln ? ", invulnerable " + setup.invuln + "+" : "") + "; the better one is suggested."));
-    { const sr = stepRules(A, "save", rebuild); if (sr) sb.append(sr); }
-    if (A.save) sb.append(attackDiceRow(A, "save", (x) => x !== 1 && x >= c.saveNeed, null, (i, nv) => tapDie(A, "save", i, nv, rebuild)), rerollHint(A, "save") || "");
-    sb.append(el("div", { class: "btns" }, el("label", { class: "muted" }, "Failed saves ", field(A.over, "failed", { min: 0, placeholder: String(c.failed) }))));
-    b.append(sb);
-    // Damage and ignored wounds
-    const db = el("div", { class: "atk" + (c.failed || c.dev ? "" : " off") });
-    const di = el("input", { value: A.damage, style: "width:64px" }); di.onchange = () => { A.damage = di.value.trim() || "1"; A.dmg = null; rebuild(); };
-    db.append(el("h4", {}, "Damage", di, ...countAdj(A, "failed", c.failed, rebuild), E.diceFixed(A.damage) == null ? btn("Roll " + (c.failed + c.dev) + "×" + A.damage, () => { attackRoll(A, "damage"); rebuild(); }, { disabled: !(c.failed + c.dev) }) : null,
-      c.split ? el("span", { class: "out" }, c.total + " damage" + (c.mortal ? " + " + c.mortal + " mortal" : "")) : null));
-    if (A.dmg) db.append(diceRow(A.dmg.flatMap((x) => x.dice), () => true, { fresh: fresh === "damage" }));
-    db.append(el("div", { class: "btns" }, el("label", { class: "muted" }, E.label("ignoreWounds") + " ", field(A, "ignoreOn", { min: 2, max: 6, placeholder: "—" }), "+"),
-      A.ignoreOn && c.split ? btn(A.ignoreRoll ? "Re-roll " + E.label("ignoreWounds") : "Roll " + E.label("ignoreWounds"), () => { attackRoll(A, "ignoreOn"); rebuild(); }) : null));
-    if (A.ignoreRoll) { const all = [...A.ignoreRoll.saves.dice, ...A.ignoreRoll.dev.dice]; db.append(diceRow(all, (x) => x >= A.ignoreOn, { fresh: fresh === "ignoreOn" }), el("div", { class: "muted" }, all.filter((x) => x >= A.ignoreOn).length + " damage ignored")); }
-    b.append(db);
-    b.append(el("div", { class: "btns", style: "margin-top:8px" }, btn("Back", () => attackBack(A)),
-      !c.total && !c.mortal ? btn("Log the attack (no damage)", () => { d.close(); allocateAttack(A); }, { cls: "primary", title: "Record the dice in the game log", disabled: !A.hit && !A.setup.rules?.autoHit && !(A.over.hits != null) })
-        : btn("Choose who takes " + c.total + (c.mortal ? " + " + c.mortal + " mortal" : "") + " ▸", () => { d.close(); allocateAttack(A); }, { cls: "primary" })));
-  });
-  d.classList.add("full");
-}
-
-/* Splash view: the board stays in view; an overlay walks through the attack one step at a time with big numbers
-   ("10 Grunts · 30 attacks", "Hit 3+ · EXTRA HITS 1 · SURE KILL"), the dice, and the result, then hands over to
-   choosing casualties on the board. Same attack object and engine as the page view; "Details" switches to it. */
-document.head.append(el("style", {}, `#splash{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;z-index:9;width:min(96%,560px);max-height:62%;overflow:auto;
-background:linear-gradient(160deg,#1d2f3bf5,#10202af5);border:2px solid #ffd45c;border-radius:16px;padding:10px 12px;color:#fff;box-shadow:0 10px 40px #000a;animation:splashIn .25s ease-out}
-@keyframes splashIn{from{transform:translate(-50%,30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
-#splash .big{font:800 22px system-ui;letter-spacing:.01em}#splash .big .n{color:#ffd45c}#splash .tags{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
-#splash .tag{font:700 12px system-ui;padding:3px 8px;border-radius:12px;background:#1f5a3a;border:1px solid #5cff8a}#splash .tag.off{background:none;border:1px dashed #6d8796;color:#9fb6c3;font-weight:400}
-#splash .step{margin:8px 0 2px;padding-top:6px;border-top:1px solid #ffffff22}#splash .cap{font:700 16px system-ui;color:#cfe3ee}#splash .res{font:800 18px system-ui;color:#5cff8a}
-#splash .dice .die{width:30px;height:30px;font-size:16px}#splash .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}#splash .go{font:800 15px system-ui;padding:8px 14px;background:#226c89;border-color:#9fd3ff}
-#splash .dx{position:sticky;float:right;top:0}`));
-function openAttackSplash(A) {
-  document.querySelector("dialog.hud")?.close();
-  document.getElementById("splash")?.remove();
-  const box = el("div", { id: "splash" });
-  document.getElementById("boardArea")?.append(box);
-  const close = () => box.remove();
-  const draw = () => {
-    const c = attackCalc(A), { m, w, v, setup } = A, R = setup.rules, fresh = A.fresh; A.lastFresh = fresh; A.fresh = null;
-    const mods = (k) => (c.eff[k] ? " (" + (c.eff[k] > 0 ? "+" : "") + Math.max(-1, Math.min(1, c.eff[k])) + ")" : "");
-    const tags = A.conds.filter((x) => x.on || !x.id.startsWith("opt:")).map((x) => el("span", { class: "tag" + (x.on ? "" : " off"), title: (x.summary ? x.summary + "\n" : "") + (x.when && !x.on ? "Check: " + x.when + "\n" : "") + "From " + x.source + " · tap to switch", onclick: () => { x.on = !x.on; draw(); } }, x.label.toUpperCase()));
-    const kids = [
-      el("button", { class: "dx", onclick: close, title: "Close", "aria-label": "Close" }, "✕"),
-      el("div", { class: "big" }, el("span", { class: "n" }, String(A.q.models || A.q.shots || "")), " model" + ((A.q.models || A.q.shots) === 1 ? "" : "s") + " · " + m.name + " · ", el("span", { class: "n" }, String(c.nAtk)), " attacks"),
-      el("div", { class: "cap" }, w.name + " → " + v.name),
-      el("div", { class: "tags" }, el("span", { class: "tag" }, (R.autoHit ? E.effectName("autoHit").toUpperCase() : (w.BS != null ? "BS " : "WS ") + c.hitNeed + "+" + mods("hit"))), ...tags),
-    ];
-    // Attacks (variable)
-    if (setup.attacksExpr && !A.atkRoll) kids.push(el("div", { class: "row" }, btn("🎲 Roll attacks " + setup.instances + "×" + setup.attacksExpr, () => { attackRoll(A, "attacks"); draw(); }, { cls: "go" })));
-    // Hits
-    if (!R.autoHit) {
-      kids.push(el("div", { class: "step" }, el("div", { class: "cap" }, "Hit on " + c.hitNeed + "+" + (c.eff.rerollHit ? " · re-roll " + (c.eff.rerollHit === "ones" ? "1s" : "misses") : ""))));
-      if (!A.hit) kids.push(el("div", { class: "row" }, ...countAdj(A, "attacks", c.nAtk, draw), btn("🎲 Roll " + c.nAtk + " to hit", () => { attackRoll(A, "hit"); draw(); }, { cls: "go", disabled: !c.nAtk })));
-      else kids.push(attackDiceRow(A, "hit", (x) => x !== 1 && (x >= c.critHit || x >= c.hitNeed), (x) => x >= c.critHit, (i, nv) => tapDie(A, "hit", i, nv, draw)), el("div", { class: "row" }, rerollBtn(A, "hit", draw), rerollHint(A, "hit") || ""),
-        el("div", { class: "res" }, c.hit.hits + " hits" + (c.hit.extra ? " · " + c.hit.extra + " extra" : "") + (c.hit.autoWounds ? " · " + c.hit.autoWounds + " auto-wounding" : "")));
-    }
-    // Wounds
-    if (R.autoHit || A.hit) {
-      kids.push(el("div", { class: "step" }, el("div", { class: "cap" }, "S " + w.S + " vs T " + (setup.T ?? "?") + " → wound on " + c.woundNeed + "+" + mods("wound") + (c.eff.rerollWound ? " · re-roll " + (c.eff.rerollWound === "ones" ? "1s" : "fails") : "") + ((A.critWoundOn ?? 6) < 6 ? " · crit " + A.critWoundOn + "+" : ""))));
-      if (!A.wound) kids.push(el("div", { class: "row" }, ...countAdj(A, "hits", c.toWound, draw), btn("🎲 Roll " + c.toWound + " to wound", () => { attackRoll(A, "wound"); draw(); }, { cls: "go", disabled: !c.toWound })));
-      if (A.wound) kids.push(attackDiceRow(A, "wound", (x) => x !== 1 && (x >= c.critWound || x >= c.woundNeed), (x) => x >= c.critWound, (i, nv) => tapDie(A, "wound", i, nv, draw)), el("div", { class: "row" }, rerollBtn(A, "wound", draw), rerollHint(A, "wound") || ""));
-      if (A.wound || c.auto) kids.push(el("div", { class: "res" }, c.wounds + " wounds" + (c.auto ? " (" + c.auto + " auto-wounding)" : "") + (c.dev ? " · " + c.dev + " as mortal wounds" : "")));
-    }
-    // Saves
-    if ((A.wound || c.auto) && c.wounds) {
-      kids.push(el("div", { class: "step" }, el("div", { class: "cap" }, (setup.saveKind === "invulnerable" ? "Invulnerable " + setup.invuln + "+" : "Sv " + (setup.Sv ?? "?") + "+ AP " + w.AP) + " → " + (c.saveable ? c.saveNeed + "+" : "no save") + mods("save"))));
-      if (c.saveable && !A.save) kids.push(el("div", { class: "row" }, ...countAdj(A, "wounds", c.wounds, draw), btn("🎲 Roll " + c.wounds + " saves", () => { attackRoll(A, "save"); draw(); }, { cls: "go" })));
-      if (A.save) kids.push(attackDiceRow(A, "save", (x) => x !== 1 && x >= c.saveNeed, null, (i, nv) => tapDie(A, "save", i, nv, draw)), el("div", { class: "row" }, rerollBtn(A, "save", draw), rerollHint(A, "save") || ""));
-    }
-    // Damage
-    const saved = (R.autoHit || A.hit) && (!c.toWound && !c.auto ? true : (A.wound || c.auto) && (!c.wounds || A.save || !c.saveable));
-    if (saved && (c.failed || c.dev)) {
-      kids.push(el("div", { class: "step" }, el("div", { class: "res", style: "color:#ff8a65" }, c.failed + " failed save" + (c.failed === 1 ? "" : "s") + (c.dev ? " + " + c.dev + " as mortal wounds" : "") + " · D " + A.damage)));
-      if (E.diceFixed(A.damage) == null && !A.dmg) kids.push(el("div", { class: "row" }, btn("🎲 Roll damage", () => { attackRoll(A, "damage"); draw(); }, { cls: "go" })));
-      if (c.split && A.ignoreOn && !A.ignoreRoll) kids.push(el("div", { class: "row" }, btn("🎲 Roll " + E.label("ignoreWounds") + " " + A.ignoreOn + "+", () => { attackRoll(A, "ignoreOn"); draw(); }, { cls: "go" })));
-      if (A.ignoreRoll) { const all = [...A.ignoreRoll.saves.dice, ...A.ignoreRoll.dev.dice]; kids.push(diceRow(all, (x) => x >= A.ignoreOn, { fresh: fresh === "ignoreOn" })); }
-      if (c.split) kids.push(el("div", { class: "big" }, el("span", { class: "n" }, String(c.total)), " damage" + (c.mortal ? " + " + c.mortal + " mortal" : "")),
-        el("div", { class: "row" }, btn("Choose casualties ▸", () => { close(); allocateAttack(A); }, { cls: "go" })));
-    } else if (saved) kids.push(el("div", { class: "step" }, el("div", { class: "res" }, "No damage."), el("div", { class: "row" }, btn("Done", () => { close(); allocateAttack(A); }, { title: "Log the attack and go back" }))));
-    kids.push(el("div", { class: "row", style: "margin-top:8px" }, btn("Details…", () => { setAttackView("page"); close(); openAttackPage(A); }, { title: "The full page: modifiers, re-rolls and every number" }),
-      btn("🎬 Cinema", () => { setAttackView("cinema"); close(); openAttackCinema(A); }),
-      btn("◂ " + (A.opts.melee ? "Fight" : "Shooting"), () => { close(); attackBack(A); }), el("span", { class: "muted", style: "font-size:11px" }, "Tap a die to change it · tap a tag to switch it")));
-    box.replaceChildren(...kids);
-  };
-  draw();
-}
-
-
 /* ---------- cinema: the attack as a broadcast ----------
    No window: huge animated words across the middle of the board, dice tumbling across the screen, shots streaming
    from the attacker to the target, explosions where models fall. Only what the next roll needs is shown. Tap to roll
@@ -2200,48 +2020,6 @@ function cinemaLayer() {
 const shotKind = (w, melee) => (melee ? "melee" : /rocket|missile|launcher|frag|cannon|mortar/i.test(w?.name || "") ? "rocket" : "laser");
 const unitScreen = (u) => boardToScreen(u.x, u.y);
 // Live: one attack, step by step; tap to roll each step.
-async function openAttackCinema(A) {
-  document.querySelector("dialog.hud")?.close(); document.getElementById("splash")?.remove(); document.getElementById("cinema")?.remove();
-  const C = cinemaLayer(), { m, w, v, setup } = A, R = setup.rules;
-  let quit = false;
-  const exit = (to) => { quit = true; C.close(); if (to === "page") { setAttackView("page"); openAttackPage(A); } else if (to === "back") attackBack(A); };
-  C.controls([btn("Details", () => exit("page")), btn("✕", () => exit("back"), { title: "Close" })]);
-  const tags = () => A.conds.filter((x) => x.on).map((x) => x.label.replace(/:.*$/, ""));
-  C.say(m.name, (A.opts.melee ? "⚔ " : "➜ ") + v.name);
-  await C.volley(unitScreen(m), unitScreen(v), A.q.shots || A.q.models || 1, shotKind(w, A.opts.melee)); if (quit) return;
-  let c = attackCalc(A);
-  if (setup.attacksExpr && !A.atkRoll) { C.say(setup.instances + " × " + setup.attacksExpr, "Attacks"); await C.tap("Tap to roll attacks"); if (quit) return; attackRoll(A, "attacks"); await C.dice(A.atkRoll, () => true); c = attackCalc(A); }
-  if (!R.autoHit) {
-    C.clearDice(); C.say(c.nAtk + " attacks", "Hit on " + c.hitNeed + "+", tags());
-    await C.tap("Tap to roll " + c.nAtk + " dice"); if (quit) return;
-    attackRoll(A, "hit"); c = attackCalc(A);
-    await C.dice(A.hit, (x) => x !== 1 && (x >= c.critHit || x >= c.hitNeed), (x) => x >= c.critHit);
-    C.result(c.hit.hits + " hits" + (c.hit.extra ? " +" + c.hit.extra : "") + (c.hit.autoWounds ? " · " + c.hit.autoWounds + " auto-wounding" : ""), !c.hit.hits);
-    await C.wait(900); if (quit) return;
-  }
-  if (c.toWound) {
-    C.clearDice(); C.say("S" + w.S + " vs T" + (setup.T ?? "?"), "Wound on " + c.woundNeed + "+");
-    await C.tap("Tap to roll " + c.toWound + " dice"); if (quit) return;
-    attackRoll(A, "wound"); c = attackCalc(A);
-    await C.dice(A.wound, (x) => x !== 1 && (x >= c.critWound || x >= c.woundNeed), (x) => x >= c.critWound);
-  }
-  C.result(c.wounds + " wounds" + (c.dev ? " · " + c.dev + " as mortal wounds" : ""), !c.wounds && !c.dev); await C.wait(900); if (quit) return;
-  if (c.wounds && c.saveable) {
-    C.clearDice(); C.say(v.name + " save", (setup.saveKind === "invulnerable" ? "Invulnerable " : "") + c.saveNeed + "+");
-    await C.tap("Tap to roll " + c.wounds + " saves"); if (quit) return;
-    attackRoll(A, "save"); c = attackCalc(A);
-    await C.dice(A.save, (x) => x !== 1 && x >= c.saveNeed);
-    C.result(c.failed + " failed", c.failed > 0 ? false : true); await C.wait(900); if (quit) return;
-  }
-  if (c.failed + c.dev && E.diceFixed(A.damage) == null) { C.clearDice(); C.say("Damage", "D" + A.damage.replace(/^D/i, "")); await C.tap("Tap to roll damage"); if (quit) return; attackRoll(A, "damage"); c = attackCalc(A); await C.dice(A.dmg.flatMap((x) => x.dice), () => true); }
-  if ((c.failed + c.dev) && A.ignoreOn) { C.clearDice(); C.say(E.label("ignoreWounds"), A.ignoreOn + "+"); await C.tap("Tap to roll"); if (quit) return; attackRoll(A, "ignoreOn"); c = attackCalc(A); await C.dice([...A.ignoreRoll.saves.dice, ...A.ignoreRoll.dev.dice], (x) => x >= A.ignoreOn); }
-  C.clearDice();
-  if (!c.total && !c.mortal) { C.say("No damage", v.name + " holds"); await C.tap("Tap to finish"); if (!quit) { quit = true; C.close(); allocateAttack(A); } return; }
-  C.say(c.total + c.mortal + " damage", v.name);
-  await C.tap("Tap to choose casualties"); if (quit) return;
-  C.close(); A.cinema = true; allocateAttack(A);
-}
-// After casualties are chosen: explosions on the slain, then back to the card.
 async function cinemaFinale(points, slain, wiped, done) {
   const C = cinemaLayer();
   C.controls([btn("✕", () => { C.close(); done(); })]);
