@@ -499,6 +499,17 @@ export function ruleCondition(text, ctx = {}) {
     const want = m[1].split(/ (?:or|and) /).map((x) => x.trim().toUpperCase()), have = (ctx.targetKeywords || []).map((x) => String(x).toUpperCase());
     if (have.length) { if (!want.some((k) => have.includes(k))) return no; cut(m[0]); } else open.push("the target is " + want.join(" or "));
   }
+  // The units the rule is for, when it names them by keyword ("FLYER and SKIFFS units get ..."): the attacker must have
+  // one of them. A word before the keywords ("enraged FLYER") is a state the engine can't check, left to the player.
+  if (ctx.attackerKeywords) for (const s of t.matchAll(/\b(?:([a-z]+(?:-[a-z]+)*) )?((?:[A-Z][A-Z-]+ )*[A-Z][A-Z-]+(?: (?:and|or) (?:[A-Z][A-Z-]+ )*[A-Z][A-Z-]+)*) (?:units? |models? )?(?:get|gets|have|has|can|add|adds)\b/g)) {
+    const before = t.slice(0, s.index) + (s[1] ? s[1] + " " : "");
+    if (/\b(?:targets?|targeting|against|attacking|by|from|of)\s+(?:(?:an?|one|the)\s+)?$/i.test(before)) continue;
+    const want = s[2].split(/ (?:and|or) /).map(upper), have = (ctx.attackerKeywords || []).map((x) => String(x).toUpperCase());
+    if (have.length) { if (!want.some((k) => have.includes(k) || k.split(" ").every((x) => have.includes(x)))) return no; }
+    else open.push("the unit is " + want.join(" or "));
+    if (s[1] && !/^(?:friendly|enemy|your|the|all|each|other|any|an?|one|and|or)$/i.test(s[1])) open.push("it is " + s[1] + " " + s[2]);
+    break;
+  }
   const eff = (label) => (ctx.attacker?.effects || []).some((e) => String(e.label).toLowerCase() === label);
   for (const [re, label] of [[/\b(?:if|while) this unit (?:remained stationary|did not move)[^,.]*/i, "remained stationary"], [/\b(?:if|while) this unit (?:advanced)[^,.]*/i, "advanced"], [/\b(?:if|while|on a turn in which) this unit (?:made a charge move|charged)[^,.]*/i, "charged"]])
     if ((m = t.match(re)) && eff(label)) cut(m[0]);
@@ -580,10 +591,11 @@ export function attackConditions(ctx = {}) {
     if (!c.ok) continue;
     add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " — if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
   } };
-  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null });
-  for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading });
-  fromText(ctx.attackerRules, "attacker", "army");
-  fromText(ctx.stratagems, "attacker", "stratagem", { used: true });
+  const attackerKeywords = [...(attackerSheet?.keywords || attacker.keywords || []), ...(attackerSheet?.faction_keywords || []), attackerSheet?.name].filter(Boolean).map((x) => upper(x));
+  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null, attackerKeywords });
+  for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading, attackerKeywords });
+  fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
+  fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
   return out;
 }

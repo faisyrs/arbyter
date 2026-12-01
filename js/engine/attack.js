@@ -140,3 +140,10 @@ export function rerollIndexes(rolls, o = {}) {
   return rolls.map((d, i) => [d, i]).filter(([d]) => (o.mode === "ones" ? d === 1 : o.mode === "fails" ? d === 1 || (d < 6 && d + mod < o.target) : false)).map(([, i]) => i);
 }
 
+/** Re-roll one chosen die (a re-roll the player chooses): {dice, first, re} → the same with die i set to value. `first` keeps
+ *  the dice as first rolled; `re` lists the re-rolled indexes. A die is re-rolled at most once: null when i already was. */
+export function rerollDie({ dice, first, re }, i, value) {
+  if ((re || []).includes(i)) return null;
+  const d = dice.slice(); d[i] = value;
+  return { dice: d, first: first ? first.slice() : dice.slice(), re: [...(re || []), i] };
+}

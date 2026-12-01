@@ -147,7 +147,7 @@ function attackText(e, nm) {
     parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
   } else if (e.attacks != null) parts.push(e.attacks + " attacks");
   if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
-  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves) + " = " + (e.failed ?? 0) + " failed");
+  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe) + " = " + (e.failed ?? 0) + " failed");
   else if (e.failed) parts.push("no save, " + e.failed + " failed");
   if (e.dmgDice?.length) parts.push("damage " + rolled(e.dmgDice));
   if (e.ignoreDice?.length) parts.push(label("ignoreWounds") + " " + e.ignoreOn + "+ " + rolled(e.ignoreDice));

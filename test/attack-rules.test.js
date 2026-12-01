@@ -97,3 +97,47 @@ test("entryText: plain dice and nerve tests", () => {
   assert.equal(E.entryText({ kind: "dice", dice: [1, 4, 6], need: 4 }, feed), "Dice: 3 rolled, 4+ [1, 4, 6] = 2 successes");
   assert.equal(E.entryText({ kind: "nerve", name: "Grunts", dice: [2, 3], ld: 7, passed: false }, feed), "Grunts nerve test 2 + 3 = 5 vs Ld 7+: shaken");
 });
+
+/* ---------- rules for units named by keyword ---------- */
+const army = [{ name: "Sky Rule", summary: "FLYER units don't count towards the reserves limit; enraged FLYER and SKIFFS get +1 to hit with ranged attacks." }];
+const plain = [{ name: "Plain Rule", summary: "FLYER and SKIFFS units get +1 to hit with ranged attacks." }];
+const cond = (rules, attackerKeywords) => E.attackConditions({ weapon: { name: "Gun", A: 1 }, attacker: { side: "p1", name: "A" }, target: { side: "p2" }, attackerSheet: { keywords: attackerKeywords, abilities: [] }, melee: false, attackerRules: rules });
+
+test("a rule for named keywords leaves out an attacker that has none of them", () => {
+  assert.deepEqual(cond(plain, ["INFANTRY"]).map((c) => c.label), []);
+  assert.deepEqual(cond(army, ["VEHICLE", "WAGON"]).map((c) => c.label), []);
+});
+
+test("a rule for named keywords applies to an attacker with one of them", () => {
+  const c = cond(plain, ["VEHICLE", "SKIFFS"]);
+  assert.equal(c.length, 1);
+  assert.equal(c[0].on, true);
+});
+
+test("a state the rule asks for (a word before the keyword) is left to the player to check", () => {
+  const c = cond(army, ["FLYER"]);
+  assert.equal(c.length, 1);
+  assert.equal(c[0].on, false);
+  assert.match(c[0].when, /enraged/);
+});
+
+test("a rule whose keywords name the target is not read as naming the attacker", () => {
+  const r = [{ name: "Hunter", summary: "Attacks by this unit that target a MONSTER or VEHICLE unit get +1 to hit." }];
+  const c = cond(r, ["INFANTRY"]);
+  assert.equal(c.length, 1);
+  assert.match(c[0].when, /target is MONSTER or VEHICLE/);
+});
+
+/* ---------- re-rolling chosen dice ---------- */
+test("rerollDie re-rolls one chosen die, keeps the first roll, and refuses a die already re-rolled", () => {
+  let r = E.rerollDie({ dice: [1, 4, 2], first: null, re: [] }, 2, 6);
+  assert.deepEqual(r, { dice: [1, 4, 6], first: [1, 4, 2], re: [2] });
+  r = E.rerollDie(r, 0, 5);
+  assert.deepEqual(r, { dice: [5, 4, 6], first: [1, 4, 2], re: [2, 0] });
+  assert.equal(E.rerollDie(r, 2, 3), null, "a die is re-rolled at most once");
+});
+
+test("the attack log shows re-rolled saves as before → after", () => {
+  const line = E.entryText({ kind: "attack", attacker: 1, target: 2, weapon: "Gun", attacks: 1, hits: [5], hitCount: 1, wounds: [5], woundCount: 1, saves: [2], saveRe: [[0, 1]], saveOn: 3, saveNeed: 3, failed: 1, damage: [1] }, { units: [] });
+  assert.match(line, /save 3\+ \[1→2\]/);
+});

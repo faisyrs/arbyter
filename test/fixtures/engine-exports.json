@@ -147,6 +147,7 @@
  "removeModelsById",
  "removeSlain",
  "replayBookmarks",
+ "rerollDie",
  "rerollIndexes",
  "resetOrigin",
  "restoreUnit",

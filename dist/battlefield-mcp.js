@@ -237,7 +237,7 @@ function attackText(e, nm) {
     parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
   } else if (e.attacks != null) parts.push(e.attacks + " attacks");
   if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
-  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves) + " = " + (e.failed ?? 0) + " failed");
+  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe) + " = " + (e.failed ?? 0) + " failed");
   else if (e.failed) parts.push("no save, " + e.failed + " failed");
   if (e.dmgDice?.length) parts.push("damage " + rolled(e.dmgDice));
   if (e.ignoreDice?.length) parts.push(label("ignoreWounds") + " " + e.ignoreOn + "+ " + rolled(e.ignoreDice));
@@ -796,6 +796,16 @@ function ruleCondition(text, ctx = {}) {
       cut(m[0]);
     } else open.push("the target is " + want.join(" or "));
   }
+  if (ctx.attackerKeywords) for (const s of t.matchAll(/\b(?:([a-z]+(?:-[a-z]+)*) )?((?:[A-Z][A-Z-]+ )*[A-Z][A-Z-]+(?: (?:and|or) (?:[A-Z][A-Z-]+ )*[A-Z][A-Z-]+)*) (?:units? |models? )?(?:get|gets|have|has|can|add|adds)\b/g)) {
+    const before = t.slice(0, s.index) + (s[1] ? s[1] + " " : "");
+    if (/\b(?:targets?|targeting|against|attacking|by|from|of)\s+(?:(?:an?|one|the)\s+)?$/i.test(before)) continue;
+    const want = s[2].split(/ (?:and|or) /).map(upper), have = (ctx.attackerKeywords || []).map((x) => String(x).toUpperCase());
+    if (have.length) {
+      if (!want.some((k) => have.includes(k) || k.split(" ").every((x) => have.includes(x)))) return no;
+    } else open.push("the unit is " + want.join(" or "));
+    if (s[1] && !/^(?:friendly|enemy|your|the|all|each|other|any|an?|one|and|or)$/i.test(s[1])) open.push("it is " + s[1] + " " + s[2]);
+    break;
+  }
   const eff = (label2) => (ctx.attacker?.effects || []).some((e) => String(e.label).toLowerCase() === label2);
   for (const [re, label2] of [[/\b(?:if|while) this unit (?:remained stationary|did not move)[^,.]*/i, "remained stationary"], [/\b(?:if|while) this unit (?:advanced)[^,.]*/i, "advanced"], [/\b(?:if|while|on a turn in which) this unit (?:made a charge move|charged)[^,.]*/i, "charged"]])
     if ((m = t.match(re)) && eff(label2)) cut(m[0]);
@@ -881,10 +891,11 @@ function attackConditions(ctx = {}) {
       add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " \u2014 if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
     }
   };
-  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null });
-  for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading });
-  fromText(ctx.attackerRules, "attacker", "army");
-  fromText(ctx.stratagems, "attacker", "stratagem", { used: true });
+  const attackerKeywords = [...attackerSheet?.keywords || attacker.keywords || [], ...attackerSheet?.faction_keywords || [], attackerSheet?.name].filter(Boolean).map((x) => upper(x));
+  fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null, attackerKeywords });
+  for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading, attackerKeywords });
+  fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
+  fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
   return out;
 }
