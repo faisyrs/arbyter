@@ -825,9 +825,7 @@ function updatePhaseBar() {
   if (dep.active) {
     if (dep.next !== lastDeployNext) { if (lastDeployNext !== undefined && dep.next) toast(SIDE_NAME[dep.next] + " to place a unit" + (dep.remaining[E.otherSide(dep.next)].length ? "" : " (the other army is done)")); lastDeployNext = dep.next; }
     if (dep.done) kids.push(el("span", { class: "muted", style: "align-self:center" }, "All units placed."), el("span", { class: "nav" }, btn("Roll for first turn ▸", startBattle, { cls: "next" })));
-    else kids.push(btn("Place " + SIDE_SHORT[dep.next] + " unit", () => openDeployPick(dep.next), { cls: "on" }),
-      el("span", { class: "muted", style: "align-self:center;font-size:12px" }, dep.remaining.p1.length + dep.remaining.p2.length + " left"),
-      el("span", { class: "nav" }, btn("Deployment", openDeployment)));
+    else kids.push(el("span", { class: "muted", style: "align-self:center;font-size:12px" }, SIDE_NAME[dep.next] + " to place · " + (dep.remaining.p1.length + dep.remaining.p2.length) + " left · Deploy (top)"));
     phaseBar.replaceChildren(...kids);
     return;
   }
@@ -2848,21 +2846,6 @@ function unembarkUnit(u) {
   act({ type: "declare", unit: u.id, status: "undeployed" });
   commit("save", u.name + " taken out of its transport");
 }
-function openDeployPick(side) {
-  // The same picker as the Deployment sheet (bases in formation or a list), for the player whose turn it is to place.
-  sheet("Place a " + SIDE_NAME[side] + " unit", (b, rb) => {
-    const st = gs(), dep = E.deploymentStatus(st);
-    const left = dep.remaining[side].map((id) => st.units.find((u) => u.id === id)).filter(Boolean);
-    if (!left.length) b.append(el("p", { class: "muted" }, "No units left to place."));
-    const transports = E.deployTransports(st, side);
-    const embarkBtn = (u) => { const rides = transports.filter((t) => t.id !== u.id); return rides.length ? btn("Embarked", () => pickTransport(u, rides), { title: "Declare this unit embarked in a transport: it isn't placed itself" }) : null; };
-    b.append(...unitPicker([{ label: "", units: left, primary: placeUnit, primaryLabel: "Place",
-      note: (u) => (E.placementCost(u) > 1 ? " · TITANIC (2 placements)" : ""),
-      actions: (u) => [btn("Place", () => placeUnit(u), { cls: "primary" }),
-        btn("Reserves", () => { reserveUnit(u); rb(); }, { title: "Reserves / " + E.label("dropIn").toLowerCase() + ": doesn't use a placement" }), embarkBtn(u)] }], rb));
-    b.append(el("p", { class: "muted" }, "Tap Place (or the unit), tap the board inside your deployment zone, drag and rotate, then Accept. Attached leaders and embarked units come with their unit."));
-  });
-}
 function startBattle() {
   let roll = null;
   const d = sheet("First turn", (b, rb) => {
@@ -2965,8 +2948,14 @@ $("placementConfirm").addEventListener("click", () => {
   new MutationObserver(() => { mBtn.textContent = modelMode ? "Models ✓" : "Models"; }).observe($("modeChip"), { childList: true, characterData: true, subtree: true });
 }
 
-const legacyDeploy = $("topDeploy").onclick;
-$("topDeploy").onclick = () => { const st = gs(), dep = E.deploymentStatus(st); if (dep.active || dep.pending) openDeployment(); else legacyDeploy?.(); };
+/* One Deploy button (top bar): it shows until the battle starts and opens the Deployment sheet (roll-off, placing,
+   reserves, embarking). Once the battle is on, units arrive from reserves or disembark from the army list (Units). */
+$("topDeploy").onclick = () => openDeployment();
+function syncDeployButton() {
+  const st = gs(), b = $("topDeploy");
+  if (b) b.hidden = !!(st.turn?.started || st.setup?.deployed);
+}
+setInterval(syncDeployButton, 1000); syncDeployButton();
 
 /* ---------- games: one place for sign-in, the current game, new games, saved games and file transfer ---------- */
 const ago = (t) => { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : new Date(t).toLocaleDateString(); };
@@ -3210,6 +3199,17 @@ function centerOn(u) {
   view.ox = r.width / 2 - u.x * S * sc; view.oy = r.height / 2 - u.y * S * sc;
 }
 let unitQ = "";
+/* Once the battle is on, a unit arrives from reserves (walking on, or by the content's arrival rules) or disembarks,
+   from the army list: the unit is selected and placed on the board like any placement. */
+function arrivalButtons(u) {
+  const st = gs();
+  if (!(st.turn?.started || st.setup?.deployed)) return [];
+  const go = (action) => () => { selected = u.id; document.querySelector("dialog.hud")?.close(); render(); startPlacement(action); };
+  if (u.locationState === "reserves") return [btn("Walk on", go("deploy reserves"), { cls: "primary", title: "Arrive from reserves along a battlefield edge" }),
+    btn(E.label("dropIn"), go("drop in")), btn(E.label("quickArrival"), go("quick arrival"))];
+  if (u.locationState === "embarked") return [btn("Disembark", go("disembark"), { cls: "primary" })];
+  return [];
+}
 function openUnits() {
   sheet("Units", (b, rebuild) => {
     const q = el("input", { type: "search", placeholder: "Find a unit…", value: unitQ, style: "width:100%;margin-bottom:6px" });
@@ -3225,7 +3225,7 @@ function openUnits() {
       b.append(...unitPicker(Object.entries(WHERE).map(([state, label]) => ({
         label, units: mine.filter((u) => (u.locationState ?? "deployed") === state), primary: choose, mark: true,
         note: (u) => state === "embarked" ? " · in " + (units.find((v) => v.id === u.transportId)?.name || "a transport") : "",
-        actions: (u) => E.attachedUnits(st, u).map((v) => btn(v.name, () => choose(v), { title: "Open this leader's card" })),
+        actions: (u) => [...arrivalButtons(u), ...E.attachedUnits(st, u).map((v) => btn(v.name, () => choose(v), { title: "Open this leader's card" }))],
       })), rebuild));
     }
     if (!units.length) b.append(el("p", { class: "muted" }, "No units yet: import the army lists (Army)."));
