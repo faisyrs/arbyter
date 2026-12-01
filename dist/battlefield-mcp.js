@@ -892,7 +892,7 @@ var EFFECT_TEXT = {
   chars: charsText
 };
 var effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
-var conditionStep = (e = {}) => e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
+var conditionStep = (e = {}) => e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
 function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label2, source, on, effect, x = {}) => {
@@ -901,6 +901,7 @@ function attackConditions(ctx = {}) {
   const tk = [...targetSheet?.keywords || target.keywords || [], ...targetSheet?.faction_keywords || []];
   const r = weaponRules(w || {}, tk), wn = w?.name || "weapon";
   const weaponAdd = (id, value, on, effect, x = {}) => add(id, effectName(id, value), wn, on, effect, { kind: "weapon", summary: EFFECTS[id](value), ...x });
+  if (r.autoHit) weaponAdd("autoHit", true, true, { autoHit: true });
   if (ctx.cover && !melee && !r.ignoreCover) add("cover", label("cover"), target.name || "target", true, { hitOn: 1 }, { kind: "core", summary: "The target is in cover: one worse to hit." });
   if (r.critExtraHits) weaponAdd("critExtraHits", r.critExtraHits, true, { critExtraHits: r.critExtraHits });
   if (r.critAutoWound) weaponAdd("critAutoWound", true, true, { critAutoWound: true });
@@ -962,6 +963,7 @@ function attackConditions(ctx = {}) {
   fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
+  if (r.autoHit) return out.filter((c) => c.step !== "hit" || c.effect?.autoHit || c.effect?.chars?.A && !Object.keys(c.effect).some((k) => k !== "chars"));
   return out;
 }
 

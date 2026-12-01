@@ -1675,7 +1675,7 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
   const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange, cover: setup.cover });
   // Weapon rules the player can switch on: the common ones listed (off) on their steps, the rest under "Other rules".
   const tk = [...(vs?.keywords || v.keywords || []), ...(vs?.faction_keywords || [])];
-  const options = E.weaponOptions({ melee: !!opts.melee, targetKeywords: tk, have: conds });
+  const options = E.weaponOptions({ melee: !!opts.melee, autoHit: !!setup.rules?.autoHit, targetKeywords: tk, have: conds });
   conds.push(...options.likely);
   return { attacker, m, w, v, q, opts, setup, near, conds, vs, others: options.others,
     set: {}, adj: {}, drop: {},
@@ -1804,6 +1804,7 @@ const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "U
 const COUNTER_OVER = { hit: { decided: "autoWounds", toRoll: "woundRolls" }, wound: { decided: "dev", toRoll: "saveRolls" }, save: { decided: "unsaved" } };
 const ruleFx = (c) => {
   const e = c.effect || {}, sg = (v) => (v > 0 ? "+" : "") + v, out = [];
+  if (e.autoHit) out.push("auto hits");
   if (e.snapShot) out.push("6s only");
   if (e.hitOn) out.push("−" + e.hitOn + " BS");
   if (e.hit) out.push(sg(e.hit) + " hit"); if (e.wound) out.push(sg(e.wound) + " wound"); if (e.save) out.push(sg(e.save) + " save");
@@ -1850,7 +1851,8 @@ function openAttackCard(A) {
   const snapOn = () => A.conds.some((x) => x.on && x.effect?.snapShot);
   const snapped = (x) => x.step === "hit" && !x.effect?.snapShot && ["critExtraHits", "critAutoWound", "critHit", "rerollHit"].some((k) => x.effect?.[k]) && snapOn();
   const isOn = (x) => x.on && (!snapped(x) || !!x.force);
-  const flip = (x) => { if (snapped(x)) { if (isOn(x)) x.force = false; else { x.on = true; x.force = true; } } else x.on = !x.on; draw(); };
+  const flip = (x) => { if (x.effect?.autoHit) return; // the weapon's own keyword: always applies
+    if (snapped(x)) { if (isOn(x)) x.force = false; else { x.on = true; x.force = true; } } else x.on = !x.on; draw(); };
   const rulesBox = (key) => {
     const cs = A.conds.filter((x) => x.step === key), ui = A.ui;
     const shown = ui.more ? cs : cs.slice(0, 5), rest = cs.length - shown.length;
@@ -1885,7 +1887,7 @@ function openAttackCard(A) {
       : key === "wound" ? (st.char ? [charSum(st.char), " v T " + (A.setup.T ?? "?")] : "S" + (A.w.S ?? "?") + " v T" + (A.setup.T ?? "?"))
       : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
-    if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically");
+    if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically" + (st.rolled ? " · " + st.toRoll.n + " hits" : ""));
     const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";
     return el("div", { class: "ac-line" }, after ? "Need" : base,
       after ? null : st.parts.map((p) => el("span", { title: p.label }, (p.delta > 0 ? "+" : "−") + Math.abs(p.delta))),
@@ -1944,8 +1946,9 @@ function openAttackCard(A) {
     }
     out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? rowsFor(key, st) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
     const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1], ns = c.steps[nk];
-    const go = () => { ui.step = nk; ui.folded = true; ui.more = false; if (nk !== "damage" && ns.count && !(Array.isArray(A[nk]) && A[nk].length) && !(nk === "save" && ns.need >= 7)) attackRoll(A, nk); draw(); };
-    const label = nk === "damage" ? "Damage ▸" : ns.count && !(nk === "save" && ns.need >= 7) && !(Array.isArray(A[nk]) && A[nk].length) ? "Roll " + ns.count + (nk === "wound" ? " to wound" : " saves") + " ▸" : STEP_LABEL[nk] + " ▸";
+    const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
+    const go = () => { ui.step = nk; ui.folded = true; ui.more = false; if (!auto && nk !== "damage" && ns.count && !(Array.isArray(A[nk]) && A[nk].length) && !(nk === "save" && ns.need >= 7)) attackRoll(A, nk); draw(); };
+    const label = auto ? (st.rolled ? st.toRoll.n + " hit" + (st.toRoll.n === 1 ? "" : "s") : "Hits") + " ▸" : nk === "damage" ? "Damage ▸" : ns.count && !(nk === "save" && ns.need >= 7) && !(Array.isArray(A[nk]) && A[nk].length) ? "Roll " + ns.count + (nk === "wound" ? " to wound" : " saves") + " ▸" : STEP_LABEL[nk] + " ▸";
     out.push(el("button", { class: "ac-next", disabled: !st.rolled, onclick: go }, label));
     return out;
   };

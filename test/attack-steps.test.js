@@ -206,3 +206,8 @@ test("a typed unsaved count still gets the Damage changes", () => {
 test("AP written as 1 or with a true minus sign is still AP -1", () => {
   for (const AP of ["1", "−1", "-1"]) assert.equal(E.attackSteps(base({ weapon: wpn({ AP }), target: { T: 4, Sv: 3, invuln: null } })).save.need, 4, AP);
 });
+test("the app hides hit-roll rules for a weapon that hits automatically, and its next button carries the hits on", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /weaponOptions\(\{ melee: !!opts\.melee, autoHit: /);
+  assert.match(src, /const label = auto \? \(st\.rolled \? st\.toRoll\.n \+ " hit"/);
+});

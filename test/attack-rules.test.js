@@ -257,3 +257,16 @@ test("a Damage change for attacks against a unit applies to attacks on it, never
   const vs = E.attackConditions({ weapon: { name: "W" }, attacker: {}, target: { name: "T" }, targetSheet: { abilities: [guard] } }).find((x) => x.source === "Rule F");
   assert.deepEqual([vs.on, vs.step, vs.effect.chars], [true, "damage", { D: [{ op: "sub", v: 1 }] }]);
 });
+
+/* ---------- a weapon that hits automatically ---------- */
+test("a weapon that hits automatically shows that rule on the hit step, and no rule that acts on a hit roll", () => {
+  E.setVocabulary({ keywords: { "SPRAY": { effect: "autoHit" }, "SURE KILL": { effect: "critAutoWound" } } });
+  try {
+    const rules = [{ name: "Rule H", summary: "Ranged attacks get +1 to hit." }, { name: "Rule A", summary: "Its attacks get +1 Attacks." }, { name: "Rule S", summary: "Its weapons have +1 Strength." }];
+    const c = E.attackConditions({ weapon: { name: "Spray Gun", kw: ["SPRAY", "SURE KILL"] }, attacker: {}, target: {}, cover: true, attackerRules: rules });
+    assert.deepEqual(c.filter((x) => x.step === "hit").map((x) => [x.id, x.label, x.on]), [["autoHit", "Spray", true], ["text:Rule A:chars", "Rule A: +1 A", true]]);
+    assert.ok(c.some((x) => x.source === "Rule S"));
+    const o = E.weaponOptions({ melee: false, autoHit: true, have: c });
+    assert.deepEqual([...o.likely, ...o.others].filter((x) => x.step === "hit"), []);
+  } finally { E.setVocabulary(null); }
+});

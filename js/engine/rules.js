@@ -581,7 +581,7 @@ const EFFECT_TEXT = { hit: (v) => (v > 0 ? "+" : "") + v + " to hit", wound: (v)
   hitOn: (v) => "−" + v + " BS", snapShot: () => EFFECTS.snapShot(), chars: charsText };
 const effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 /** The step a condition changes: hit, wound, save or damage. */
-export const conditionStep = (e = {}) => (e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit"
+export const conditionStep = (e = {}) => (e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit"
   : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null);
 
 /* Conditions on one attack: every rule that changes it, each {id, label, source, summary, kind, step, on, when, effect}.
@@ -597,6 +597,7 @@ export function attackConditions(ctx = {}) {
   const tk = [...(targetSheet?.keywords || target.keywords || []), ...(targetSheet?.faction_keywords || [])];
   const r = weaponRules(w || {}, tk), wn = w?.name || "weapon";
   const weaponAdd = (id, value, on, effect, x = {}) => add(id, effectName(id, value), wn, on, effect, { kind: "weapon", summary: EFFECTS[id](value), ...x });
+  if (r.autoHit) weaponAdd("autoHit", true, true, { autoHit: true });
   if (ctx.cover && !melee && !r.ignoreCover) add("cover", label("cover"), target.name || "target", true, { hitOn: 1 }, { kind: "core", summary: "The target is in cover: one worse to hit." });
   if (r.critExtraHits) weaponAdd("critExtraHits", r.critExtraHits, true, { critExtraHits: r.critExtraHits });
   if (r.critAutoWound) weaponAdd("critAutoWound", true, true, { critAutoWound: true });
@@ -656,6 +657,8 @@ export function attackConditions(ctx = {}) {
   fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
+  // A weapon that hits automatically makes no hit roll: only its own rule and changes to the attack count stay on the hit step.
+  if (r.autoHit) return out.filter((c) => c.step !== "hit" || c.effect?.autoHit || (c.effect?.chars?.A && !Object.keys(c.effect).some((k) => k !== "chars")));
   return out;
 }
 /* Weapon rules the player can switch on for one attack (a stratagem or an ability may grant them): `likely` are the
@@ -665,7 +668,7 @@ const OPTION_EFFECT = { critAutoWound: () => ({ critAutoWound: true }), critExtr
   woundReroll: () => ({ rerollWound: "fails" }), stationaryHit: () => ({ hit: 1 }), chargeWound: () => ({ wound: 1 }), ignoreCover: () => ({}), snapShot: () => ({ snapShot: true }),
   critWoundsVs: (v) => ({ critWound: v.on }) };
 const OPTION_STEP = { ignoreCover: "hit", critWoundsVs: "wound" };
-export function weaponOptions({ melee, targetKeywords = [], have = [] } = {}) {
+export function weaponOptions({ melee, autoHit = false, targetKeywords = [], have = [] } = {}) {
   const had = new Set(have.map((c) => String(c.id).split(":")[0]));
   const opt = (id, value, key) => ({ id: "opt:" + id + (key ? ":" + key : ""), label: effectName(id, value), source: "added", on: false, effect: OPTION_EFFECT[id](value),
     step: OPTION_STEP[id] ?? conditionStep(OPTION_EFFECT[id](value)), summary: EFFECTS[id](value), kind: "weapon", when: null });
@@ -673,7 +676,9 @@ export function weaponOptions({ melee, targetKeywords = [], have = [] } = {}) {
     .filter(([id]) => !had.has(id)).map(([id, v]) => opt(id, v));
   const others = [opt("critExtraHits", "2", "2"), ...(melee ? [] : [opt("chargeWound", true), opt("snapShot", true)]),
     ...[...new Set(targetKeywords.map((k) => String(k).toUpperCase()))].map((k) => opt("critWoundsVs", { keyword: k, on: 4 }, k))];
-  return { likely, others };
+  // No hit roll, no hit-roll rules to offer.
+  const rolled = (x) => !autoHit || x.step !== "hit";
+  return { likely: likely.filter(rolled), others: others.filter(rolled) };
 }
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
