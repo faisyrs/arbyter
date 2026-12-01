@@ -1,6 +1,6 @@
 // supabase/functions/battlefield-mcp/server.ts
 
-// supabase/functions/battlefield-mcp/ruleset.js
+// js/ruleset.js
 var RULESET = Object.freeze({
   phases: Object.freeze(["command", "movement", "shooting", "charge", "fight"]),
   rounds: 5,
@@ -57,7 +57,7 @@ var EFFECTS = Object.freeze({
   deathBlast: (v) => "may explode when destroyed (" + v + ")"
 });
 
-// supabase/functions/battlefield-mcp/engine.js
+// js/engine.js
 var APP_NAME = "Grim Dark Battles";
 var ENGINE_VERSION = 2;
 var VOCAB = null;

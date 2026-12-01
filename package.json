@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:mcp": "cp js/engine.js js/ruleset.js supabase/functions/battlefield-mcp/ && esbuild supabase/functions/battlefield-mcp/server.ts --bundle --format=esm --platform=neutral --external:jsr:* --outfile=dist/battlefield-mcp.js && sed -i '/^import \"jsr:/d' dist/battlefield-mcp.js",
+    "build:mcp": "esbuild supabase/functions/battlefield-mcp/server.ts --bundle --format=esm --platform=neutral --external:jsr:* --outfile=dist/battlefield-mcp.js && sed -i '/^import \"jsr:/d' dist/battlefield-mcp.js",
     "test": "node --input-type=module --check < js/hud.js && npm run build:mcp && node --test test/*.test.js",
     "pin:mcp": "C=$(git rev-parse --short HEAD) && sed -i \"s#gh/faisyrs/[a-z-]*@[0-9a-f]*/#gh/faisyrs/arbyter@$C/#\" supabase/functions/battlefield-mcp/index.ts"
   },

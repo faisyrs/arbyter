@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 // Battlefield MCP server: stateless JSON-RPC 2.0 over HTTP POST (protocol 2025-03-26).
 // Auth: Supabase user access JWT (forwarded by the battlefield-oauth bridge). RLS scopes all data.
 // All game-changing tools stage proposals; the player approves or rejects in the app, or says so in chat and the AI calls commit_move.
-import * as E from "./engine.js";
+import * as E from "../../../js/engine.js";
 
 const URL_BASE = Deno.env.get("SUPABASE_URL")!;
 const PUBLIC_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
