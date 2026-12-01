@@ -2255,6 +2255,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
       }
       case "phase": {
         if (c.to === "next" || !c.to && !c.phase && c.round == null) {
+          if (!state2.turn?.started && !(state2.units || []).some(isOnTable)) fail("Nothing is on the table yet: deploy (or place) units before the battle starts");
           const r = advancePhase(state2);
           applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver });
         } else {

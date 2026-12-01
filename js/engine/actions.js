@@ -293,7 +293,9 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       }
       case "phase": {
         // to: "next" advances (effects expire, CP is gained); otherwise the turn marker is set (reopen: a finished game resumes).
-        if (c.to === "next" || (!c.to && !c.phase && c.round == null)) { const r = E.advancePhase(state); applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver }); }
+        if (c.to === "next" || (!c.to && !c.phase && c.round == null)) {
+          if (!state.turn?.started && !(state.units || []).some(E.isOnTable)) fail("Nothing is on the table yet: deploy (or place) units before the battle starts");
+          const r = E.advancePhase(state); applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver }); }
         else { if (c.reopen && state.turn) delete state.turn.over; E.setPhase(state, { round: c.round, active: c.active, phase: c.to || c.phase }); if (c.started) state.turn.started = true; applied.push({ op: "phase", to: { ...state.turn } }); }
         break;
       }

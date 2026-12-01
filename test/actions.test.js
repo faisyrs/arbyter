@@ -161,3 +161,10 @@ test("review fixes: the journal never blocks a proposal, roster import works on 
   const m = E.apply(E.apply(started([inf(1, "p1", 10, 10)]), { type: "layout", map_id: "m7" }).state, { type: "layout", map_id: null });
   assert.equal("map_id" in m.state, false);
 });
+
+test("the battle can't start with nothing on the table: advancing the phase is refused, and the turn is unchanged", () => {
+  const empty = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [] });
+  assert.throws(() => E.apply(empty, { type: "phase", to: "next" }), /Nothing is on the table yet/);
+  const one = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [inf(1, "p1", 10, 10)] });
+  assert.equal(E.apply(one, { type: "phase", to: "next" }).state.turn.started, true, "with a unit on the table it advances as before");
+});

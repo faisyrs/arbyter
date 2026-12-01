@@ -975,8 +975,10 @@ async function nextPhase() {
     if (c.length && !confirm("Coherency warnings:\n" + c.map((x) => x.unit + ": " + x.issues.join("; ")).join("\n") + "\n\nConfirm end of phase? (Cancel to go back)")) return;
   }
   const endTurn = t.phase === "fight";
+  let r;
+  try { E.apply(gs(), { type: "phase", to: "next" }); } catch (e) { return toast(e.message.replace(/^#\d+ \S+: /, ""), 5000); } // refused: nothing changes
   snap();
-  const r = act({ type: "phase", to: "next" }).applied[0];
+  r = act({ type: "phase", to: "next" }).applied[0];
   rings = false; losTarget = null;
   await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : ""));
   phaseBack.push({ game: cloudGameId ?? null, after: stateKey(cloudState()) });
