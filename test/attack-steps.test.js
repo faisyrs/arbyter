@@ -1,0 +1,85 @@
+// Each step of an attack, worked out by the engine: the target as a sum, misses, hits and crits, and the counters.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../js/engine.js";
+// The attack count defaults to the hit dice given, so a test rolls exactly what the attack needs.
+const base = (x = {}) => ({ attacks: x.dice?.hit?.length ?? 6, autoHit: false, bs: 4, woundOn: 4, critWoundOn: 6, saveOn: 4, damage: "1", ignoreOn: null,
+  conds: [], set: {}, adj: {}, over: {}, dice: {}, ...x });
+const on = (id, effect, label = id) => ({ id, label, on: true, effect });
+
+test("the hit target is a sum of parts; modifiers are capped at ±1, cover is not", () => {
+  const s = E.attackSteps(base({ conds: [on("cover", { hitOn: 1 }, "Cover"), on("a", { hit: 1 }, "A"), on("b", { hit: 1 }, "B")] }));
+  assert.deepEqual(s.hit.parts.map((p) => [p.label, p.delta, p.capped]), [["Cover", -1, false], ["A", 1, true], ["B", 1, true]]);
+  assert.equal(s.hit.need, 4);            // 4 + 1 (cover) − 1 (capped +2 → +1)
+  assert.equal(s.hit.capped, true);
+});
+test("−/+ and a typed number change the final target directly", () => {
+  assert.equal(E.attackSteps(base({ adj: { hit: -1 } })).hit.need, 3);
+  const t = E.attackSteps(base({ set: { hit: 5 }, conds: [on("a", { hit: 1 })] })).hit;
+  assert.deepEqual([t.need, t.fixed], [5, true]);
+});
+test("hit dice sort into miss, hit and crit; extra hits and auto-wounds feed the counters", () => {
+  const s = E.attackSteps(base({ conds: [on("x", { critExtraHits: "1" }, "X"), on("y", { critAutoWound: true }, "Y")], dice: { hit: [1, 2, 3, 5, 5, 6] } }));
+  assert.deepEqual(s.hit.rows, { miss: [0, 1, 2], hit: [3, 4], crit: [5] });
+  assert.deepEqual([s.hit.extra, s.hit.critRules], [1, ["X", "Y"]]);
+  assert.deepEqual([s.hit.decided, s.hit.toRoll], [{ key: "wounds", n: 1 }, { key: "woundRolls", n: 3 }]);
+  assert.equal(s.wound.count, 3);
+});
+test("a lowered crit number puts 5s in the crit row; a 1 is always a miss", () => {
+  const s = E.attackSteps(base({ bs: 2, conds: [on("c", { critHit: 5 })], dice: { hit: [1, 5, 6] } }));
+  assert.deepEqual(s.hit.rows, { miss: [0], hit: [], crit: [1, 2] });
+});
+test("snap shooting: only 6s hit, they are not crits, and hit re-rolls are not allowed", () => {
+  const conds = [on("snap", { snapShot: true }, "Snap"), on("y", { critAutoWound: true }, "Y"), on("r", { rerollHit: "fails" })];
+  const h = E.attackSteps(base({ bs: 3, conds, dice: { hit: [5, 6, 6] } })).hit;
+  assert.deepEqual([h.need, h.fixed, h.critOn, h.rerollAllowed], [6, true, null, false]);
+  assert.deepEqual(h.rows, { miss: [0], hit: [1, 2], crit: [] });
+  assert.deepEqual([h.decided.n, h.toRoll.n, h.critRules], [0, 2, []]);
+  conds[0].on = false;
+  const off = E.attackSteps(base({ bs: 3, conds, dice: { hit: [5, 6, 6] } })).hit;
+  assert.deepEqual([off.need, off.critOn, off.rerollAllowed, off.decided.n], [3, 6, true, 2]);
+});
+test("auto-hit weapons have no hit rows and send every attack to the wound roll", () => {
+  const h = E.attackSteps(base({ autoHit: true, bs: null })).hit;
+  assert.deepEqual([h.count, h.rolled, h.toRoll.n, h.rows.crit], [0, true, 6, []]);
+});
+test("variable attacks: no count until the attacks are known, then over.attacks sets it", () => {
+  assert.equal(E.attackSteps(base({ attacks: null })).hit.count, 0);
+  assert.equal(E.attackSteps(base({ attacks: null, over: { attacks: 4 } })).hit.count, 4);
+});
+test("counter corrections win and flow into the next step", () => {
+  const s = E.attackSteps(base({ dice: { hit: [5, 5] }, over: { woundRolls: 5, autoWounds: 1 } }));
+  assert.deepEqual([s.hit.toRoll.n, s.hit.decided.n, s.wound.count], [5, 1, 5]);
+});
+test("wound step: crit wounds with crit-mortals go to Unsaved and skip the save", () => {
+  const s = E.attackSteps(base({ conds: [on("d", { critMortals: true }, "D")], dice: { hit: [4, 4, 4], wound: [6, 4, 2] } }));
+  assert.deepEqual(s.wound.rows, { miss: [2], hit: [1], crit: [0] });
+  assert.deepEqual([s.wound.decided, s.wound.toRoll], [{ key: "unsaved", n: 1 }, { key: "saveRolls", n: 1 }]);
+});
+test("save step: a 1 always fails; no save means every wound is unsaved", () => {
+  const s = E.attackSteps(base({ saveOn: 2, dice: { hit: [4, 4], wound: [4, 4], save: [1, 6] } }));
+  assert.deepEqual([s.save.rows.miss, s.save.critOn, s.save.decided.n], [[0], null, 1]);
+  const none = E.attackSteps(base({ saveOn: 7, dice: { hit: [4, 4], wound: [4, 4] } }));
+  assert.equal(none.save.decided.n, 2);
+});
+test("no datasheet: typed numbers drive the wound and save steps", () => {
+  const s = E.attackSteps(base({ woundOn: null, saveOn: 7, set: { wound: 3, save: 5 }, dice: { hit: [4], wound: [3], save: [4] } }));
+  assert.deepEqual([s.wound.need, s.save.need, s.save.decided.n], [3, 5, 1]);
+});
+test("more dice needed: the rolled ones stay and only the rest are rolled", () => {
+  const w = E.attackSteps(base({ dice: { hit: [4, 4, 4], wound: [5, 2] } })).wound;
+  assert.deepEqual([w.count, w.short, w.rolled, w.rows.hit], [3, 1, false, [0]]);
+});
+test("fewer dice needed: the best for the roller is dropped by default; the player's pick wins", () => {
+  const a = E.attackSteps(base({ dice: { hit: [4, 4], wound: [6, 2, 5] } })).wound;
+  assert.deepEqual([a.dropped, a.suggested, a.rows], [[0], true, { miss: [1], hit: [2], crit: [] }]);
+  const b = E.attackSteps(base({ dice: { hit: [4, 4], wound: [6, 2, 5] }, drop: { wound: [1] } })).wound;
+  assert.deepEqual([b.dropped, b.suggested, b.rows.crit], [[1], false, [0]]);
+});
+test("steps come as an ordered list", () => {
+  assert.deepEqual(E.attackSteps(base()).order, ["hit", "wound", "save", "damage"]);
+});
+test("fixed damage needs no roll; dealt counts it per unsaved wound", () => {
+  const s = E.attackSteps(base({ damage: "2", dice: { hit: [4, 4], wound: [4, 4], save: [1, 1] } }));
+  assert.deepEqual([s.damage.count, s.damage.perWound, s.damage.dealt], [2, [2, 2], 4]);
+});

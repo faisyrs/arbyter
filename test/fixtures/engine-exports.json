@@ -43,6 +43,7 @@
  "attackConditions",
  "attackDamages",
  "attackSetup",
+ "attackSteps",
  "belowHalf",
  "bestLeadership",
  "branchName",
