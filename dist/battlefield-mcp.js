@@ -33,8 +33,10 @@ var LABELS = Object.freeze({
   // arriving from reserves at the end of the opponent's movement phase
   hardToHit: "Hard to hit",
   // -1 to be hit by ranged attacks
-  ignoreWounds: "Ignore wounds"
+  ignoreWounds: "Ignore wounds",
   // a roll per wound lost; on the value or better it isn't lost
+  cover: "Cover"
+  // the target is in cover from the attacker: one worse to hit
 });
 var EFFECTS = Object.freeze({
   autoHit: () => "hits automatically",
@@ -54,7 +56,8 @@ var EFFECTS = Object.freeze({
   precision: () => "can pick out characters",
   ignoreWounds: (v) => "ignores each wound lost on a " + v + "+",
   hardToHit: () => "-1 to be hit by ranged attacks",
-  deathBlast: (v) => "may explode when destroyed (" + v + ")"
+  deathBlast: (v) => "may explode when destroyed (" + v + ")",
+  snapShot: () => "hits only on an unmodified 6; no critical hits; no hit re-rolls"
 });
 
 // js/engine/vocabulary.js
@@ -180,7 +183,7 @@ function useStratagem(state2, side, strat, u) {
 }
 function stratagemsUsedOn(state2, ids, catalog2 = []) {
   const t = state2?.turn || {}, want = new Set((ids || []).map(String));
-  return (state2?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.side === t.active && e.phase === t.phase).map((e) => {
+  return (state2?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase).map((e) => {
     const c = (catalog2 || []).find((x) => x.name === e.name);
     return { name: e.name, summary: c?.summary || c?.text || "" };
   });
@@ -831,6 +834,7 @@ function ruleAttackEffect(text, side) {
   for (const b of t.matchAll(/\[([^\]]{2,40})\]/g)) {
     const k = keywordEffect(b[1]);
     if (k && ["critExtraHits", "critAutoWound", "critMortals"].includes(k.effect)) e[k.effect] = k.value;
+    if (k?.effect === "snapShot") e.snapShot = true;
   }
   if (m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i)) e.critHit = Number(m[1]);
   return e;
@@ -844,10 +848,12 @@ var EFFECT_TEXT = {
   critExtraHits: (v) => effectName("critExtraHits", v),
   critAutoWound: () => effectName("critAutoWound"),
   critMortals: () => effectName("critMortals"),
-  critHit: (v) => "critical hits on " + v + "+"
+  critHit: (v) => "critical hits on " + v + "+",
+  hitOn: (v) => "\u2212" + v + " BS",
+  snapShot: () => EFFECTS.snapShot()
 };
 var effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
-var conditionStep = (e = {}) => e.hit || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals ? "wound" : e.save ? "save" : null;
+var conditionStep = (e = {}) => e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals ? "wound" : e.save ? "save" : null;
 function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label2, source, on, effect, x = {}) => {
@@ -856,6 +862,7 @@ function attackConditions(ctx = {}) {
   const tk = [...targetSheet?.keywords || target.keywords || [], ...targetSheet?.faction_keywords || []];
   const r = weaponRules(w || {}, tk), wn = w?.name || "weapon";
   const weaponAdd = (id, value, on, effect, x = {}) => add(id, effectName(id, value), wn, on, effect, { kind: "weapon", summary: EFFECTS[id](value), ...x });
+  if (ctx.cover && !melee && !r.ignoreCover) add("cover", label("cover"), target.name || "target", true, { hitOn: 1 }, { kind: "core", summary: "The target is in cover: one worse to hit." });
   if (r.critExtraHits) weaponAdd("critExtraHits", r.critExtraHits, true, { critExtraHits: r.critExtraHits });
   if (r.critAutoWound) weaponAdd("critAutoWound", true, true, { critAutoWound: true });
   if (r.critMortals) weaponAdd("critMortals", true, true, { critMortals: true });

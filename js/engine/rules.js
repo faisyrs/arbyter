@@ -536,16 +536,18 @@ export function ruleAttackEffect(text, side) {
   for (const b of t.matchAll(/\[([^\]]{2,40})\]/g)) {
     const k = keywordEffect(b[1]);
     if (k && ["critExtraHits", "critAutoWound", "critMortals"].includes(k.effect)) e[k.effect] = k.value;
+    if (k?.effect === "snapShot") e.snapShot = true;
   }
   if ((m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i))) e.critHit = Number(m[1]);
   return e;
 }
 const EFFECT_TEXT = { hit: (v) => (v > 0 ? "+" : "") + v + " to hit", wound: (v) => (v > 0 ? "+" : "") + v + " to wound", save: (v) => (v > 0 ? "+" : "") + v + " to save",
   rerollHit: (v) => (v === "ones" ? "re-roll hit rolls of 1" : "re-roll the hit roll"), rerollWound: (v) => (v === "ones" ? "re-roll wound rolls of 1" : "re-roll the wound roll"),
-  critExtraHits: (v) => effectName("critExtraHits", v), critAutoWound: () => effectName("critAutoWound"), critMortals: () => effectName("critMortals"), critHit: (v) => "critical hits on " + v + "+" };
+  critExtraHits: (v) => effectName("critExtraHits", v), critAutoWound: () => effectName("critAutoWound"), critMortals: () => effectName("critMortals"), critHit: (v) => "critical hits on " + v + "+",
+  hitOn: (v) => "−" + v + " BS", snapShot: () => EFFECTS.snapShot() };
 const effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 /** The roll a condition changes: hit, wound or save. */
-export const conditionStep = (e = {}) => (e.hit || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals ? "wound" : e.save ? "save" : null);
+export const conditionStep = (e = {}) => (e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals ? "wound" : e.save ? "save" : null);
 
 /* Conditions on one attack: every rule that changes it, each {id, label, source, summary, kind, step, on, when, effect}.
    Weapon abilities, effects with modifiers and core Stealth are switched on. Rules read from text (the attacker's,
@@ -560,6 +562,7 @@ export function attackConditions(ctx = {}) {
   const tk = [...(targetSheet?.keywords || target.keywords || []), ...(targetSheet?.faction_keywords || [])];
   const r = weaponRules(w || {}, tk), wn = w?.name || "weapon";
   const weaponAdd = (id, value, on, effect, x = {}) => add(id, effectName(id, value), wn, on, effect, { kind: "weapon", summary: EFFECTS[id](value), ...x });
+  if (ctx.cover && !melee && !r.ignoreCover) add("cover", label("cover"), target.name || "target", true, { hitOn: 1 }, { kind: "core", summary: "The target is in cover: one worse to hit." });
   if (r.critExtraHits) weaponAdd("critExtraHits", r.critExtraHits, true, { critExtraHits: r.critExtraHits });
   if (r.critAutoWound) weaponAdd("critAutoWound", true, true, { critAutoWound: true });
   if (r.critMortals) weaponAdd("critMortals", true, true, { critMortals: true });
@@ -605,7 +608,7 @@ export function attackConditions(ctx = {}) {
    common ones for this kind of attack, `others` the rest the engine can apply, including a critical-wounds rule for each
    of the target's keywords. Each is a condition, off, like those from attackConditions; rules in `have` are left out. */
 const OPTION_EFFECT = { critAutoWound: () => ({ critAutoWound: true }), critExtraHits: (v) => ({ critExtraHits: v }), critMortals: () => ({ critMortals: true }),
-  woundReroll: () => ({ rerollWound: "fails" }), stationaryHit: () => ({ hit: 1 }), chargeWound: () => ({ wound: 1 }), ignoreCover: () => ({}),
+  woundReroll: () => ({ rerollWound: "fails" }), stationaryHit: () => ({ hit: 1 }), chargeWound: () => ({ wound: 1 }), ignoreCover: () => ({}), snapShot: () => ({ snapShot: true }),
   critWoundsVs: (v) => ({ critWound: v.on }) };
 const OPTION_STEP = { ignoreCover: "hit", critWoundsVs: "wound" };
 export function weaponOptions({ melee, targetKeywords = [], have = [] } = {}) {
@@ -614,17 +617,17 @@ export function weaponOptions({ melee, targetKeywords = [], have = [] } = {}) {
     step: OPTION_STEP[id] ?? conditionStep(OPTION_EFFECT[id](value)), summary: EFFECTS[id](value), kind: "weapon", when: null });
   const likely = [["critAutoWound", true], ["critExtraHits", "1"], ["critMortals", true], ["woundReroll", true], ...(melee ? [["chargeWound", true]] : [["stationaryHit", true], ["ignoreCover", true]])]
     .filter(([id]) => !had.has(id)).map(([id, v]) => opt(id, v));
-  const others = [opt("critExtraHits", "2", "2"), ...(melee ? [] : [opt("chargeWound", true)]),
+  const others = [opt("critExtraHits", "2", "2"), ...(melee ? [] : [opt("chargeWound", true), opt("snapShot", true)]),
     ...[...new Set(targetKeywords.map((k) => String(k).toUpperCase()))].map((k) => opt("critWoundsVs", { keyword: k, on: 4 }, k))];
   return { likely, others };
 }
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
-  const e = { hit: 0, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null };
+  const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null };
   const better = (a, b) => (a === "fails" || b === "fails" ? "fails" : a || b);
   for (const c of conds || []) if (c.on) {
     const x = c.effect || {};
-    e.hit += Number(x.hit) || 0; e.wound += Number(x.wound) || 0; e.save += Number(x.save) || 0;
+    e.hit += Number(x.hit) || 0; e.hitOn += Number(x.hitOn) || 0; if (x.snapShot) e.snapShot = true; e.wound += Number(x.wound) || 0; e.save += Number(x.save) || 0;
     if (x.critExtraHits) e.critExtraHits = String(Math.max(Number(e.critExtraHits) || 0, Number(x.critExtraHits) || 1));
     if (x.critAutoWound) e.critAutoWound = true; if (x.critMortals) e.critMortals = true;
     if (x.rerollHit) e.rerollHit = better(e.rerollHit, x.rerollHit); if (x.rerollWound) e.rerollWound = better(e.rerollWound, x.rerollWound);

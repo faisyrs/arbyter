@@ -73,7 +73,7 @@ export function useStratagem(state, side, strat, u) {
 /** Stratagems used on any of the units `ids` in the current phase, with their text from `catalog` (by name). */
 export function stratagemsUsedOn(state, ids, catalog = []) {
   const t = state?.turn || {}, want = new Set((ids || []).map(String));
-  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.side === t.active && e.phase === t.phase)
+  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase)
     .map((e) => { const c = (catalog || []).find((x) => x.name === e.name); return { name: e.name, summary: c?.summary || c?.text || "" }; });
 }
 

@@ -82,7 +82,7 @@ export function attackSetup(w, targetSheet, target, opts = {}) {
   const halfRangeDamageOn = r.halfRangeDamage && (opts.halfRange ?? half > 0);
   return {
     rules: r, instances: inst, bonus, attacks, attacksExpr,
-    hitOn, cover, critHitOn: 6,
+    bs: r.autoHit ? null : num(w.BS ?? w.WS), hitOn, cover, critHitOn: 6,
     woundOn: woundTarget(w.S, T), critWoundOn: Math.min(6, ...r.critWoundsVs.map((a) => a.on)),
     saveOn, saveKind: inv != null && inv <= (armour ?? 7) ? "invulnerable" : "armour", T, Sv, invuln: inv,
     damage: String(w.D ?? "1") + (halfRangeDamageOn ? "+" + r.halfRangeDamage : ""), ignoreOn: ignoreWoundsOn(targetSheet, target),

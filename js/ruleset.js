@@ -25,6 +25,7 @@ export const LABELS = Object.freeze({
   quickArrival: "Quick arrival",    // arriving from reserves at the end of the opponent's movement phase
   hardToHit: "Hard to hit",         // -1 to be hit by ranged attacks
   ignoreWounds: "Ignore wounds",    // a roll per wound lost; on the value or better it isn't lost
+  cover: "Cover",                   // the target is in cover from the attacker: one worse to hit
 });
 
 /** The weapon and ability effects the engine resolves, with a neutral description of each. A content keyword maps
@@ -48,4 +49,5 @@ export const EFFECTS = Object.freeze({
   ignoreWounds: (v) => "ignores each wound lost on a " + v + "+",
   hardToHit: () => "-1 to be hit by ranged attacks",
   deathBlast: (v) => "may explode when destroyed (" + v + ")",
+  snapShot: () => "hits only on an unmodified 6; no critical hits; no hit re-rolls",
 });

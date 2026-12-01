@@ -174,3 +174,32 @@ test("a rule whose effect comes from a D6 table is offered off, to switch on whe
   assert.equal(c[0].on, false);
   assert.match(c[0].when, /roll/);
 });
+
+/* ---------- cover and snap shooting are conditions; a stratagem the other side used reaches its unit's attack ---------- */
+test("cover is a condition that worsens the hit target by one, outside the modifier cap", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, cover: true });
+  const cover = c.find((x) => x.id === "cover");
+  assert.deepEqual([cover.on, cover.step, cover.effect], [true, "hit", { hitOn: 1 }]);
+  assert.equal(E.conditionEffects(c).hitOn, 1);
+});
+test("snap shooting from a stratagem's bracketed keyword is a hit-step condition", () => {
+  E.setVocabulary({ keywords: { "SNAP X": { effect: "snapShot" } } });
+  try {
+    assert.deepEqual(E.ruleAttackEffect("Shoot with [SNAP X] at one target."), { snapShot: true });
+    assert.equal(E.conditionStep({ snapShot: true }), "hit");
+    assert.equal(E.conditionEffects([{ on: true, effect: { snapShot: true } }]).snapShot, true);
+  } finally { E.setVocabulary(null); }
+});
+test("snap shooting can be switched on by hand for a ranged attack", () => {
+  assert.ok(E.weaponOptions({ melee: false }).others.some((o) => o.id === "opt:snapShot"));
+  assert.ok(!E.weaponOptions({ melee: true }).others.some((o) => o.id === "opt:snapShot"));
+});
+test("attackSetup reports the unmodified BS next to the cover-adjusted hitOn", () => {
+  const s = E.attackSetup({ name: "W", A: "2", BS: "4+", S: "4", AP: "0", D: "1" }, null, null, { cover: true });
+  assert.deepEqual([s.bs, s.hitOn], [4, 5]);
+});
+test("a stratagem the other side used on its own unit this phase reaches that unit's attack", () => {
+  const s = { turn: { round: 2, active: "p1", phase: "movement", started: true }, units: [], score: { p1: { cp: 3, cpByRound: {} }, p2: { cp: 3, cpByRound: {} } } };
+  E.useStratagem(s, "p2", { name: "Watch", cp: 1 }, { id: 7, name: "Guards" });
+  assert.deepEqual(E.stratagemsUsedOn(s, [7], [{ name: "Watch", summary: "S" }]), [{ name: "Watch", summary: "S" }]);
+});
