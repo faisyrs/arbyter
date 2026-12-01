@@ -1,5 +1,8 @@
 [build]
   publish = "."
+  # Skip the deploy (exit 0) when a commit changes nothing the site serves: the AI server and its pin, migrations,
+  # the MCP bundle, tests and docs. A new branch's first build (no cached commit) always runs.
+  ignore = "[ -n \"$CACHED_COMMIT_REF\" ] && [ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ] && git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)supabase' ':(exclude)dist' ':(exclude)test' ':(exclude)scripts' ':(exclude)*.md' ':(exclude)package.json' ':(exclude)package-lock.json'"
 
 [[headers]]
   for = "/*"
