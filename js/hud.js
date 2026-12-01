@@ -3272,6 +3272,34 @@ function disembarkFrom(t) {
       el("p", { class: "muted" }, "Pick the unit to get out, then tap the board where it sets up. Attached leaders come with their unit."));
   });
 }
+/* Long-press menu: a unit on the table goes into a transport or back into reserves, with every member of its unit
+   (attached leaders ride along). Whether the rules allow it is the player's call. */
+const transportsFor = (u) => units.filter((t) => t.side === u.side && t.id !== u.id && E.isOnTable(t) && (t.transport || E.unitKeywords(t).includes("TRANSPORT")) && !membersOf(u).some((v) => v.id === t.id));
+const canEmbark = (u) => !!u && E.isOnTable(u) && !u.vehicle && !(gs().setup?.deploying && !gs().setup?.deployed) && transportsFor(u).length > 0;
+function embarkFrom(u) {
+  if (!canEmbark(u)) return toast("No transport of yours on the table for " + (u?.name || "this unit") + ".");
+  const rep = repOf(u), list = transportsFor(rep).map((t) => ({ t, d: E.unitDistance(rep, t) })).sort((a, b) => a.d - b.d);
+  sheet("Embark " + unitTitle(rep) + " in…", (b, _rb, d) => {
+    for (const { t, d: dist } of list) {
+      const aboard = units.filter((v) => v.locationState === "embarked" && v.transportId === t.id).map((v) => v.name);
+      b.append(el("div", { class: "strat" }, el("div", { style: "flex:1" }, t.name + " · " + dist.toFixed(1) + "″" + (dist > 3 ? " (more than 3″ away)" : "") + (aboard.length ? " · carrying " + aboard.join(", ") : "")),
+        el("div", { class: "btns" }, btn("Embark", () => {
+          snap(); act({ type: "location", unit: rep.id, action: "embark", transport_id: t.id });
+          d.close(); selected = t.id; commit("move", unitTitle(rep) + " embarked in " + t.name);
+        }, { cls: dist > 3 ? "" : "primary" }))));
+    }
+    b.append(el("p", { class: "muted" }, "Every model must end its move within 3″ of the transport, and it must have room; you check that."));
+  });
+}
+function returnToReserves(u) {
+  if (!u || !E.isOnTable(u)) return;
+  const rep = repOf(u);
+  snap(); act({ type: "location", unit: rep.id, action: "reserves" });
+  selected = null; commit("move", unitTitle(rep) + " returned to reserves");
+}
+window.canEmbark = canEmbark;
+window.embarkFrom = embarkFrom;
+window.returnToReserves = returnToReserves;
 window.passengersOf = passengersOf;
 window.disembarkFrom = disembarkFrom;
 function openUnits() {
