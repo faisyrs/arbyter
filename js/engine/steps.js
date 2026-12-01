@@ -65,7 +65,9 @@ export function attackSteps(a = {}) {
     else if (a.bs != null) {
       hit.parts = [...partsFor(conds, "hitOn", -1, false), ...hitMods];
       hit.capped = clampPm1(rawHit) !== rawHit;
-      hit.need = clamp(2, 6, a.bs + (eff.hitOn || 0) - clampPm1(eff.hit) + (adj.hit ?? 0));
+      // BS is a characteristic: rules that worsen or improve it apply first, and it stays within 2+ to 6+; the hit
+      // roll's own modifier (capped at ±1) then applies to the roll.
+      hit.need = clamp(2, 6, clamp(2, 6, a.bs + (eff.hitOn || 0)) - clampPm1(eff.hit) + (adj.hit ?? 0));
     }
     const k = keep(dice.hit, hit.count, drop.hit);
     Object.assign(hit, blank(k));
@@ -100,8 +102,9 @@ export function attackSteps(a = {}) {
 
   /* save */
   const sMods = partsFor(conds, "save"), rawS = sum(sMods.map((p) => p.delta));
-  const save = { count: wound.toRoll.n, need: null, fixed: set.save != null, parts: sMods, capped: clampPm1(rawS) !== rawS, critOn: null, rerollAllowed: true, rolled: false, extra: 0, critRules: [] };
-  save.need = set.save ?? clamp(2, 7, (a.saveOn ?? 7) - clampPm1(eff.save) + (adj.save ?? 0));
+  // Save rolls take every modifier: only hit and wound rolls are capped at ±1.
+  const save = { count: wound.toRoll.n, need: null, fixed: set.save != null, parts: sMods.map((p) => ({ ...p, capped: false })), capped: false, critOn: null, rerollAllowed: true, rolled: false, extra: 0, critRules: [] };
+  save.need = set.save ?? clamp(2, 7, (a.saveOn ?? 7) - (Number(eff.save) || 0) + (adj.save ?? 0));
   const ks = keep(dice.save, save.count, drop.save);
   Object.assign(save, blank(ks));
   let failed = 0;

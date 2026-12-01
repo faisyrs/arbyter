@@ -114,8 +114,9 @@ export function attackDamages(failed, dev, expr, rolled) {
   const totals = rolled.map((r) => (typeof r === "number" ? r : r.total));
   return { saves: totals.slice(0, failed), dev: totals.slice(failed) };
 }
-/* ---------- attack steps from dice: each takes the rolled dice and the modifiers in force; modifiers to a roll are
-   capped at +1/-1, an unmodified 1 always fails, and a critical (6, or less with an ability) always succeeds ---------- */
+/* ---------- attack steps from dice: each takes the rolled dice and the modifiers in force; hit and wound roll
+   modifiers are capped at +1/-1 (save rolls are not), an unmodified 1 always fails, and a critical (6, or less with
+   an ability) always succeeds ---------- */
 export function hitStep(rolls, o = {}) {
   if (o.autoHit) { const n = Number(o.attacks ?? rolls.length) || 0; return { ok: [], crits: 0, extra: 0, autoWounds: 0, hits: n, toWound: n }; }
   const crit = o.critOn ?? RULESET.critOn, mod = clampPm1(o.mod);
@@ -131,7 +132,7 @@ export function woundStep(rolls, o = {}) {
   return { ok, crits, critMortals, wounds: ok.filter(Boolean).length - critMortals };
 }
 export function saveStep(rolls, o = {}) {
-  const mod = clampPm1(o.mod), ok = rolls.map((d) => d !== 1 && d + mod >= (o.saveOn ?? 7));
+  const mod = Number(o.mod) || 0, ok = rolls.map((d) => d !== 1 && d + mod >= (o.saveOn ?? 7)); // save modifiers are not capped
   return { ok, failed: ok.filter((x) => !x).length };
 }
 /** Which dice a re-roll applies to: "ones", or "fails" (those that miss target after the modifier; a 6 never). */

@@ -1,7 +1,7 @@
 // The ruleset's numbers: one place, named for what they are. Pure data; no DOM, no network. The engine imports these
 // instead of writing numbers inline, so a different ruleset changes this file, not the engine.
 
-/** A stat whose total modifier is capped at plus or minus 1 (hit rolls, wound rolls, saves): a "stat_pm1". */
+/** A roll whose total modifier is capped at plus or minus 1 (hit rolls and wound rolls): a "stat_pm1". */
 export const clampPm1 = (m) => Math.max(-1, Math.min(1, Number(m) || 0));
 
 export const RULESET = Object.freeze({

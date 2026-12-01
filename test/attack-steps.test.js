@@ -139,3 +139,14 @@ test("the card honours the engine: re-roll blocked when not allowed, unsorted di
   assert.match(src, /autoHit && needAtk/);
   assert.match(src, /ignoreFits/);
 });
+
+/* ---------- modifier rules (core rules 02.02): characteristics first, within their limits, then the roll ---------- */
+test("cover worsens BS within its limit before the +1 hit-roll modifier: BS 6+ in cover with +1 to hit needs 5+", () => {
+  const h = E.attackSteps(base({ bs: 6, conds: [on("cover", { hitOn: 1 }, "Cover"), on("a", { hit: 1 }, "A")] })).hit;
+  assert.equal(h.need, 5);
+});
+test("save-roll modifiers are not capped at ±1 (only hit and wound rolls are)", () => {
+  const s = E.attackSteps(base({ saveOn: 5, conds: [on("a", { save: 1 }, "A"), on("b", { save: 1 }, "B")] })).save;
+  assert.deepEqual([s.need, s.capped], [3, false]);
+  assert.deepEqual(E.saveStep([3], { saveOn: 5, mod: 2 }).ok, [true]);
+});
