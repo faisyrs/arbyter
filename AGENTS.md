@@ -20,11 +20,22 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
 - `js/ruleset.js` holds the ruleset's numbers, the neutral effect ids and default mechanic names. Display names for
   keywords, mechanics and factions come from the content's `vocabulary` (see MCP.md); the code names none of them, and
   `test/names.test.js` checks the repo against the private banned-name list in `../gdb-data`.
-- `js/engine.js` is the shared rules-light engine: pure functions with no DOM and no
-  network. The browser and the MCP server (Deno) both import it, so it must run
-  unchanged in both. Put game logic here, not in the UI.
+- `js/engine.js` is the public entry of the shared rules-light engine; its code lives in
+  `js/engine/`, one module per concern, all pure functions with no DOM and no network.
+  The browser and the MCP server (bundled for Deno) both import it, so it must run
+  unchanged in both. Put game logic here, not in the UI. Add a public function by
+  exporting it from its module and naming it in `js/engine.js` (and in
+  `test/fixtures/engine-exports.json`).
+  - `vocabulary.js`: the content's names (keywords, labels, factions, aliases, phrases).
+  - `state.js`: state version, players, turn structure, effects, wounds, deployment.
+  - `geometry.js`: footprints, distances, sight, coherency, terrain movement.
+  - `board.js`: deployment zones, placement checks, objectives.
+  - `datasheets.js`: datasheet look-ups and matching, army-list import.
+  - `log.js`: the action log, entry text, the events feed, compact summaries.
+  - `rules.js`: rule look-up and tags, stratagems, rules that change an attack.
+  - `attack.js`: weapon keywords and the attack steps from dice.
+  - `scoring.js`: scoring and secondaries. `agent.js`: guidance for AI players.
 - `supabase/functions/battlefield-mcp/server.ts` is the MCP tool server.
-  `engine.js` in the same folder is a build copy: edit `js/engine.js` instead.
   `index.ts` is a thin entrypoint that imports the bundle from jsDelivr at a pinned commit.
 - `supabase/functions/battlefield-oauth/index.ts` is the MCP gateway. It publishes
   protected-resource metadata and forwards calls with the caller's own Supabase token.
@@ -47,8 +58,8 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
 - `npm install` once, then `npm test` runs the tests. It syntax-checks `js/hud.js`,
   rebuilds the MCP bundle with esbuild, then runs `test/*.test.js` (engine unit tests,
   plus an MCP harness with a stubbed Deno runtime and PostgREST).
-- `npm run build:mcp` copies the engine next to the server and rebuilds
-  `dist/battlefield-mcp.js`. Commit the rebuilt bundle whenever `js/engine.js` or
+- `npm run build:mcp` bundles the server and the engine from `js/` into
+  `dist/battlefield-mcp.js`. Commit the rebuilt bundle whenever the engine or
   `server.ts` changes.
 - There is no dev server. To try the app, serve the repo root statically, for example
   with `python3 -m http.server`.
