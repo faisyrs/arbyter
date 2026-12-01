@@ -209,3 +209,35 @@ test("a stratagem used in one player's turn does not carry into the other player
   s.turn.active = "p2";
   assert.deepEqual(E.stratagemsUsedOn(s, [1], [{ name: "Hard", summary: "S" }]), []);
 });
+
+/* ---------- characteristic changes and D6 tables ---------- */
+test("characteristic changes are read from rule text", () => {
+  assert.deepEqual(E.ruleAttackEffect("Its attacks get +1 Attacks.").chars, { A: [{ op: "add", v: 1 }] });
+  assert.deepEqual(E.ruleAttackEffect("Weapons have +1 AP and +2 Strength.").chars, { AP: [{ op: "add", v: 1 }], S: [{ op: "add", v: 2 }] });
+  assert.deepEqual(E.ruleAttackEffect("Halve the Damage characteristic of that attack.").chars, { D: [{ op: "div", v: 2 }] });
+  assert.equal(E.conditionStep({ chars: { S: [{ op: "add", v: 2 }] } }), "wound");
+});
+test("a D6 table becomes one switch per row the engine can apply, each off until the roll gives it", () => {
+  const rule = { name: "Rule A", summary: "When this unit is selected to shoot, roll one D6: 1-2 +1 Attacks; 3-4 +2 Strength; 5-6 +1 AP. If you rolled two D6, it makes a hazard roll." };
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [rule] });
+  const rows = c.filter((x) => x.id.startsWith("text:Rule A:row:"));
+  assert.deepEqual(rows.map((x) => [x.id.split(":row:")[1], x.on, x.step, x.when]),
+    [["1-2", false, "hit", "the D6 roll gives 1-2"], ["3-4", false, "wound", "the D6 roll gives 3-4"], ["5-6", false, "save", "the D6 roll gives 5-6"]]);
+  assert.equal(c.filter((x) => x.source === "Rule A" && !x.id.includes(":row:")).length, 0);
+});
+test("a table row the engine can't apply is left out; the others still appear", () => {
+  const rule = { name: "Rule B", summary: "In your Shooting phase, roll one D6: 1 the target gains a 4+ invulnerable save; 2-3 another enemy unit suffers D3 mortal wounds; 4 those attacks get +1 to hit rolls; 6 the target has -1 Toughness." };
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [rule] });
+  assert.deepEqual(c.filter((x) => x.source === "Rule B").map((x) => x.id.split(":row:")[1]), ["4"]);
+});
+test("a plain +1 Strength rule is switched on; the switched-on changes reach conditionEffects with their rule's label", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [{ name: "Rule C", summary: "Weapons equipped by this unit have +1 Strength." }] });
+  const s = c.find((x) => x.source === "Rule C");
+  assert.deepEqual([s.on, s.step], [true, "wound"]);
+  assert.deepEqual(E.conditionEffects(c).chars.S, [{ op: "add", v: 1, label: s.label }]);
+});
+test("a target's rule that halves the Damage of attacks against it is a damage-step condition", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: { name: "T" }, targetSheet: { abilities: [{ name: "Rule D", summary: "Each time an attack is allocated to this model, halve the Damage characteristic of that attack." }] } });
+  const d = c.find((x) => x.source === "Rule D");
+  assert.deepEqual([d.on, d.step, d.effect.chars], [true, "damage", { D: [{ op: "div", v: 2 }] }]);
+});

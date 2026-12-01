@@ -826,11 +826,26 @@ function ruleCondition(text, ctx = {}) {
   const clause = t.split(/[,.;]/).find((x) => UNCHECKED.test(x));
   return { ok: true, when: open[0] ?? (clause ? clause.trim().replace(/^(?:if|while|whilst)\s+/i, "") : null) };
 }
+var CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", damage: "D", d: "D" };
+var CHAR_RE = /(?:^|[\s(])([+\-\u2212])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|AP|[Dd]amage|A|S|D)\b/g;
+var HALVE_RE = /\bhalve (?:the )?Damage\b/i;
+function charChanges(t, keys = ["A", "S", "AP", "D"]) {
+  const out = {};
+  const push = (k, c) => {
+    if (keys.includes(k)) (out[k] ||= []).push(c);
+  };
+  for (const m of String(t).matchAll(CHAR_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
+  if (HALVE_RE.test(t)) push("D", { op: "div", v: 2 });
+  return Object.keys(out).length ? out : null;
+}
+var withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
 function ruleAttackEffect(text, side) {
   const t = String(text || ""), e = {};
   if (side === "target") {
     if (/(-1|subtract 1)[^.]*\bwound/i.test(t)) e.wound = -1;
     if (/(-1|subtract 1)[^.]*\bhit/i.test(t)) e.hit = -1;
+    const d = charChanges(t, ["D"]);
+    if (d) e.chars = d;
     return e;
   }
   if (/(-1|subtract 1)[^.]*\bhit rolls?/i.test(t)) e.hit = -1;
@@ -847,7 +862,18 @@ function ruleAttackEffect(text, side) {
     if (k?.effect === "snapShot") e.snapShot = true;
   }
   if (m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i)) e.critHit = Number(m[1]);
+  const ch = charChanges(t);
+  if (ch) e.chars = ch;
   return e;
+}
+var CHAR_OP = { add: (k, v) => "+" + v + " " + k, sub: (k, v) => "-" + v + " " + k, mul: (k, v) => "\xD7" + v + " " + k, set: (k, v) => k + " " + v, div: (k, v) => v === 2 ? "\xBD " + k : k + " \xF7" + v };
+var charsText = (cs) => Object.entries(cs || {}).flatMap(([k, xs]) => xs.map((c) => CHAR_OP[c.op]?.(k, c.v) ?? "")).filter(Boolean).join(", ");
+function d6Table(text) {
+  const m = /\broll (?:one |a |two |either one or two )?D6\b([^.:]*):\s*/i.exec(text);
+  if (!m) return null;
+  const body = text.slice(m.index + m[0].length).split(/\.\s+(?=[A-Z])/)[0].replace(/\.\s*$/, "");
+  const rows = body.split(";").map((x) => /^\s*(\d)(?:\s*[-\u2013]\s*(\d)|(\+))?[:.]?\s+(.*)$/.exec(x)).filter(Boolean).map((r) => ({ range: r[1] + (r[2] ? "-" + r[2] : r[3] ? "-6" : ""), text: r[4].trim() }));
+  return rows.length ? { lead: text.slice(0, m.index), rows } : null;
 }
 var EFFECT_TEXT = {
   hit: (v) => (v > 0 ? "+" : "") + v + " to hit",
@@ -860,10 +886,11 @@ var EFFECT_TEXT = {
   critMortals: () => effectName("critMortals"),
   critHit: (v) => "critical hits on " + v + "+",
   hitOn: (v) => "\u2212" + v + " BS",
-  snapShot: () => EFFECTS.snapShot()
+  snapShot: () => EFFECTS.snapShot(),
+  chars: charsText
 };
 var effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
-var conditionStep = (e = {}) => e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals ? "wound" : e.save ? "save" : null;
+var conditionStep = (e = {}) => e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
 function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label2, source, on, effect, x = {}) => {
@@ -898,13 +925,31 @@ function attackConditions(ctx = {}) {
   const fromText = (rules, who, kind, extra = {}) => {
     for (const a of rules || []) {
       if (/^damaged\b/i.test(a.name || "") || hardName(a)) continue;
-      const text = String(a.summary || a.text || ""), e = ruleAttackEffect(a.name + ": " + text, who);
-      if (who === "attacker") {
-        if (e.critExtraHits && r.critExtraHits) delete e.critExtraHits;
-        if (e.critAutoWound && r.critAutoWound) delete e.critAutoWound;
+      const text = String(a.summary || a.text || "");
+      const effectOf = (t) => {
+        const e2 = ruleAttackEffect(t, who);
+        if (who === "attacker") {
+          if (e2.critExtraHits && r.critExtraHits) delete e2.critExtraHits;
+          if (e2.critAutoWound && r.critAutoWound) delete e2.critAutoWound;
+        }
+        return e2;
+      };
+      const check = (t) => ruleCondition(withoutChars(t), { turn: ctx.turn, side: who === "target" ? target.side ?? side : side, melee: !!melee, attacker, halfRange: ctx.halfRange, targetKeywords: tkw, ...extra });
+      const table = d6Table(text);
+      if (table) {
+        const c2 = check(table.lead);
+        if (!c2.ok) continue;
+        for (const row of table.rows) {
+          const e2 = effectOf(row.text);
+          if (!conditionStep(e2)) continue;
+          const when = "the D6 roll gives " + row.range;
+          add("text:" + a.name + ":row:" + row.range, a.name + " (" + row.range + "): " + effectText(e2), a.name, false, e2, { kind, summary: text || null, when });
+        }
+        continue;
       }
+      const e = effectOf(a.name + ": " + text);
       if (!conditionStep(e)) continue;
-      const c = ruleCondition(text, { turn: ctx.turn, side: who === "target" ? target.side ?? side : side, melee: !!melee, attacker, halfRange: ctx.halfRange, targetKeywords: tkw, ...extra });
+      const c = check(text);
       if (!c.ok) continue;
       add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " \u2014 if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
     }

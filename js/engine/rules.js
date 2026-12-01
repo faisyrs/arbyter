@@ -518,12 +518,29 @@ export function ruleCondition(text, ctx = {}) {
   const clause = t.split(/[,.;]/).find((x) => UNCHECKED.test(x));
   return { ok: true, when: open[0] ?? (clause ? clause.trim().replace(/^(?:if|while|whilst)\s+/i, "") : null) };
 }
-/** What a rule does to an attack, read from its text: {hit, wound, rerollHit, rerollWound, critExtraHits, critAutoWound, critMortals, critHit}. */
+/* Changes to a weapon's characteristics in rule text: "+1 Attacks", "+2 S", "+1 AP", "-1 Damage", "halve the Damage".
+   A bare A, S or D counts only right after a signed number. AP is held as penetration, so "+1 AP" adds 1. */
+const CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", damage: "D", d: "D" };
+const CHAR_RE = /(?:^|[\s(])([+\-\u2212])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|AP|[Dd]amage|A|S|D)\b/g;
+const HALVE_RE = /\bhalve (?:the )?Damage\b/i;
+/** The characteristic changes a text gives: { A?, S?, AP?, D?: [{op, v}] }, or null for none. */
+function charChanges(t, keys = ["A", "S", "AP", "D"]) {
+  const out = {};
+  const push = (k, c) => { if (keys.includes(k)) (out[k] ||= []).push(c); };
+  for (const m of String(t).matchAll(CHAR_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
+  if (HALVE_RE.test(t)) push("D", { op: "div", v: 2 });
+  return Object.keys(out).length ? out : null;
+}
+/** Rule text with its characteristic changes taken out, so "+1 Strength" isn't read as a Strength condition. */
+const withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
+/** What a rule does to an attack, read from its text: {hit, wound, rerollHit, rerollWound, critExtraHits, critAutoWound, critMortals, critHit, chars}. */
 export function ruleAttackEffect(text, side) {
   const t = String(text || ""), e = {};
   if (side === "target") {
     if (/(-1|subtract 1)[^.]*\bwound/i.test(t)) e.wound = -1;
     if (/(-1|subtract 1)[^.]*\bhit/i.test(t)) e.hit = -1;
+    const d = charChanges(t, ["D"]); // a target's rule can change the Damage of attacks against it
+    if (d) e.chars = d;
     return e;
   }
   if (/(-1|subtract 1)[^.]*\bhit rolls?/i.test(t)) e.hit = -1;
@@ -539,15 +556,30 @@ export function ruleAttackEffect(text, side) {
     if (k?.effect === "snapShot") e.snapShot = true;
   }
   if ((m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i))) e.critHit = Number(m[1]);
+  const ch = charChanges(t);
+  if (ch) e.chars = ch;
   return e;
+}
+const CHAR_OP = { add: (k, v) => "+" + v + " " + k, sub: (k, v) => "-" + v + " " + k, mul: (k, v) => "×" + v + " " + k, set: (k, v) => k + " " + v, div: (k, v) => (v === 2 ? "½ " + k : k + " ÷" + v) };
+const charsText = (cs) => Object.entries(cs || {}).flatMap(([k, xs]) => xs.map((c) => CHAR_OP[c.op]?.(k, c.v) ?? "")).filter(Boolean).join(", ");
+/* A D6 table in a rule's text ("roll one D6: 1-2 ...; 3-4 ...; 5-6 ..."): the lead-in before it and its rows,
+   [{range: "1-2", text}]. A row ends at its ";", the table at the first ". " before a capital letter. null for none. */
+function d6Table(text) {
+  const m = /\broll (?:one |a |two |either one or two )?D6\b([^.:]*):\s*/i.exec(text);
+  if (!m) return null;
+  const body = text.slice(m.index + m[0].length).split(/\.\s+(?=[A-Z])/)[0].replace(/\.\s*$/, "");
+  const rows = body.split(";").map((x) => /^\s*(\d)(?:\s*[-\u2013]\s*(\d)|(\+))?[:.]?\s+(.*)$/.exec(x)).filter(Boolean)
+    .map((r) => ({ range: r[1] + (r[2] ? "-" + r[2] : r[3] ? "-6" : ""), text: r[4].trim() }));
+  return rows.length ? { lead: text.slice(0, m.index), rows } : null;
 }
 const EFFECT_TEXT = { hit: (v) => (v > 0 ? "+" : "") + v + " to hit", wound: (v) => (v > 0 ? "+" : "") + v + " to wound", save: (v) => (v > 0 ? "+" : "") + v + " to save",
   rerollHit: (v) => (v === "ones" ? "re-roll hit rolls of 1" : "re-roll the hit roll"), rerollWound: (v) => (v === "ones" ? "re-roll wound rolls of 1" : "re-roll the wound roll"),
   critExtraHits: (v) => effectName("critExtraHits", v), critAutoWound: () => effectName("critAutoWound"), critMortals: () => effectName("critMortals"), critHit: (v) => "critical hits on " + v + "+",
-  hitOn: (v) => "−" + v + " BS", snapShot: () => EFFECTS.snapShot() };
+  hitOn: (v) => "−" + v + " BS", snapShot: () => EFFECTS.snapShot(), chars: charsText };
 const effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
-/** The roll a condition changes: hit, wound or save. */
-export const conditionStep = (e = {}) => (e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals ? "wound" : e.save ? "save" : null);
+/** The step a condition changes: hit, wound, save or damage. */
+export const conditionStep = (e = {}) => (e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit"
+  : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null);
 
 /* Conditions on one attack: every rule that changes it, each {id, label, source, summary, kind, step, on, when, effect}.
    Weapon abilities, effects with modifiers and core Stealth are switched on. Rules read from text (the attacker's,
@@ -589,10 +621,29 @@ export function attackConditions(ctx = {}) {
   const side = ctx.side ?? attacker.side, tkw = tk.length ? tk : null;
   const fromText = (rules, who, kind, extra = {}) => { for (const a of rules || []) {
     if (/^damaged\b/i.test(a.name || "") || hardName(a)) continue;
-    const text = String(a.summary || a.text || ""), e = ruleAttackEffect(a.name + ": " + text, who);
-    if (who === "attacker") { if (e.critExtraHits && r.critExtraHits) delete e.critExtraHits; if (e.critAutoWound && r.critAutoWound) delete e.critAutoWound; }
+    const text = String(a.summary || a.text || "");
+    const effectOf = (t) => {
+      const e = ruleAttackEffect(t, who);
+      if (who === "attacker") { if (e.critExtraHits && r.critExtraHits) delete e.critExtraHits; if (e.critAutoWound && r.critAutoWound) delete e.critAutoWound; }
+      return e;
+    };
+    const check = (t) => ruleCondition(withoutChars(t), { turn: ctx.turn, side: who === "target" ? target.side ?? side : side, melee: !!melee, attacker, halfRange: ctx.halfRange, targetKeywords: tkw, ...extra });
+    // A D6 table: one condition per row the engine can apply, each off until the roll gives it.
+    const table = d6Table(text);
+    if (table) {
+      const c = check(table.lead);
+      if (!c.ok) continue;
+      for (const row of table.rows) {
+        const e = effectOf(row.text);
+        if (!conditionStep(e)) continue;
+        const when = "the D6 roll gives " + row.range;
+        add("text:" + a.name + ":row:" + row.range, a.name + " (" + row.range + "): " + effectText(e), a.name, false, e, { kind, summary: text || null, when });
+      }
+      continue;
+    }
+    const e = effectOf(a.name + ": " + text);
     if (!conditionStep(e)) continue;
-    const c = ruleCondition(text, { turn: ctx.turn, side: who === "target" ? target.side ?? side : side, melee: !!melee, attacker, halfRange: ctx.halfRange, targetKeywords: tkw, ...extra });
+    const c = check(text);
     if (!c.ok) continue;
     add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " — if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
   } };
@@ -623,7 +674,8 @@ export function weaponOptions({ melee, targetKeywords = [], have = [] } = {}) {
 }
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
-  const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null };
+  const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null,
+    chars: { A: [], S: [], AP: [], D: [] } };
   const better = (a, b) => (a === "fails" || b === "fails" ? "fails" : a || b);
   for (const c of conds || []) if (c.on) {
     const x = c.effect || {};
@@ -633,6 +685,7 @@ export function conditionEffects(conds) {
     if (x.rerollHit) e.rerollHit = better(e.rerollHit, x.rerollHit); if (x.rerollWound) e.rerollWound = better(e.rerollWound, x.rerollWound);
     if (x.critHit) e.critHit = Math.min(e.critHit ?? 6, Number(x.critHit));
     if (x.critWound) e.critWound = Math.min(e.critWound ?? 6, Number(x.critWound));
+    for (const k of Object.keys(e.chars)) for (const ch of x.chars?.[k] || []) e.chars[k].push({ ...ch, label: c.label });
   }
   return e;
 }
