@@ -908,6 +908,10 @@ function updateCard() {
   body.append(el("div", { class: "row" },
     (u.effects || []).map((e) => el("span", { class: "chip", title: "Tap to remove · expires " + (typeof e.expires === "string" ? e.expires.replace(/_/g, " ") : "later"), onclick: () => { snap(); act({ type: "effect", unit: u.id, id: e.id, remove: true }); commit("effect"); } }, e.label, " ×")),
     btn("+Effect", () => openEffects(u)), s ? btn("Datasheet", () => openSheet(u, s)) : btn("Link sheet", () => openLink(u)), btn("Gear", () => openSheet(u, s, "gear"), { title: "Each model's weapons and wargear; fix them by hand" })));
+  // A transport lists the units embarked in it; tapping one opens its card.
+  const aboard = passengersOf(u, false);
+  if (aboard.length) body.append(el("div", { class: "row" }, el("span", { class: "muted" }, "Embarked:"),
+    aboard.map((v) => btn(v.name + " · " + (v.models?.length || 0), () => { selected = v.id; cardMin = false; render(); }, { title: "Open this unit's card" }))));
   card.replaceChildren(head, body);
 }
 
@@ -3210,6 +3214,27 @@ function arrivalButtons(u) {
   if (u.locationState === "embarked") return [btn("Disembark", go("disembark"), { cls: "primary" })];
   return [];
 }
+/** The units embarked in a transport: every unit aboard (roots: false), or only the ones that get out on their own,
+    leaving attached leaders with their unit (roots: true). */
+function passengersOf(t, roots = true) {
+  if (!t) return [];
+  const aboard = units.filter((v) => v.locationState === "embarked" && v.transportId === t.id);
+  return roots ? aboard.filter((v) => !(v.attachedTo != null && aboard.some((w) => w.id === v.attachedTo))) : aboard;
+}
+/** Disembark from a transport (the long-press menu): one unit aboard is placed straight away; several open the unit
+    picker showing only them. */
+function disembarkFrom(t) {
+  const list = passengersOf(t);
+  if (!list.length) return toast((t?.name || "This unit") + " carries no units.");
+  const go = (u) => { selected = u.id; document.querySelector("dialog.hud")?.close(); render(); startPlacement("disembark"); };
+  if (list.length === 1) return go(list[0]);
+  sheet("Disembark from " + t.name, (b, rb) => {
+    b.append(...unitPicker([{ label: "", units: list, primary: go, primaryLabel: "Disembark", actions: (u) => [btn("Disembark", () => go(u), { cls: "primary" })] }], rb),
+      el("p", { class: "muted" }, "Pick the unit to get out, then tap the board where it sets up. Attached leaders come with their unit."));
+  });
+}
+window.passengersOf = passengersOf;
+window.disembarkFrom = disembarkFrom;
 function openUnits() {
   sheet("Units", (b, rebuild) => {
     const q = el("input", { type: "search", placeholder: "Find a unit…", value: unitQ, style: "width:100%;margin-bottom:6px" });
