@@ -2849,13 +2849,18 @@ function unembarkUnit(u) {
   commit("save", u.name + " taken out of its transport");
 }
 function openDeployPick(side) {
-  const st = gs(), dep = E.deploymentStatus(st);
-  const d = sheet("Place a " + SIDE_NAME[side] + " unit", (b, rb) => {
-    const list = dep.remaining[side].map((id) => st.units.find((u) => u.id === id)).filter(Boolean);
-    if (!list.length) b.append(el("p", { class: "muted" }, "No units left to place."));
-    for (const u of list) b.append(el("div", { class: "strat" }, el("div", { style: "flex:1" }, unitLabel(u)),
-      el("div", { class: "btns" }, btn("Place", () => placeUnit(u), { cls: "primary" }), btn("Reserves", () => { d.close(); reserveUnit(u); }, { title: "Reserves / " + E.label("dropIn").toLowerCase() + ": doesn't use a placement" }))));
-    b.append(el("p", { class: "muted" }, "Tap Place, tap the board inside your deployment zone, drag and rotate, then Accept. Attached leaders and embarked units come with their unit."));
+  // The same picker as the Deployment sheet (bases in formation or a list), for the player whose turn it is to place.
+  sheet("Place a " + SIDE_NAME[side] + " unit", (b, rb) => {
+    const st = gs(), dep = E.deploymentStatus(st);
+    const left = dep.remaining[side].map((id) => st.units.find((u) => u.id === id)).filter(Boolean);
+    if (!left.length) b.append(el("p", { class: "muted" }, "No units left to place."));
+    const transports = E.deployTransports(st, side);
+    const embarkBtn = (u) => { const rides = transports.filter((t) => t.id !== u.id); return rides.length ? btn("Embarked", () => pickTransport(u, rides), { title: "Declare this unit embarked in a transport: it isn't placed itself" }) : null; };
+    b.append(...unitPicker([{ label: "", units: left, primary: placeUnit, primaryLabel: "Place",
+      note: (u) => (E.placementCost(u) > 1 ? " · TITANIC (2 placements)" : ""),
+      actions: (u) => [btn("Place", () => placeUnit(u), { cls: "primary" }),
+        btn("Reserves", () => { reserveUnit(u); rb(); }, { title: "Reserves / " + E.label("dropIn").toLowerCase() + ": doesn't use a placement" }), embarkBtn(u)] }], rb));
+    b.append(el("p", { class: "muted" }, "Tap Place (or the unit), tap the board inside your deployment zone, drag and rotate, then Accept. Attached leaders and embarked units come with their unit."));
   });
 }
 function startBattle() {
