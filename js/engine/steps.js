@@ -160,7 +160,7 @@ export function attackSteps(a = {}) {
   const ig0 = dice.ignore, ig = ig0 && split && (ig0.saves?.left || []).length === split.saves.length && (ig0.dev?.left || []).length === split.dev.length ? ig0 : null;
   const left = ig ? [...ig.saves.left, ...ig.dev.left] : perWound;
   const dealt = left ? sum(left) : 0, ignored = perWound && left ? sum(perWound) - sum(left) : 0;
-  const damage = { count: save.decided.n, char: chr.D ?? null, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
+  const damage = { count: save.decided.n, char: chr.D ?? null, split, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
     decided: { key: "dealt", n: dealt }, toRoll: { key: "ignored", n: ignored } };
 
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };

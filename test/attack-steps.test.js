@@ -193,3 +193,9 @@ test("each change shows on its step as a sum: base, the rules' parts, the value"
   assert.deepEqual(s.damage.char, { key: "D", base: 1, parts: [{ label: "Rule D", op: "add", v: 1 }], value: 2 });
   assert.equal(s.hit.char, null);
 });
+test("the app passes the weapon and target characteristics and draws their sums", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /weapon: \{ A: A\.w\.A/);
+  assert.match(src, /\.char\b/);
+  assert.match(src, /rulesBox\("damage"\)/);
+});

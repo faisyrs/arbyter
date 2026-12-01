@@ -1692,7 +1692,11 @@ function attackInput(A) {
     saveOn: A.saveOn ?? 7, damage: A.damage, ignoreOn: A.ignoreOn, conds: A.conds,
     set: { ...A.set, ...(A.critHitOn !== 6 ? { critHit: A.critHitOn } : {}) }, adj: A.adj,
     over: { attacks: o.attacks, autoWounds: o.autoWounds, woundRolls: o.woundRolls, dev: o.dev, saveRolls: o.saveRolls, unsaved: o.unsaved },
-    dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll }, drop: A.drop };
+    dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll }, drop: A.drop,
+    // The characteristics the rules change: A per model (rolled totals for dice A), S against T, AP against the armour
+    // save (not the invulnerable one), and D (with any half-range bonus already in it).
+    weapon: { A: A.w.A, S: A.w.S, AP: A.w.AP, D: A.damage, instances: A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
+    target: { T: A.setup.T, Sv: A.setup.Sv, invuln: A.setup.invuln } };
 }
 // Every step of the attack, from the engine, in the shape the views and the log read.
 function attackCalc(A) {
@@ -1701,7 +1705,7 @@ function attackCalc(A) {
   const hit = sh.rolled && (R.autoHit || sh.count > 0) ? { hits: R.autoHit ? toWound : sh.rows.hit.length + sh.rows.crit.length + sh.extra, extra: sh.extra, autoWounds: auto, toWound, crits: sh.rows.crit.length } : null;
   const dev = sw.decided.n, wounds = sw.toRoll.n, saveable = ss.need < 7;
   const failed = Math.max(0, ss.decided.n - dev);
-  const split = E.attackDamages(failed, dev, A.damage, A.dmg);
+  const split = steps.damage.split ?? E.attackDamages(failed, dev, A.damage, A.dmg);
   // An ignore-wounds roll made for a different set of wounds no longer applies.
   const ignoreFits = !!(A.ignoreRoll && split && A.ignoreRoll.saves.left.length === split.saves.length && A.ignoreRoll.dev.left.length === split.dev.length);
   const left = ignoreFits ? A.ignoreRoll.saves.left : split?.saves || [], devLeft = ignoreFits ? A.ignoreRoll.dev.left : split?.dev || [];
@@ -1726,7 +1730,7 @@ function rollStep(A, key, st, mode) {
 }
 function attackRoll(A, step) {
   const c = attackCalc(A), S = c.steps;
-  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
+  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
   if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.woundRolls; delete A.over.autoWounds; }
   if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.saveRolls; delete A.over.dev; }
   if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.unsaved; }
@@ -1806,8 +1810,22 @@ const ruleFx = (c) => {
   if (e.rerollHit) out.push("re-roll " + (e.rerollHit === "ones" ? "1s" : "fails")); if (e.rerollWound) out.push("re-roll " + (e.rerollWound === "ones" ? "1s" : "fails"));
   if (e.critExtraHits) out.push("crit +" + e.critExtraHits + " hit"); if (e.critAutoWound) out.push("crit wounds"); if (e.critMortals) out.push("crit → mortal");
   if (e.critHit) out.push("crit " + e.critHit + "+"); if (e.critWound) out.push("crit " + e.critWound + "+");
+  for (const [k, xs] of Object.entries(e.chars || {})) for (const x of xs) out.push(charOp(k, x));
   return out.join(", ");
 };
+// A characteristic change as the rules say it: "+1 A", "-1 D", "½ D". AP changes read as the rule words them ("+1 AP").
+const charOp = (k, x) => (x.op === "add" ? "+" + x.v + " " + k : x.op === "sub" ? "−" + x.v + " " + k : x.op === "mul" ? "×" + x.v + " " + k : x.op === "div" ? (x.v === 2 ? "½ " + k : k + " ÷" + x.v) : k + " " + x.v);
+/* A characteristic as a sum, from a step's char ({key, base, parts, value}): "A 2 +1 = 3", "S 4 +2 = 6",
+   "AP -1 −1 = -2" (the engine holds AP as penetration: 1 for AP -1), "D D3 −1" (dice: changed per roll). */
+function charSum(ch) {
+  if (!ch) return null;
+  const ap = ch.key === "AP", show = (n) => (typeof n !== "number" ? n : ap ? String(n ? -n : 0) : String(n));
+  const part = (p) => {
+    const sign = ap ? (p.op === "add" ? "−" : p.op === "sub" ? "+" : "") : p.op === "add" ? "+" : p.op === "sub" ? "−" : "";
+    return el("span", { title: p.label }, " " + (sign ? sign + p.v : p.op === "mul" ? "×" + p.v : p.op === "div" ? "÷" + p.v : "set " + show(p.v)));
+  };
+  return el("span", { class: "ac-char", title: ch.parts.map((p) => p.label).join(" · ") }, ch.key + " " + show(ch.base), ch.parts.map(part), ch.value != null ? " = " + show(ch.value) : "");
+}
 function openAttackCard(A) {
   document.querySelector("dialog.hud")?.close();
   document.getElementById("attackCard")?.remove();
@@ -1863,7 +1881,9 @@ function openAttackCard(A) {
     return b;
   };
   const targetLine = (c, key, st, after) => {
-    const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+" : key === "wound" ? "S" + (A.w.S ?? "?") + " v T" + (A.setup.T ?? "?") : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
+    const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
+      : key === "wound" ? (st.char ? [charSum(st.char), " v T " + (A.setup.T ?? "?")] : "S" + (A.w.S ?? "?") + " v T" + (A.setup.T ?? "?"))
+      : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
     if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically");
     const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";
@@ -1909,6 +1929,7 @@ function openAttackCard(A) {
     const after = has && ui.folded;
     if (!after) out.push(el("div", { class: "ac-lbl" }, "Rules for the " + STEP_LABEL[key].toLowerCase() + " roll"), rulesBox(key));
     else out.push(foldedLine(key));
+    if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
     out.push(targetLine(c, key, st, after));
     const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
     if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
@@ -1930,7 +1951,8 @@ function openAttackCard(A) {
   };
   const damageParts = (c) => {
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
-    out.push(el("div", { class: "ac-line" }, "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.dev ? " (" + c.dev + " mortal)" : "")) : null,
+    out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
+    out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.dev ? " (" + c.dev + " mortal)" : "")) : null,
       !fixed && d.count ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "damage"); draw(); } }, A.dmg ? "Roll again" : "Roll damage") : null));
     if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "ignoreOn"); draw(); } }, A.ignoreRoll ? "Roll again" : "Roll ignore-wounds")));
