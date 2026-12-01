@@ -83,3 +83,9 @@ test("fixed damage needs no roll; dealt counts it per unsaved wound", () => {
   const s = E.attackSteps(base({ damage: "2", dice: { hit: [4, 4], wound: [4, 4], save: [1, 1] } }));
   assert.deepEqual([s.damage.count, s.damage.perWound, s.damage.dealt], [2, [2, 2], 4]);
 });
+
+test("the app builds the attack from attackSteps and no longer adds cover into the base", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /E\.attackSteps\(attackInput\(A\)\)/);
+  assert.doesNotMatch(src, /hitOn: setup\.hitOn/);
+});

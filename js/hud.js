@@ -1675,61 +1675,70 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
   if (!strats) loadStrats();
   const used = E.stratagemsUsedOn(st, E.attachedGroup(st, m).map((x) => x.id), strats || []);
   const halfRange = opts.melee ? undefined : (q.halfShots || 0) >= (q.shots || 1) ? true : !q.halfShots ? false : undefined;
-  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange });
+  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange, cover: setup.cover });
   // Weapon rules the player can switch on: the common ones listed (off) on their steps, the rest under "Other rules".
   const tk = [...(vs?.keywords || v.keywords || []), ...(vs?.faction_keywords || [])];
   const options = E.weaponOptions({ melee: !!opts.melee, targetKeywords: tk, have: conds });
   conds.push(...options.likely);
   return { attacker, m, w, v, q, opts, setup, near, conds, vs, others: options.others,
-    mods: { hit: 0, wound: 0, save: 0 }, rr: { hit: null, wound: null },
-    attacks: setup.attacks, atkRoll: null, hitOn: setup.hitOn, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
+    mods: { hit: 0, wound: 0, save: 0 }, rr: { hit: null, wound: null }, set: {}, adj: {}, drop: {},
+    attacks: setup.attacks, atkRoll: null, hitOn: setup.bs, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
     hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
     over: {}, fresh: null };
 }
-const attackEff = (A) => E.conditionEffects([...A.conds, { on: true, effect: { hit: A.mods.hit, wound: A.mods.wound, save: A.mods.save, rerollHit: A.rr.hit, rerollWound: A.rr.wound } }]);
+// The engine's input for this attack: the base numbers, the rules (plus the player's modifiers and re-rolls as one
+// more rule), typed numbers, corrections, and every die rolled or dropped. Counter corrections from the older views'
+// names (hits, wounds, failed) are read as the engine's.
+function attackInput(A) {
+  const o = A.over, mine = { id: "mods", label: "Your modifier", source: "you", on: true,
+    effect: { hit: A.mods.hit, wound: A.mods.wound, save: A.mods.save, rerollHit: A.rr.hit, rerollWound: A.rr.wound } };
+  return { attacks: o.attacks ?? A.attacks, autoHit: !!A.setup.rules?.autoHit, bs: A.hitOn, woundOn: A.woundOn, critWoundOn: A.critWoundOn,
+    saveOn: A.saveOn ?? 7, damage: A.damage, ignoreOn: A.ignoreOn, conds: [...A.conds, mine],
+    set: { ...A.set, ...(A.critHitOn !== 6 ? { critHit: A.critHitOn } : {}) }, adj: A.adj,
+    over: { attacks: o.attacks, autoWounds: o.autoWounds, woundRolls: o.woundRolls ?? o.hits, dev: o.dev, saveRolls: o.saveRolls ?? o.wounds,
+      unsaved: o.unsaved ?? (o.failed != null ? o.failed + (o.dev ?? 0) : undefined) },
+    dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll }, drop: A.drop };
+}
+const attackEff = (A) => E.attackSteps(attackInput(A)).eff;
+// Every step of the attack, from the engine, in the shape the views and the log read.
 function attackCalc(A) {
-  const eff = attackEff(A), R = A.setup.rules, o = A.over;
-  const nAtk = o.attacks ?? A.attacks ?? 0;
-  const hit = R.autoHit ? E.hitStep([], { autoHit: true, attacks: nAtk }) : A.hit && A.hit.length === nAtk ? E.hitStep(A.hit, { hitOn: A.hitOn ?? 6, mod: eff.hit, critOn: Math.min(A.critHitOn, eff.critHit ?? 6), critExtraHits: eff.critExtraHits, critAutoWound: eff.critAutoWound }) : null;
-  const toWound = o.hits ?? hit?.toWound ?? 0, auto = hit?.autoWounds ?? 0;
-  const wound = A.wound && A.wound.length === toWound ? E.woundStep(A.wound, { woundOn: A.woundOn ?? 4, mod: eff.wound, critOn: Math.min(A.critWoundOn ?? 6, eff.critWound ?? 6), critMortals: eff.critMortals }) : null;
-  const wounds = o.wounds ?? (wound ? wound.wounds : 0) + auto, dev = o.dev ?? wound?.critMortals ?? 0;
-  const saveOn = A.saveOn ?? 7, saveable = saveOn - Math.max(-1, Math.min(1, eff.save)) <= 6;
-  const save = A.save && A.save.length === wounds ? E.saveStep(A.save, { saveOn, mod: eff.save }) : null;
-  const failed = o.failed ?? (save ? save.failed : saveable ? 0 : wounds);
+  const steps = E.attackSteps(attackInput(A)), sh = steps.hit, sw = steps.wound, ss = steps.save, R = A.setup.rules;
+  const nAtk = R.autoHit ? sh.toRoll.n : sh.count, toWound = sh.toRoll.n, auto = sh.decided.n;
+  const hit = sh.rolled && (R.autoHit || sh.count > 0) ? { hits: R.autoHit ? toWound : sh.rows.hit.length + sh.rows.crit.length + sh.extra, extra: sh.extra, autoWounds: auto, toWound, crits: sh.rows.crit.length } : null;
+  const dev = sw.decided.n, wounds = sw.toRoll.n, saveable = ss.need < 7;
+  const failed = Math.max(0, ss.decided.n - dev);
   const split = E.attackDamages(failed, dev, A.damage, A.dmg);
   const left = A.ignoreRoll && split ? A.ignoreRoll.saves.left : split?.saves || [], devLeft = A.ignoreRoll && split ? A.ignoreRoll.dev.left : split?.dev || [];
   const sum = (xs) => xs.reduce((x, y) => x + y, 0);
-  return { eff, nAtk, hit, critHit: Math.min(A.critHitOn, eff.critHit ?? 6), critWound: Math.min(A.critWoundOn ?? 6, eff.critWound ?? 6), toWound, auto, wound, wounds, dev, save, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
-    hitNeed: A.hitOn != null ? Math.min(6, Math.max(2, A.hitOn - Math.max(-1, Math.min(1, eff.hit)))) : null,
-    woundNeed: Math.min(6, Math.max(2, (A.woundOn ?? 4) - Math.max(-1, Math.min(1, eff.wound)))),
-    saveNeed: Math.min(7, saveOn - Math.max(-1, Math.min(1, eff.save))) };
+  return { steps, eff: steps.eff, nAtk, hit, critHit: sh.critOn ?? 7, critWound: sw.critOn, toWound, auto, wound: sw.rolled && sw.count > 0 ? { wounds: wounds - auto, critMortals: dev } : null,
+    wounds, dev, save: ss.rolled && ss.count > 0 ? { failed } : null, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
+    hitNeed: sh.need, woundNeed: sw.need ?? 4, saveNeed: ss.need };
 }
 const d6s = (n) => E.rollDice(n);
-// Roll a step; re-rolls in force are made straight away (the first roll is kept to show what changed).
+// Roll a step; re-rolls in force are made straight away (the first roll is kept to show what changed). A step that
+// already has dice and is short of the count keeps them and rolls only the rest.
+function rollStep(A, key, st, mode) {
+  const more = Array.isArray(A[key]) && A[key].length && st.short > 0;
+  const d = more ? A[key].slice() : [], start = d.length;
+  d.push(...d6s(more ? st.short : st.count));
+  const first = more ? (A[key + "First"] || A[key]).concat(d.slice(start)) : d.slice();
+  const good = (x) => x !== 1 && ((st.critOn != null && x >= st.critOn) || (st.need != null && x >= st.need));
+  const re = mode && st.rerollAllowed ? d.map((x, i) => i).filter((i) => i >= start && (mode === "ones" ? d[i] === 1 : !good(d[i]))) : [];
+  for (const i of re) d[i] = d6s(1)[0];
+  A[key] = d; A[key + "First"] = first; A[key + "Re"] = (more ? A[key + "Re"] || [] : []).concat(re);
+  if (!more) delete A.drop[key];
+}
 function attackRoll(A, step) {
-  const c = attackCalc(A);
-  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; A.hit = null; }
-  if (step === "hit") {
-    const d = d6s(c.nAtk), ok = E.hitStep(d, { hitOn: A.hitOn ?? 6, mod: c.eff.hit, critOn: c.critHit }).ok;
-    A.hitFirst = d.slice(); A.hitRe = c.eff.rerollHit ? d.map((x, i) => i).filter((i) => (c.eff.rerollHit === "ones" ? d[i] === 1 : !ok[i])) : [];
-    for (const i of A.hitRe) d[i] = d6s(1)[0];
-    A.hit = d; delete A.over.hits; A.wound = null;
-  }
-  if (step === "wound") {
-    const d = d6s(c.toWound), ok = E.woundStep(d, { woundOn: A.woundOn ?? 4, mod: c.eff.wound, critOn: c.critWound }).ok;
-    A.woundFirst = d.slice(); A.woundRe = c.eff.rerollWound ? d.map((x, i) => i).filter((i) => (c.eff.rerollWound === "ones" ? d[i] === 1 : !ok[i])) : [];
-    for (const i of A.woundRe) d[i] = d6s(1)[0];
-    A.wound = d; delete A.over.wounds; delete A.over.dev; A.save = null;
-  }
-  if (step === "save") { A.save = d6s(c.wounds); A.saveFirst = null; A.saveRe = []; delete A.over.failed; A.dmg = null; A.ignoreRoll = null; }
+  const c = attackCalc(A), S = c.steps;
+  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
+  if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.hits; delete A.over.woundRolls; delete A.over.autoWounds; }
+  if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.wounds; delete A.over.saveRolls; delete A.over.dev; }
+  if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.failed; delete A.over.unsaved; }
   if (step === "damage") { A.dmg = Array.from({ length: c.failed + c.dev }, () => E.rollExpr(A.damage)); A.ignoreRoll = null; }
   if (step === "ignoreOn" && c.split) A.ignoreRoll = { saves: E.applyIgnoreWounds(c.split.saves, A.ignoreOn), dev: E.applyIgnoreWounds(c.split.dev, A.ignoreOn) };
   A.fresh = step; A.pickRe = null;
 }
-// What a step's dice feed: changing them clears the steps after.
-const AFTER = { hit: (A) => { A.wound = null; }, wound: (A) => { A.save = null; }, save: (A) => { A.dmg = null; A.ignoreRoll = null; } };
 // Tap a die: in re-roll mode it is re-rolled (each die once); otherwise its value steps up by one.
 function tapDie(A, key, i, nv, redraw) {
   if (A.pickRe === key) {
@@ -1737,16 +1746,15 @@ function tapDie(A, key, i, nv, redraw) {
     if (!r) return toast("That die has already been re-rolled.");
     A[key] = r.dice; A[key + "First"] = r.first; A[key + "Re"] = r.re;
   } else A[key][i] = nv;
-  AFTER[key](A); redraw();
+  redraw();
 }
 const rerollBtn = (A, key, redraw) => btn(A.pickRe === key ? "✓ Done re-rolling" : "Re-roll dice…", () => { A.pickRe = A.pickRe === key ? null : key; redraw(); },
   { cls: A.pickRe === key ? "primary" : "", title: "Then tap each die to re-roll it" });
 const rerollHint = (A, key) => (A.pickRe === key ? el("span", { class: "muted", style: "font-size:11px" }, "Tap the dice to re-roll; each die once.") : null);
 // − / + on the number of dice a step will roll (an attack's own count, the hits, the wounds, the failed saves).
-const COUNT_CLEARS = { attacks: (A) => { A.hit = null; }, hits: (A) => { A.wound = null; }, wounds: (A) => { A.save = null; }, failed: (A) => { A.dmg = null; A.ignoreRoll = null; } };
 const countAdj = (A, key, cur, redraw) => [
-  btn("−", () => { A.over[key] = Math.max(0, cur - 1); COUNT_CLEARS[key](A); redraw(); }, { title: "One die fewer", disabled: cur <= 0 }),
-  btn("+", () => { A.over[key] = cur + 1; COUNT_CLEARS[key](A); redraw(); }, { title: "One die more" })];
+  btn("−", () => { A.over[key] = Math.max(0, cur - 1); redraw(); }, { title: "One die fewer", disabled: cur <= 0 }),
+  btn("+", () => { A.over[key] = cur + 1; redraw(); }, { title: "One die more" })];
 // Conditions panel: each one a toggle; detected ones start on, suggestions (from ability text) start off.
 const condChip = (c, redraw) => el("button", { class: "cond-chip" + (c.on ? " on" : "") + (c.id.startsWith("text:") ? " sugg" : ""),
   title: (c.summary ? c.summary + "\n" : "") + (c.on ? "Applied" : c.when ? "Check: " + c.when : "Not applied") + " · from " + c.source + (c.kind ? " (" + c.kind + ")" : "") + " · tap to switch",
