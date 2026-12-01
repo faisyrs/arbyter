@@ -1,4 +1,5 @@
 // Engine module: datasheets. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
+import { RULESET } from "../ruleset.js";
 import { applyFootprints, modelCenter } from "./geometry.js";
 import { slug } from "./rules.js";
 import { dispositionName, hasEffect, log, setPlayerSetup } from "./state.js";
@@ -86,7 +87,9 @@ export function unitMembers(state, u) {
 /** The best (lowest) Leadership among the members' values ("6+", 7, ...); null when none is known. */
 export function bestLeadership(values) {
   const n = (values || []).map((v) => parseInt(String(v ?? "").replace("+", ""), 10)).filter((v) => v > 0);
-  return n.length ? Math.min(...n) : null;
+  if (!n.length) return null;
+  const { min, max } = RULESET.limits.Ld; // Leadership stays between 5+ and 8+ after every modifier
+  return Math.min(max, Math.max(min, Math.min(...n)));
 }
 /** Whether u is leading a unit: attached to a bodyguard that is still in the battle. */
 export function isLeading(state, u) {

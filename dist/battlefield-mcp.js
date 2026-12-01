@@ -169,7 +169,7 @@ function rollAdvance(state2, u, roll) {
 }
 function rollCharge(state2, u, dice, opts = {}) {
   recordMoves(state2);
-  const roll = dice.reduce((a, b) => a + Number(b), 0);
+  const roll = Math.min(RULESET.limits.charge.max, dice.reduce((a, b) => a + Number(b), 0) + (Number(opts.mod) || 0));
   resetOrigin(u, "charge");
   u.bonus = roll - Number(u.move || 0);
   addEffect(state2, u, { label: "Charged", expires: "end_of_turn" });
@@ -185,7 +185,8 @@ function startPileIn(state2, u, mode = "pile_in") {
 }
 function useStratagem(state2, side, strat, u) {
   upgradeState(state2);
-  const sc = state2.score[side], cp = Number(strat.cp || 0), cpFrom = Number(sc.cp || 0);
+  const sc = state2.score[side], cpFrom = Number(sc.cp || 0);
+  const cp = Math.max(0, Number(strat.cp || 0) + Math.min(RULESET.limits.cpRise, Number(strat.cpChange) || 0));
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state2, side) + " has " + cpFrom);
   sc.cp = cpFrom - cp;
   sc.cpByRound[state2.turn.round] = sc.cp;

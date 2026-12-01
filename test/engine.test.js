@@ -1178,3 +1178,14 @@ test("a secondary scored now, or in an earlier round, records the round and turn
   E.setSecondary(s, "p2", { name: "Centre Ground", done: true, round: 2 });
   assert.equal(s.score.p2.secondaries[0].doneRound, 2);
 });
+
+test("Ld stays between 5+ and 8+; a charge roll is at most 12; a stratagem's CP rises by at most 1 and never below 0", () => {
+  assert.equal(E.bestLeadership(["4+"]), 5);
+  assert.equal(E.bestLeadership(["9+"]), 8);
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [{ id: 1, name: "Grunts", side: "p1", x: 5, y: 5, move: 6, models: [{ x: 0, y: 0 }] }] });
+  s.turn = { round: 1, active: "p1", phase: "charge", started: true };
+  assert.equal(E.rollCharge(s, s.units[0], [6, 6], { mod: 1 }).roll, 12);
+  s.score.p1.cp = 5;
+  assert.equal(E.useStratagem(s, "p1", { name: "X", cp: 1, cpChange: 2 }).cp, 2);
+  assert.equal(E.useStratagem(s, "p1", { name: "Y", cp: 1, cpChange: -3 }).cp, 0);
+});

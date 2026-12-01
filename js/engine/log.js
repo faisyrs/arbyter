@@ -1,4 +1,5 @@
 // Engine module: log. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
+import { RULESET } from "../ruleset.js";
 import { catalog, findUnit, maxWounds } from "./datasheets.js";
 import { modelCenter, round2, unitDistance } from "./geometry.js";
 import { EPS, PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
@@ -46,7 +47,8 @@ export function rollAdvance(state, u, roll) {
     that ends within engagement range of the target. `reachable` checks the first condition; the path is the player's. */
 export function rollCharge(state, u, dice, opts = {}) {
   recordMoves(state);
-  const roll = dice.reduce((a, b) => a + Number(b), 0);
+  // A charge roll is at most 12 after its modifiers.
+  const roll = Math.min(RULESET.limits.charge.max, dice.reduce((a, b) => a + Number(b), 0) + (Number(opts.mod) || 0));
   resetOrigin(u, "charge"); u.bonus = roll - Number(u.move || 0);
   addEffect(state, u, { label: "Charged", expires: "end_of_turn" });
   const foes = (state.units || []).filter((v) => v.side !== u.side && isOnTable(v));
@@ -64,7 +66,9 @@ export function startPileIn(state, u, mode = "pile_in") {
 /** Spend CP on a stratagem and log what was used, on which unit. */
 export function useStratagem(state, side, strat, u) {
   upgradeState(state);
-  const sc = state.score[side], cp = Number(strat.cp || 0), cpFrom = Number(sc.cp || 0);
+  // A modifier raises a stratagem's cost by at most 1, and the cost never falls below 0.
+  const sc = state.score[side], cpFrom = Number(sc.cp || 0);
+  const cp = Math.max(0, Number(strat.cp || 0) + Math.min(RULESET.limits.cpRise, Number(strat.cpChange) || 0));
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state, side) + " has " + cpFrom);
   sc.cp = cpFrom - cp; sc.cpByRound[state.turn.round] = sc.cp;
   return log(state, { kind: "stratagem", side, turnSide: state.turn?.active ?? side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
