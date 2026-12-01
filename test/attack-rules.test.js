@@ -166,3 +166,11 @@ test("a critical-wounds rule switched on lowers the critical wound roll", () => 
   assert.equal(E.conditionEffects([{ ...c, on: true }]).critWound, 4);
   assert.equal(E.conditionEffects([c]).critWound, null);
 });
+
+test("a rule whose effect comes from a D6 table is offered off, to switch on when the roll gives it", () => {
+  const r = [{ name: "Wild Gadgets", summary: "In your Shooting phase, when a unit's ranged attacks all target one enemy unit, roll one D6: 1 the target gets a 4+ invulnerable save; 2-3 another enemy unit within 3\" suffers D3 mortal wounds; 4 those attacks get +1 to hit rolls; 5 the target loses cover; 6 the target has -1 Toughness." }];
+  const c = E.attackConditions({ weapon: { name: "Gun" }, attacker: { side: "p1" }, target: { side: "p2" }, attackerSheet: { keywords: ["GADGETEER"], abilities: [] }, melee: false, attackerRules: r, turn: { phase: "shooting", active: "p1", started: true } });
+  assert.equal(c.length, 1);
+  assert.equal(c[0].on, false);
+  assert.match(c[0].when, /roll/);
+});

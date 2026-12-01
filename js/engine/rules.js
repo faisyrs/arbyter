@@ -510,6 +510,8 @@ export function ruleCondition(text, ctx = {}) {
     if (s[1] && !/^(?:friendly|enemy|your|the|all|each|other|any|an?|one|and|or)$/i.test(s[1])) open.push("it is " + s[1] + " " + s[2]);
     break;
   }
+  // An effect that comes from a dice table ("roll one D6: ... 4 +1 to hit ...") applies only when the roll gives it.
+  if (/\broll (?:one |a |two |either one or two )?D6\b[^.]*:/i.test(t)) open.push("the D6 roll gives it");
   const eff = (label) => (ctx.attacker?.effects || []).some((e) => String(e.label).toLowerCase() === label);
   for (const [re, label] of [[/\b(?:if|while) this unit (?:remained stationary|did not move)[^,.]*/i, "remained stationary"], [/\b(?:if|while) this unit (?:advanced)[^,.]*/i, "advanced"], [/\b(?:if|while|on a turn in which) this unit (?:made a charge move|charged)[^,.]*/i, "charged"]])
     if ((m = t.match(re)) && eff(label)) cut(m[0]);
