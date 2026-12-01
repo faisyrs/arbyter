@@ -29,6 +29,20 @@ function gs() {
   return st;
 }
 const selUnit = () => (typeof unit === "function" ? unit() : null);
+
+/* ---------- actions: every change to the game goes through the engine ----------
+   act() applies one action (E.apply) and adopts the new state in place: the units array and loadedMetadata keep their
+   identity, so the rest of the app reads the result as before. Unit objects are replaced; look units up again after. */
+const world = () => ({ map: activeCatalogMap ? { ...activeCatalogMap.map, features: features() } : null, terrain: terrain() });
+function act(action) {
+  const r = E.apply(gs(), action, world(), { allow_overrun: true });
+  const { units: next, ...rest } = r.state;
+  units.splice(0, units.length, ...next);
+  for (const k of Object.keys(loadedMetadata)) delete loadedMetadata[k];
+  Object.assign(loadedMetadata, rest);
+  return r;
+}
+const unitById = (id) => units.find((v) => v.id === id);
 const features = () => (activeCatalogMap?.features || []);
 const objectives = () => E.objectivesFromFeatures(features());
 const terrain = () => E.terrainContext(features(), gs().obstacles);
@@ -873,19 +887,17 @@ function updateCard() {
   W.onchange = () => {
     snap();
     // A W typed here overrides the datasheet for every model of the unit; cleared, the datasheet applies again.
-    const olds = u.models.map((m) => E.maxWounds(u, m)), nw = Number(W.value) || null;
-    u.override = { ...(u.override || {}) }; if (nw) u.override.W = nw; else delete u.override.W;
-    if (!nw && !u.override.W && !Object.keys(u.override).length) delete u.override;
-    u.models.forEach((m, i) => { const W2 = E.maxWounds(u, m); if (W2) m.wounds = m.wounds == null || m.wounds === olds[i] ? W2 : Math.min(m.wounds, W2); });
+    const nw = Number(W.value) || null;
+    act({ type: "unit_edit", unit: u.id, wounds_override: nw });
     commit("damage", u.name + ": W " + (nw ?? "unknown"));
   };
   body.append(el("div", { class: "row" },
     u.locationState === "destroyed"
-      ? btn("Restore unit", () => { snap(); E.restoreUnit(gs(), u); commit("damage", u.name + " restored"); })
-      : [btn("−1 W", () => hurt(u, 1)), btn("Damage…", () => openDamage(u)), btn("−Model", () => startPick(u), { disabled: !alive || !E.isOnTable(u), title: "Choose which models to remove" }), btn("+Model", () => { snap(); E.reviveModel(gs(), u); commit("damage", u.name + ": model returned"); }, { disabled: !lost }), btn("Destroy", () => { if (confirm("Destroy " + u.name + "?")) { snap(); E.destroyUnit(gs(), u); commit("damage", u.name + " destroyed"); } })],
+      ? btn("Restore unit", () => { snap(); act({ type: "restore", unit: u.id }); commit("damage", u.name + " restored"); })
+      : [btn("−1 W", () => hurt(u, 1)), btn("Damage…", () => openDamage(u)), btn("−Model", () => startPick(u), { disabled: !alive || !E.isOnTable(u), title: "Choose which models to remove" }), btn("+Model", () => { snap(); act({ type: "revive_model", unit: u.id }); commit("damage", u.name + ": model returned"); }, { disabled: !lost }), btn("Destroy", () => { if (confirm("Destroy " + u.name + "?")) { snap(); act({ type: "destroy", unit: u.id }); commit("damage", u.name + " destroyed"); } })],
     el("label", { class: "stats" }, "W ", W)));
   body.append(el("div", { class: "row" },
-    (u.effects || []).map((e) => el("span", { class: "chip", title: "Tap to remove · expires " + (typeof e.expires === "string" ? e.expires.replace(/_/g, " ") : "later"), onclick: () => { snap(); E.removeEffect(gs(), u, e.id); commit("effect"); } }, e.label, " ×")),
+    (u.effects || []).map((e) => el("span", { class: "chip", title: "Tap to remove · expires " + (typeof e.expires === "string" ? e.expires.replace(/_/g, " ") : "later"), onclick: () => { snap(); act({ type: "effect", unit: u.id, id: e.id, remove: true }); commit("effect"); } }, e.label, " ×")),
     btn("+Effect", () => openEffects(u)), s ? btn("Datasheet", () => openSheet(u, s)) : btn("Link sheet", () => openLink(u)), btn("Gear", () => openSheet(u, s, "gear"), { title: "Each model's weapons and wargear; fix them by hand" })));
   card.replaceChildren(head, body);
 }
@@ -893,24 +905,24 @@ function updateCard() {
 function updateHud() { updateTop(); updatePhaseBar(); updateCard(); }
 
 /* ---------- actions ---------- */
-function tag(u, label) { if (!u) return; snap(); const q = E.quickEffects().find((x) => x.label === label || x.key === label) || { label }; E.addEffect(gs(), u, q); commit("effect", u.name + ": " + label); }
-function hurt(u, n, model) { snap(); const r = E.applyWounds(gs(), u, n, { model }); commit("damage", u.name + (r.destroyed ? " destroyed" : r.removed ? ": " + r.removed + " model(s) removed" : ": " + n + " damage")); }
-function advanceUnit(u) { if (!u) return; snap(); const r = d6(); E.rollAdvance(gs(), u, r); commit("move", u.name + " advances +" + r + "″" + (E.allowance(u) == null ? "" : " (allowance " + E.allowance(u) + "″)")); ruleEvent("advance", u); }
+function tag(u, label) { if (!u) return; snap(); const q = E.quickEffects().find((x) => x.label === label || x.key === label) || { label }; act({ type: "effect", unit: u.id, ...q }); commit("effect", u.name + ": " + label); }
+function hurt(u, n, model) { snap(); const r = act({ type: "damage", unit: u.id, wounds: n, model, remove_now: true }).applied[0]; commit("damage", u.name + (r.destroyed ? " destroyed" : r.removed ? ": " + r.removed + " model(s) removed" : ": " + n + " damage")); }
+function advanceUnit(u) { if (!u) return; snap(); const r = d6(); act({ type: "advance", unit: u.id, roll: r }); u = unitById(u.id); commit("move", u.name + " advances +" + r + "″" + (E.allowance(u) == null ? "" : " (allowance " + E.allowance(u) + "″)")); ruleEvent("advance", u); }
 function chargeUnit(u) {
   if (!u) return; snap();
-  const c = E.rollCharge(gs(), u, [d6(), d6()]);
+  const c = act({ type: "charge", unit: u.id, dice: [d6(), d6()] }).applied[0];
   commit("move", u.name + " charge roll " + c.roll + "″" + (c.target ? " · nearest enemy " + c.target + " " + c.distance.toFixed(1) + "″" + (c.reachable ? " ✓ roll exceeds it; needs a legal move ending within " + E.ENGAGEMENT_RANGE + "″" : " ✗ short") : ""));
 }
-function pileIn(u, label) { if (!u) return; snap(); E.startPileIn(gs(), u, label === "Consolidate" ? "consolidate" : "pile_in"); commit("move", u.name + ": " + label + " up to 3″ (drag the unit)"); }
+function pileIn(u, label) { if (!u) return; snap(); act({ type: label === "Consolidate" ? "consolidate" : "pile_in", unit: u.id }); commit("move", u.name + ": " + label + " up to 3″ (drag the unit)"); }
 function nerveTest(u) {
   if (!u) return;
   const s = sheetFor(u), ld = parseInt(String(s?.profiles?.[0]?.Ld ?? "").replace("+", "")) || null;
   const a = d6(), b = d6(), r = a + b;
   snap();
-  E.logEntry(gs(), { kind: "nerve", unit: u.id, name: u.name, dice: [a, b], ld, passed: ld == null ? null : r >= ld });
+  act({ type: "nerve_test", unit: u.id, dice: [a, b], ld });
   if (ld == null) { toast("Rolled " + a + "+" + b + " = " + r + ". No Leadership on file; decide pass/fail.", 6000); commit("effect"); return; }
-  if (r >= ld) { for (const e of (u.effects || []).filter((x) => x.key === "shaken")) E.removeEffect(gs(), u, e.id); commit("effect", u.name + " passes the " + E.label("nerveTest").toLowerCase() + " (" + r + " vs " + ld + "+)"); }
-  else { E.addEffect(gs(), u, E.quickEffects().find((x) => x.key === "shaken")); commit("effect", u.name + " is " + E.label("shaken").toLowerCase() + " (" + r + " vs " + ld + "+)"); }
+  if (r >= ld) commit("effect", u.name + " passes the " + E.label("nerveTest").toLowerCase() + " (" + r + " vs " + ld + "+)");
+  else commit("effect", u.name + " is " + E.label("shaken").toLowerCase() + " (" + r + " vs " + ld + "+)");
 }
 /* Going back a phase. Right after advancing (nothing changed since), Back restores the table exactly as it was —
    expired effects, CP and movement included. Otherwise it only moves the phase marker back and keeps later changes. */
@@ -941,8 +953,7 @@ async function prevPhase() {
   if (!pv) return toast("Already at the start of the game.");
   if (!confirm("Go back to " + posLabel(pv) + "?\n\nChanges made since stay as they are. Effects that expired and CP gained when the phase advanced are not restored; adjust them by hand if needed.")) return;
   snap();
-  if (t.over) delete t.over;
-  E.setPhase(st, pv);
+  act({ type: "phase", round: pv.round, active: pv.active, to: pv.phase, reopen: true });
   rings = false; losTarget = null;
   await commit("turn", "Back to " + posLabel(pv));
 }
@@ -954,7 +965,7 @@ async function nextPhase() {
   }
   const endTurn = t.phase === "fight";
   snap();
-  const r = E.advancePhase(st);
+  const r = act({ type: "phase", to: "next" }).applied[0];
   rings = false; losTarget = null;
   await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : ""));
   phaseBack.push({ game: cloudGameId ?? null, after: stateKey(cloudState()) });
@@ -1159,18 +1170,18 @@ function openDamage(u) {
     const n = el("input", { type: "number", min: 1, value: 1, style: "width:70px" }), dmg = el("input", { type: "number", min: 1, value: 1, style: "width:70px" });
     b.append(el("div", { class: "btns" }, el("label", {}, "Failed saves / wounds ", n), el("label", {}, " Damage each ", dmg)));
     b.append(el("div", { class: "btns", style: "margin-top:8px" },
-      btn("Apply as failed saves", () => { snap(); const r = E.applyWounds(gs(), u, Number(n.value), { damage: Number(dmg.value) }); d.close(); commit("damage", u.name + ": " + r.removed + " removed, " + r.remaining + " left"); }),
-      btn("Apply as total wounds", () => { snap(); const r = E.applyWounds(gs(), u, Number(n.value) * Number(dmg.value)); d.close(); commit("damage", u.name + ": " + r.removed + " removed, " + r.remaining + " left"); })));
+      btn("Apply as failed saves", () => { snap(); const r = act({ type: "damage", unit: u.id, wounds: Number(n.value), damage: Number(dmg.value), remove_now: true }).applied[0]; d.close(); commit("damage", u.name + ": " + r.removed + " removed, " + r.remaining + " left"); }),
+      btn("Apply as total wounds", () => { snap(); const r = act({ type: "damage", unit: u.id, wounds: Number(n.value) * Number(dmg.value), remove_now: true }).applied[0]; d.close(); commit("damage", u.name + ": " + r.removed + " removed, " + r.remaining + " left"); })));
   });
 }
 
 function openEffects(u) {
   sheet("Effects — " + u.name, (b, _r, d) => {
-    b.append(el("div", { class: "btns" }, E.quickEffects().map((q) => btn(q.label, () => { snap(); E.addEffect(gs(), u, q); d.close(); commit("effect", u.name + ": " + q.label); }))));
+    b.append(el("div", { class: "btns" }, E.quickEffects().map((q) => btn(q.label, () => { snap(); act({ type: "effect", unit: u.id, ...q }); d.close(); commit("effect", u.name + ": " + q.label); }))));
     const label = el("input", { placeholder: "Custom effect, e.g. +1 to wound", style: "flex:1" });
     const exp = el("select", {}, ["end_of_phase", "end_of_turn", "end_of_round", "start_of_your_command", "manual"].map((x) => el("option", { value: x }, x.replace(/_/g, " "))));
     exp.value = "end_of_turn";
-    b.append(el("h3", {}, "Custom"), el("div", { class: "btns" }, label, exp, btn("Add", () => { if (!label.value.trim()) return; snap(); E.addEffect(gs(), u, { label: label.value.trim(), expires: exp.value }); d.close(); commit("effect"); })));
+    b.append(el("h3", {}, "Custom"), el("div", { class: "btns" }, label, exp, btn("Add", () => { if (!label.value.trim()) return; snap(); act({ type: "effect", unit: u.id, label: label.value.trim(), expires: exp.value }); d.close(); commit("effect"); })));
   });
 }
 
@@ -1199,7 +1210,7 @@ function drawStrats(b, u, s, rebuild) {
   const cur = E.playerSetup(st, u.side).detachment || "";
   const combo = cur && !dets.includes(cur) ? [el("option", { value: cur, selected: true }, cur)] : [];
   const pick = el("select", { title: "Detachment(s) for this army (saved with the game; set by importing your army list)" }, el("option", { value: "" }, "All detachments"), ...combo, dets.map((d) => el("option", { value: d, selected: d === cur }, d)));
-  pick.onchange = () => { E.setPlayerSetup(st, u.side, { detachment: pick.value || null }); commit("save", "Detachment: " + (pick.value || "all")); rebuild(); };
+  pick.onchange = () => { act({ type: "player_setup", side: u.side, detachment: pick.value || null }); commit("save", "Detachment: " + (pick.value || "all")); rebuild(); };
   const q = el("input", { placeholder: "Search: AP, mortal, reserves…", value: stratQ, style: "flex:1;min-width:120px" });
   q.oninput = () => { stratQ = q.value; clearTimeout(q.t); q.t = setTimeout(() => { rebuild(); const n = document.querySelector("dialog.hud input[placeholder^=Search]"); n?.focus(); n?.setSelectionRange(n.value.length, n.value.length); }, 250); };
   const tagBtn = (t) => btn(t, () => { stratTags.has(t) ? stratTags.delete(t) : stratTags.add(t); rebuild(); }, { cls: stratTags.has(t) ? "on" : "" });
@@ -1221,7 +1232,7 @@ function drawStrats(b, u, s, rebuild) {
       el("div", {}, ruleText(x.summary)),
       el("div", { class: "btns" }, btn("Use · " + x.cp + "CP", () => {
         snap();
-        try { E.useStratagem(st, u.side, x, u); } catch (e) { toast(e.message); return; }
+        try { act({ type: "stratagem", side: u.side, name: x.name, cp: Number(x.cp || 0), unit: u.id }); } catch (e) { toast(e.message.replace(/^#\d+ \S+( \S+)?: /, "")); return; }
         commit("stratagem", SIDE_NAME[u.side] + " used " + x.name + " on " + u.name + " · " + st.score[u.side].cp + "CP left"); rebuild();
       }, { disabled: Number(st.score[u.side]?.cp || 0) < Number(x.cp || 0) }))));
   }
@@ -1488,7 +1499,7 @@ function removeCasualties(ids) {
   const st = gs(), list = units.filter((u) => ids.includes(u.id) && u.models?.some((m) => m.slain));
   if (!list.length) return;
   snap();
-  const names = list.map((u) => u.name + " (" + E.removeSlain(st, u).length + ")");
+  const names = list.map((u) => u.name + " (" + act({ type: "remove_slain", unit: u.id }).applied[0].removed + ")");
   commit("damage", "Removed casualties: " + names.join(", "));
 }
 function casualtyNotice(after) {
@@ -2390,7 +2401,7 @@ function openLog() {
       el("div", { class: "btns", style: "margin-top:8px" },
         dep ? null : btn("Record things at this time", () => { startAsOf({ round: turnPick.round, active: turnPick.side, phase: turnPick.phase }); }, { cls: "primary", title: "Score VP or add what was forgotten as if it happened then; the game stays where it is" }),
         dep ? null : btn("Set the turn to this", () => {
-          snap(); E.setPhase(st, { round: turnPick.round, active: turnPick.side, phase: turnPick.phase }); st.turn.started = true;
+          snap(); act({ type: "phase", round: turnPick.round, active: turnPick.side, to: turnPick.phase, started: true });
           commit("turn", "Turn set to " + label()); turnPick = null; rebuild();
         }, { title: "Moves the turn marker; units stay where they are" }),
         btn("Roll back to here (copy)", () => { const tp = { ...turnPick }; rollBackCopy((p) => E.revisionForTurn(p, tp.round === "deployment" ? "deployment" : { round: tp.round, active: tp.side, phase: tp.phase }), tp.round === "deployment" ? "the start of deployment" : "the start of " + label()); },
@@ -2542,9 +2553,10 @@ function pickBar() {
       if (!v || !E.isOnTable(v)) return endPick();
       const mids = [...picking.mids].filter((id) => v.models.some((m) => m.mid === id));
       if (!mids.length) return pickBar();
-      const out = (snap(), E.removeModelsById(gs(), v, mids));
+      const labels = v.models.filter((m) => mids.includes(m.mid)).map((m) => E.modelLabel(v, m));
+      snap(); act({ type: "remove_models", unit: v.id, model_ids: mids });
       endPick();
-      commit("damage", v.name + ": removed " + out.map((m) => E.modelLabel(v, m)).join(", "));
+      commit("damage", v.name + ": removed " + labels.join(", "));
     }, { cls: "primary", disabled: !n }), btn("Cancel", endPick)));
 }
 document.head.append(el("style", {}, `#pickBar{position:absolute;left:50%;transform:translateX(-50%);bottom:44px;z-index:7;width:min(96%,520px);background:#152732f0;border:1px solid #ff8080;border-radius:12px;padding:6px 8px;color:#eaf1f6;font-size:12px}

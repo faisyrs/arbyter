@@ -19,7 +19,11 @@ var ACTION_TYPES = [
   "phase",
   "stratagem",
   "secondary",
-  "set"
+  "set",
+  "revive_model",
+  "unit_edit",
+  "nerve_test",
+  "player_setup"
 ];
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -115,7 +119,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (!(roll >= 2 && roll <= 12) || dice && dice.some((d) => !(d >= 1 && d <= 6))) fail("roll 2-12 (or dice: two D6) required");
         if (c.target != null && !findUnit(state2, c.target)) fail("charge target not found: " + c.target);
         const e = rollCharge(state2, u, dice || [roll], { target: c.target });
-        applied.push({ op: "charge", unit: u.name, allowance: allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
+        applied.push({ op: "charge", unit: u.name, roll: e.roll, allowance: allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
         break;
       }
       case "location":
@@ -212,13 +216,64 @@ function applyAll(input, actions, world = {}, opts = {}) {
         restoreUnit(state2, u);
         applied.push({ op: "restore", unit: u.name });
         break;
-      case "effect":
+      case "effect": {
         if (!u) fail("unit required");
-        if (!c.label) fail("label required");
-        if (c.remove) removeEffect(state2, u, c.label);
-        else addEffect(state2, u, { label: c.label, expires: c.expires, mods: c.mods, note: c.reason });
-        applied.push({ op: "effect", unit: u.name, label: c.label, removed: !!c.remove });
+        if (c.remove) {
+          if (!c.id && !c.label) fail("id or label required");
+          removeEffect(state2, u, c.id ?? c.label);
+        } else {
+          if (!c.label) fail("label required");
+          addEffect(state2, u, { key: c.key, label: c.label, kind: c.kind, expires: c.expires, mods: c.mods, note: c.note ?? c.reason });
+        }
+        applied.push({ op: "effect", unit: u.name, label: c.label ?? c.id, removed: !!c.remove });
         break;
+      }
+      case "revive_model":
+        if (!u) fail("unit required");
+        reviveModel(state2, u);
+        applied.push({ op, unit: u.name, models: u.models.length });
+        break;
+      case "unit_edit": {
+        if (!u) fail("unit required");
+        if ("wounds_override" in c) {
+          const olds = u.models.map((mm) => maxWounds(u, mm)), nw = Number(c.wounds_override) || null;
+          u.override = { ...u.override || {} };
+          if (nw) u.override.W = nw;
+          else delete u.override.W;
+          if (!Object.keys(u.override).length) delete u.override;
+          u.models.forEach((mm, k) => {
+            const W2 = maxWounds(u, mm);
+            if (W2) mm.wounds = mm.wounds == null || mm.wounds === olds[k] ? W2 : Math.min(mm.wounds, W2);
+          });
+        }
+        applied.push({ op, unit: u.name, fields: Object.keys(c).filter((k) => !["op", "type", "unit", "by"].includes(k)) });
+        break;
+      }
+      case "nerve_test": {
+        if (!u) fail("unit required");
+        const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null;
+        if (!dice || dice.some((d) => !(d >= 1 && d <= 6))) fail("dice: two D6 required");
+        const ld = c.ld == null ? null : Number(c.ld), roll = dice[0] + dice[1], passed = ld == null ? null : roll >= ld;
+        logEntry(state2, { kind: "nerve", unit: u.id, name: u.name, dice, ld, passed });
+        if (passed === true) for (const e of (u.effects || []).filter((x) => x.key === "shaken")) removeEffect(state2, u, e.id);
+        if (passed === false && !hasEffect(u, "shaken")) addEffect(state2, u, quickEffects().find((x) => x.key === "shaken"));
+        applied.push({ op, unit: u.name, roll, ld, passed });
+        break;
+      }
+      case "player_setup": {
+        if (!SIDES.includes(c.side)) fail("side must be " + SIDES.join(" or "));
+        const patch = {};
+        for (const k of ["detachment", "role", "disposition"]) if (k in c) patch[k] = c[k];
+        if (Object.keys(patch).length) setPlayerSetup(state2, c.side, patch);
+        if ("name" in c) {
+          state2.setup ??= {};
+          state2.setup.names ??= {};
+          if (c.name) state2.setup.names[c.side] = String(c.name);
+          else delete state2.setup.names[c.side];
+        }
+        applied.push({ op, side: c.side, ...patch, ..."name" in c ? { name: c.name } : {} });
+        break;
+      }
       case "score": {
         if (c.mission) {
           const sc = setCondition(state2, c.side, c.round || state2.turn.round, { kind: c.kind === "secondary" ? "secondary" : "primary", mission: c.mission, index: c.index ?? 0, vp: c.vp, n: c.n ?? 1, label: c.reason });
@@ -229,9 +284,11 @@ function applyAll(input, actions, world = {}, opts = {}) {
       case "phase": {
         if (c.to === "next" || !c.to && !c.phase && c.round == null) {
           const r = advancePhase(state2);
-          applied.push({ op: "phase", to: r.to, prompts: r.prompts });
+          applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver });
         } else {
+          if (c.reopen && state2.turn) delete state2.turn.over;
           setPhase(state2, { round: c.round, active: c.active, phase: c.to || c.phase });
+          if (c.started) state2.turn.started = true;
           applied.push({ op: "phase", to: { ...state2.turn } });
         }
         break;
@@ -769,6 +826,19 @@ function removeModelCount(state2, u, count) {
   const n = Math.min(u.models.length, Math.max(0, Math.floor(count)));
   return removeModels(state2, u, Array.from({ length: n }, (_, k) => u.models.length - 1 - k));
 }
+function reviveModel(state2, u) {
+  const m = u.casualties?.pop();
+  if (!m) throw Error("No casualties to return");
+  delete m.removedRound;
+  delete m.removedPhase;
+  m.wounds = maxWounds(u, m) || Number(m.wounds) || 1;
+  u.models.push(m);
+  u.modelCount = u.models.length;
+  if (u.locationState === "destroyed") u.locationState = u.destroyedFrom || "deployed";
+  if (u.origin?.models) u.origin.models.push(modelCenter(u, m));
+  log(state2, { kind: "revive", unit: u.id, name: u.name });
+  return m;
+}
 function destroyUnit(state2, u, opts = {}) {
   if (u.locationState !== "destroyed") u.destroyedFrom = u.locationState;
   for (const v of state2.units) if (String(v.transportId) === String(u.id) && v.locationState === "embarked") v.needsEmergencyDisembark = true;
@@ -1257,6 +1327,18 @@ function logEntry(state2, entry) {
   return e;
 }
 var log = logEntry;
+var quickEffects = () => [
+  { label: "Advanced", kind: "status", expires: "end_of_turn" },
+  { label: "Fell back", kind: "status", expires: "end_of_turn" },
+  { label: "Remained stationary", kind: "status", expires: "end_of_turn" },
+  { key: "shaken", label: label("shaken"), kind: "debuff", mods: { oc: 0 }, expires: "start_of_your_command" },
+  { label: "Charged", kind: "status", expires: "end_of_turn" },
+  { label: "Fights first", kind: "buff", expires: "end_of_turn" },
+  { label: "Shot", kind: "status", expires: "end_of_phase" },
+  { label: "Fought", kind: "status", expires: "end_of_phase" },
+  { key: "hardToHit", label: label("hardToHit") + " / -1 to hit", kind: "buff", mods: { hit: -1 }, expires: "end_of_phase" },
+  { label: "Cover +1 save", kind: "buff", mods: { save: 1 }, expires: "end_of_phase" }
+];
 var effectSeq = 0;
 function addEffect(state2, u, effect) {
   upgradeUnit(u);

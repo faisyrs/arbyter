@@ -7,7 +7,8 @@ import * as E from "../engine.js";
 
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
-  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set"];
+  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
+  "revive_model", "unit_edit", "nerve_test", "player_setup"];
 
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -90,7 +91,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         if (!(roll >= 2 && roll <= 12) || (dice && dice.some((d) => !(d >= 1 && d <= 6)))) fail("roll 2-12 (or dice: two D6) required");
         if (c.target != null && !E.findUnit(state, c.target)) fail("charge target not found: " + c.target);
         const e = E.rollCharge(state, u, dice || [roll], { target: c.target });
-        applied.push({ op: "charge", unit: u.name, allowance: E.allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
+        applied.push({ op: "charge", unit: u.name, roll: e.roll, allowance: E.allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
         break;
       }
       case "location":
@@ -156,7 +157,49 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       case "remove_models": { if (!u) fail("unit required"); const out = Array.isArray(c.model_ids) ? E.removeModelsById(state, u, c.model_ids) : Array.isArray(c.indexes) ? E.removeModels(state, u, c.indexes) : E.removeModelCount(state, u, c.count ?? 1); applied.push({ op: "remove_models", unit: u.name, removed: out.length, remaining: u.models.length }); break; }
       case "destroy": if (!u) fail("unit required"); E.destroyUnit(state, u, { by: c.reason }); applied.push({ op: "destroy", unit: u.name }); break;
       case "restore": if (!u) fail("unit required"); E.restoreUnit(state, u); applied.push({ op: "restore", unit: u.name }); break;
-      case "effect": if (!u) fail("unit required"); if (!c.label) fail("label required"); if (c.remove) E.removeEffect(state, u, c.label); else E.addEffect(state, u, { label: c.label, expires: c.expires, mods: c.mods, note: c.reason }); applied.push({ op: "effect", unit: u.name, label: c.label, removed: !!c.remove }); break;
+      case "effect": {
+        // Add an effect (a quick effect's key, kind and mods come along), or remove one by its id or its label.
+        if (!u) fail("unit required");
+        if (c.remove) { if (!c.id && !c.label) fail("id or label required"); E.removeEffect(state, u, c.id ?? c.label); }
+        else { if (!c.label) fail("label required"); E.addEffect(state, u, { key: c.key, label: c.label, kind: c.kind, expires: c.expires, mods: c.mods, note: c.note ?? c.reason }); }
+        applied.push({ op: "effect", unit: u.name, label: c.label ?? c.id, removed: !!c.remove });
+        break;
+      }
+      case "revive_model": if (!u) fail("unit required"); E.reviveModel(state, u); applied.push({ op, unit: u.name, models: u.models.length }); break;
+      case "unit_edit": {
+        // Wounds per model typed in by hand (null: the datasheet's again); models keep damage taken.
+        if (!u) fail("unit required");
+        if ("wounds_override" in c) {
+          const olds = u.models.map((mm) => E.maxWounds(u, mm)), nw = Number(c.wounds_override) || null;
+          u.override = { ...(u.override || {}) }; if (nw) u.override.W = nw; else delete u.override.W;
+          if (!Object.keys(u.override).length) delete u.override;
+          u.models.forEach((mm, k) => { const W2 = E.maxWounds(u, mm); if (W2) mm.wounds = mm.wounds == null || mm.wounds === olds[k] ? W2 : Math.min(mm.wounds, W2); });
+        }
+        applied.push({ op, unit: u.name, fields: Object.keys(c).filter((k) => !["op", "type", "unit", "by"].includes(k)) });
+        break;
+      }
+      case "nerve_test": {
+        // Two dice against Leadership (ld; null when unknown): logged; failing adds the shaken effect, passing removes it.
+        if (!u) fail("unit required");
+        const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null;
+        if (!dice || dice.some((d) => !(d >= 1 && d <= 6))) fail("dice: two D6 required");
+        const ld = c.ld == null ? null : Number(c.ld), roll = dice[0] + dice[1], passed = ld == null ? null : roll >= ld;
+        E.logEntry(state, { kind: "nerve", unit: u.id, name: u.name, dice, ld, passed });
+        if (passed === true) for (const e of (u.effects || []).filter((x) => x.key === "shaken")) E.removeEffect(state, u, e.id);
+        if (passed === false && !E.hasEffect(u, "shaken")) E.addEffect(state, u, E.quickEffects().find((x) => x.key === "shaken"));
+        applied.push({ op, unit: u.name, roll, ld, passed });
+        break;
+      }
+      case "player_setup": {
+        // A player's detachment, role, disposition, or army name (null clears it).
+        if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
+        const patch = {};
+        for (const k of ["detachment", "role", "disposition"]) if (k in c) patch[k] = c[k];
+        if (Object.keys(patch).length) E.setPlayerSetup(state, c.side, patch);
+        if ("name" in c) { state.setup ??= {}; state.setup.names ??= {}; if (c.name) state.setup.names[c.side] = String(c.name); else delete state.setup.names[c.side]; }
+        applied.push({ op, side: c.side, ...patch, ...("name" in c ? { name: c.name } : {}) });
+        break;
+      }
       case "score": {
         if (c.mission) {
           const sc = E.setCondition(state, c.side, c.round || state.turn.round, { kind: c.kind === "secondary" ? "secondary" : "primary", mission: c.mission, index: c.index ?? 0, vp: c.vp, n: c.n ?? 1, label: c.reason });
@@ -164,7 +207,12 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         } else applied.push({ op: "score", ...E.addVP(state, c.side, c.kind || "primary", c.delta, c.reason) });
         break;
       }
-      case "phase": { if (c.to === "next" || (!c.to && !c.phase && c.round == null)) { const r = E.advancePhase(state); applied.push({ op: "phase", to: r.to, prompts: r.prompts }); } else { E.setPhase(state, { round: c.round, active: c.active, phase: c.to || c.phase }); applied.push({ op: "phase", to: { ...state.turn } }); } break; }
+      case "phase": {
+        // to: "next" advances (effects expire, CP is gained); otherwise the turn marker is set (reopen: a finished game resumes).
+        if (c.to === "next" || (!c.to && !c.phase && c.round == null)) { const r = E.advancePhase(state); applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver }); }
+        else { if (c.reopen && state.turn) delete state.turn.over; E.setPhase(state, { round: c.round, active: c.active, phase: c.to || c.phase }); if (c.started) state.turn.started = true; applied.push({ op: "phase", to: { ...state.turn } }); }
+        break;
+      }
       case "stratagem": {
         if (!c.side || !c.name || !(Number(c.cp) >= 0)) fail("side, name and cp required");
         const e = E.useStratagem(state, c.side, { name: String(c.name), cp: Number(c.cp) }, u || undefined);

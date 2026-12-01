@@ -79,3 +79,32 @@ test("each applied action is recorded in the state's journal, with who and when"
   assert.deepEqual(E.startJournal(r.state).journal, []);
   assert.equal(r.state.journal.length, 2, "startJournal doesn't change its input");
 });
+
+test("app actions: effects by key or id, revived models, wound overrides, nerve tests, player setup", () => {
+  const s = started([inf(1, "p1", 10, 10, 3, { wounds: 2 }), inf(2, "p2", 30, 30)]);
+  const fx = E.quickEffects().find((q) => q.key === "shaken");
+  let r = E.apply(s, { type: "effect", unit: "U1", ...fx });
+  const e = r.state.units[0].effects[0];
+  assert.equal(e.key, "shaken"); assert.equal(e.kind, "debuff"); assert.deepEqual(e.mods, { oc: 0 });
+  r = E.apply(r.state, { type: "effect", unit: "U1", id: e.id, remove: true });
+  assert.deepEqual(r.state.units[0].effects, []);
+  r = E.apply(s, { type: "damage", unit: "U1", wounds: 2, remove_now: true });
+  assert.equal(r.state.units[0].models.length, 2);
+  r = E.apply(r.state, { type: "revive_model", unit: "U1" });
+  assert.equal(r.state.units[0].models.length, 3);
+  r = E.apply(s, { type: "unit_edit", unit: "U1", wounds_override: 3 });
+  assert.equal(r.state.units[0].override.W, 3);
+  r = E.apply(r.state, { type: "unit_edit", unit: "U1", wounds_override: null });
+  assert.equal(r.state.units[0].override, undefined);
+  r = E.apply(s, { type: "nerve_test", unit: "U1", dice: [1, 2], ld: 7 });
+  assert.equal(r.applied[0].passed, false); assert.ok(E.hasEffect(r.state.units[0], "shaken"));
+  assert.ok(r.events.some((x) => x.kind === "nerve"), JSON.stringify(r.events.map((x) => x.kind)));
+  r = E.apply(r.state, { type: "nerve_test", unit: "U1", dice: [4, 4], ld: 7 });
+  assert.equal(E.hasEffect(r.state.units[0], "shaken"), false);
+  r = E.apply(s, { type: "player_setup", side: "p2", detachment: "Test Wing", name: "Blue" });
+  assert.equal(E.playerSetup(r.state, "p2").detachment, "Test Wing"); assert.equal(E.sideName(r.state, "p2"), "Blue");
+  r = E.apply(s, { type: "phase", to: "next" });
+  assert.ok(Array.isArray(r.applied[0].expired));
+  r = E.apply(s, { type: "charge", unit: "U1", dice: [3, 4] });
+  assert.equal(r.applied[0].roll, 7);
+});
