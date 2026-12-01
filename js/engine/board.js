@@ -1,0 +1,115 @@
+// Engine module: board. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
+import { RULESET } from "../ruleset.js";
+import { coherency, insidePoly, modelPolygons, pointPoly, polyDistance, rings, round2 } from "./geometry.js";
+import { ENGAGEMENT_RANGE, EPS, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, hasEffect, isOnTable } from "./state.js";
+
+/* ---------- objectives ---------- */
+
+/**
+ * 11th edition: an objective is the terrain area whose footprint holds the marker.
+ * Each objective gets the rings of that area (MultiPolygon members); if no area
+ * contains the marker, it falls back to a 3″ radius around the marker.
+ */
+export function objectivesFromFeatures(features = []) {
+  const areas = features.filter((f) => f.feature_type === "terrain_area").map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
+  return features
+    .filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point")
+    .map((f, i) => {
+      const p = f.geometry.coordinates;
+      let area = areas.find((a) => a.rings.some((r) => insidePoly(p, r)));
+      if (!area) {
+        // Marker drawn just outside an outline: take the closest area within 1″.
+        let best = null, bd = 1;
+        for (const a of areas) for (const r of a.rings) { const d = pointPoly(p, r); if (d < bd) { bd = d; best = a; } }
+        area = best;
+      }
+      return { id: f.feature_id || f.feature_type + "-" + i, kind: f.feature_type.replace("_objective", ""), side: f.geometry.side || null, x: p[0], y: p[1], area: area?.id || null, rings: area?.rings || null };
+    });
+}
+
+/** Does a model footprint overlap (touch) any ring? */
+export const overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
+
+export function unitOC(u, opts = {}) {
+  if (hasEffect(u, "shaken")) return 0;
+  const mod = (u.effects || []).find((e) => e.mods && e.mods.oc != null);
+  if (mod) return Number(mod.mods.oc);
+  if (u.oc != null) return Number(u.oc);
+  if (opts.datasheetOC != null) return Number(opts.datasheetOC);
+  return u.vehicle ? 2 : 1;
+}
+
+/** Objective control: sums OC of models whose footprint overlaps the objective's terrain area (any overlap counts). */
+export function objectiveControl(state, objectives, opts = {}) {
+  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
+  const prev = state.objectiveHolds || {};
+  const result = objectives.map((o) => {
+    const oc = { p1: 0, p2: 0 }, contributors = [];
+    for (const u of state.units) {
+      if (!isOnTable(u)) continue;
+      const per = unitOC(u, opts);
+      // Slain models waiting to be removed control nothing.
+      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
+      if (n) { oc[u.side] += n * per; contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per }); }
+    }
+    let controller = oc.p1 > oc.p2 ? "p1" : oc.p2 > oc.p1 ? "p2" : null;
+    // Sticky control (e.g. "remains under your control") can be set by marking the objective.
+    if (!controller && prev[o.id]?.sticky && oc.p1 === 0 && oc.p2 === 0) controller = prev[o.id].side;
+    return { id: o.id, kind: o.kind, x: round2(o.x), y: round2(o.y), area: o.area ?? null, method: o.rings ? "terrain area" : "3in radius (no area found)", oc, controller, contributors };
+  });
+  return { objectives: result, held: { p1: result.filter((r) => r.controller === "p1").length, p2: result.filter((r) => r.controller === "p2").length } };
+}
+
+/* ---------- deployment zones ---------- */
+
+export function deploymentZone(features, role) {
+  const f = features.find((x) => x.feature_type === role + "_deployment");
+  return f ? rings(f.geometry)[0] : null;
+}
+
+/** Unit wholly within its deployment zone? role = 'attacker'|'defender'. */
+export function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
+  if (!zone) return null;
+  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
+}
+
+/** What is wrong with a unit's spot during deployment (it has no movement budget then): outside its deployment zone
+ *  (when the zone is known), within 8" of an enemy model, overlapping another model, or out of coherency. */
+export function deploymentIssues(state, u, zone, { coherent = true } = {}) {
+  const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
+  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
+  const e = placementError(state, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
+  if (e) out.push(e);
+  if (coherent) for (const i of coherency(state, u).issues) out.push(i);
+  return out;
+}
+export function sideRole(setup, side) {
+  return setup?.players?.[side]?.role || null;
+}
+
+/* ---------- placement checks (moved from the MCP) ---------- */
+
+export function placementError(state, u, p, rule) {
+  const W = Number(state.board?.width || 44), H = Number(state.board?.height || 60);
+  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat();
+  if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
+  const units = state.units;
+  if (rule.action === "disembark") {
+    const carrier = units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed");
+    if (!carrier) return "Transport is not deployed.";
+    const hull = modelPolygons(carrier);
+    if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "″ of transport.";
+    const er = rule.engage ?? ENGAGEMENT_RANGE;
+    for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
+      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < er - EPS) return "Within engagement range (" + er + "″) of " + v.name + ".";
+  } else {
+    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
+      return "Entire unit must be wholly within " + rule.edge + "″ of one battlefield edge.";
+    for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
+      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) <= rule.enemy + EPS) return "Too close to " + v.name + " (must be more than " + rule.enemy + "″).";
+  }
+  for (const v of units.filter((v) => v.id !== u.id && v.locationState === "deployed"))
+    for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < EPS) return "Models overlap " + v.name + ".";
+  return null;
+}
+

@@ -57,9 +57,7 @@ var EFFECTS = Object.freeze({
   deathBlast: (v) => "may explode when destroyed (" + v + ")"
 });
 
-// js/engine.js
-var APP_NAME = "Grim Dark Battles";
-var ENGINE_VERSION = 2;
+// js/engine/vocabulary.js
 var VOCAB = null;
 var KW = [];
 var PHRASES = { events: {}, conditions: {}, affects: {} };
@@ -127,329 +125,8 @@ function keywordEffect(text) {
   }
   return null;
 }
-var ENGAGEMENT_RANGE = RULESET.engagementRange;
-var PHASES = RULESET.phases;
-var PHASE_LABEL = { command: "Command", movement: "Movement", shooting: "Shooting", charge: "Charge", fight: "Fight" };
-var SIDES = ["p1", "p2"];
-var STATE_VERSION = 2;
-function checkState(state2) {
-  if (!state2 || state2.version !== STATE_VERSION) throw Error("This game was saved by an older version of the app and can't be opened.");
-  return state2;
-}
-var playerSetup = (state2, side) => ({ ...state2?.setup?.players?.[side] || {} });
-function setPlayerSetup(state2, side, patch) {
-  state2.setup ??= {};
-  state2.setup.players ??= {};
-  const cur = { ...state2.setup.players[side] || {}, ...patch };
-  for (const k of Object.keys(cur)) if (cur[k] == null) delete cur[k];
-  state2.setup.players[side] = cur;
-  return cur;
-}
-var OBJECTIVE_RANGE = RULESET.objectiveRange;
-var OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
-var PILE_IN = RULESET.pileIn;
-var EPS = 5e-3;
-var CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
-var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
-var other = (side) => side === "p1" ? "p2" : "p1";
-var fpOk = (fp) => fp && (fp.kind === "base" || fp.kind === "hull") && Number(fp.w) > 0 && Number(fp.l) > 0;
-function legacyFootprint(u, m = {}) {
-  const w = Number(m.widthMm || u.widthMm), l = Number(m.lengthMm || u.lengthMm), shape = m.shape || u.shape;
-  if (w > 0 && l > 0) return { kind: !shape || shape === "rectangle" ? "hull" : "base", w, l };
-  if (Number(u.baseSize) > 0) return { kind: "base", w: Number(u.baseSize), l: Number(u.baseSize) };
-  return null;
-}
-function modelFootprint(u, m = {}) {
-  for (const fp of [m.footprint, u.footprint]) if (fpOk(fp)) return fp;
-  if (u.footprint?.unknown) return null;
-  return legacyFootprint(u, m);
-}
-function modelDims(u, m = {}) {
-  const fp = modelFootprint(u, m);
-  if (!fp) return { w: 1, h: 1, shape: "hexagon", unknown: true };
-  return { w: fp.w / 25.4, h: fp.l / 25.4, shape: fp.kind === "hull" ? fp.polygon ? "polygon" : "rectangle" : fp.w === fp.l ? "circle" : "oval", polygon: fp.polygon };
-}
-function footprintsFromSheet(sheet) {
-  const text = String(sheet?.base || "");
-  const one = (t) => {
-    let m = t.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*mm/i);
-    if (m) return { kind: "base", w: +m[1], l: +m[2] };
-    m = t.match(/(\d+(?:\.\d+)?)\s*mm/i);
-    return m ? { kind: "base", w: +m[1], l: +m[1] } : null;
-  };
-  const kinds = {};
-  for (const [, who, size2] of text.matchAll(/\(\s*([A-Za-z][A-Za-z' -]*?)\s+(\d[^)]*mm)\s*\)/g)) {
-    const fp = one(size2);
-    if (fp) kinds[who.trim()] = fp;
-  }
-  const main = text.replace(/\([^)]*\)/g, "");
-  const hull = /\b(model|hull)\b/i.test(main), size = one(main);
-  const unit = hull ? size ? { ...size, kind: "hull" } : null : size;
-  return { unit, kinds };
-}
-function applyFootprints(u, sheet) {
-  if (!sheet) return false;
-  const { unit, kinds } = footprintsFromSheet(sheet);
-  let changed = false;
-  if (!u.footprint?.set) {
-    const fp = unit || { unknown: true };
-    if (JSON.stringify(u.footprint) !== JSON.stringify(fp)) {
-      u.footprint = fp;
-      changed = true;
-    }
-  }
-  for (const m of [...u.models || [], ...u.casualties || []]) {
-    const k = Object.keys(kinds).find((who) => new RegExp("\\b" + who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i").test(String(m.kind || "")));
-    if (k && !m.footprint?.set && JSON.stringify(m.footprint) !== JSON.stringify(kinds[k])) {
-      m.footprint = kinds[k];
-      changed = true;
-    }
-  }
-  return changed;
-}
-function attachedUnits(state2, u, from) {
-  return (state2?.units || []).filter((v) => v.attachedTo != null && String(v.attachedTo) === String(u.id) && v.side === u.side && (from == null || (v.locationState ?? "deployed") === from));
-}
-function attachedPositions(state2, root, p, from = root.locationState) {
-  const a = (Number(p.angle) || 0) * Math.PI / 180, out = [];
-  const halfW = (v) => Math.max(...(v.models || [{ x: 0 }]).map((m) => Math.abs(Number(m.x) || 0) + modelDims(v, m).w / 2));
-  let offset = Math.min(...(root.models || [{ x: 0 }]).map((m) => (Number(m.x) || 0) - modelDims(root, m).w / 2));
-  for (const v of attachedUnits(state2, root, from)) {
-    const r = halfW(v);
-    offset -= r + 0.2;
-    out.push({ unit: v, x: p.x + offset * Math.cos(a), y: p.y + offset * Math.sin(a), angle: Number(p.angle) || 0 });
-    offset -= r;
-  }
-  return out;
-}
-function modelCenter(u, m, x = u.x, y = u.y, angle = u.angle ?? 0) {
-  const a = Number(angle) * Math.PI / 180;
-  return { x: x + m.x * Math.cos(a) - m.y * Math.sin(a), y: y + m.x * Math.sin(a) + m.y * Math.cos(a) };
-}
-function recentreUnit(u) {
-  const ms = u?.models || [];
-  if (!ms.length || !Number.isFinite(u.x) || !Number.isFinite(u.y)) return false;
-  const cs = ms.map((m) => modelCenter(u, m));
-  const cx = cs.reduce((a2, c) => a2 + c.x, 0) / cs.length, cy = cs.reduce((a2, c) => a2 + c.y, 0) / cs.length;
-  if (Math.hypot(cx - u.x, cy - u.y) < 0.01) return false;
-  const a = -((u.angle ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-  ms.forEach((m, i) => {
-    const dx = cs[i].x - cx, dy = cs[i].y - cy;
-    m.x = dx * cos - dy * sin;
-    m.y = dx * sin + dy * cos;
-  });
-  u.x = cx;
-  u.y = cy;
-  return true;
-}
-function modelPolygon(u, m, x = u.x, y = u.y, angle = u.angle ?? 0, segments = 32) {
-  const a = Number(angle) * Math.PI / 180, c = Math.cos(a), d = Math.sin(a);
-  const { w, h, shape, polygon } = modelDims(u, m), hw = w / 2, hh = h / 2;
-  const local = shape === "polygon" ? polygon.map(([px, py]) => [px / 25.4, py / 25.4]) : shape === "hexagon" ? Array.from({ length: 6 }, (_, i) => [hw * Math.cos(i * Math.PI / 3), hh * Math.sin(i * Math.PI / 3)]) : shape === "rectangle" ? [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]] : Array.from({ length: segments }, (_, i) => [hw * Math.cos(i * 2 * Math.PI / segments), hh * Math.sin(i * 2 * Math.PI / segments)]);
-  const ma = (Number(m.angle) || 0) * Math.PI / 180, mc = Math.cos(ma), ms = Math.sin(ma);
-  return local.map(([qx, qy]) => {
-    const px = qx * mc - qy * ms, py = qx * ms + qy * mc;
-    return [x + (px + m.x) * c - (py + m.y) * d, y + (px + m.x) * d + (py + m.y) * c];
-  });
-}
-function modelPolygons(u, x = u.x, y = u.y, angle = u.angle ?? 0) {
-  return (u.models || []).map((m) => modelPolygon(u, m, x, y, angle));
-}
-function pointSegment(p, a, b) {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-}
-function insidePoly(p, poly) {
-  let hit = false;
-  for (let i = 0, j2 = poly.length - 1; i < poly.length; j2 = i++) {
-    const a = poly[i], b = poly[j2];
-    if (a[1] > p[1] !== b[1] > p[1] && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
-  }
-  return hit;
-}
-function pointPoly(p, poly) {
-  return insidePoly(p, poly) ? 0 : Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
-}
-var cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-function segmentsIntersect(p, q, r, s) {
-  const d1 = cross(p, q, r), d2 = cross(p, q, s), d3 = cross(r, s, p), d4 = cross(r, s, q);
-  return d1 * d2 < 0 && d3 * d4 < 0;
-}
-function polyDistance(a, b) {
-  for (let i = 0; i < a.length; i++)
-    for (let j2 = 0; j2 < b.length; j2++)
-      if (segmentsIntersect(a[i], a[(i + 1) % a.length], b[j2], b[(j2 + 1) % b.length])) return 0;
-  if (insidePoly(a[0], b) || insidePoly(b[0], a)) return 0;
-  return Math.min(...a.map((p) => pointPoly(p, b)), ...b.map((p) => pointPoly(p, a)));
-}
-function segmentPolyIntersects(p, q, poly) {
-  if (insidePoly(p, poly) || insidePoly(q, poly)) return true;
-  for (let i = 0; i < poly.length; i++) if (segmentsIntersect(p, q, poly[i], poly[(i + 1) % poly.length])) return true;
-  return false;
-}
-function rings(geometry) {
-  if (!geometry?.coordinates) return [];
-  if (geometry.type === "Polygon") return [geometry.coordinates[0]];
-  if (geometry.type === "MultiPolygon") return geometry.coordinates.map((p) => p[0]);
-  return [];
-}
-var isOnTable = (u) => (u.locationState ?? "deployed") === "deployed";
-var unitKeywords = (u) => (u.keywords || []).map((k) => String(k).toUpperCase());
-function defaultTurn(setup = {}) {
-  const first = setup.firstSide || (setup.players?.p2?.role === "attacker" ? "p2" : "p1");
-  return { round: 1, active: first, first, phase: "command", started: false };
-}
-var DISPOSITIONS = ["Take and Hold", "Purge the Foe", "Disruption", "Reconnaissance", "Priority Assets"];
-var dispositionName = (t) => DISPOSITIONS.find((d) => d.toLowerCase() === String(t || "").trim().toLowerCase()) || null;
-function upgradeState(state2) {
-  const s = state2 || {};
-  s.units ??= [];
-  for (const side of SIDES) {
-    const d = dispositionName(s.rosters?.[side]?.mission);
-    if (d && !s.setup?.players?.[side]?.disposition) setPlayerSetup(s, side, { disposition: d });
-  }
-  s.turn ??= defaultTurn(s.setup);
-  if (!PHASES.includes(s.turn.phase)) s.turn.phase = "command";
-  s.score ??= {};
-  for (const side of SIDES) {
-    s.score[side] ??= {};
-    const sc = s.score[side];
-    sc.primary ??= 0;
-    sc.secondary ??= 0;
-    sc.cp ??= 0;
-    sc.secondaries ??= [];
-    sc.history ??= [];
-    sc.cpByRound ??= {};
-    if (!sc.sheet) {
-      sc.sheet = {};
-      if (sc.primary) sc.sheet["1"] = { ...sc.sheet["1"] || {}, "P|Adjustment|0": { n: Number(sc.primary), vp: 1, kind: "primary", mission: "Adjustment" } };
-      if (sc.secondary) sc.sheet["1"] = { ...sc.sheet["1"] || {}, "S|Adjustment|0": { n: Number(sc.secondary), vp: 1, kind: "secondary", mission: "Adjustment" } };
-    }
-  }
-  s.log ??= [];
-  s.obstacles ??= [];
-  for (const u of s.units) upgradeUnit(u);
-  s.engine = ENGINE_VERSION;
-  return s;
-}
-var catalog = [];
-function useDatasheets(list) {
-  catalog = Array.isArray(list) ? list : [];
-}
-var sheetOf = (u) => matchDatasheet(u, catalog);
-var statNum = (v) => {
-  const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, ""));
-  return Number.isFinite(n) ? n : null;
-};
-function modelProfile(sheet, m) {
-  const ps = sheet?.profiles || [];
-  if (!ps.length) return null;
-  const k = m?.kind;
-  return k && (ps.find((p) => normName(p.name) === normName(k)) || ps.find((p) => looseName(p.name) === looseName(k))) || ps[0];
-}
-var maxWounds = (u, m, sheet = sheetOf(u)) => statNum(u?.override?.W) ?? statNum(modelProfile(sheet, m)?.W) ?? statNum(u?.wounds);
-function modelView(u, m, sheet = sheetOf(u)) {
-  const p = modelProfile(sheet, m) || {}, ov = u.override || {};
-  const stat = (k) => statNum(ov[k] ?? p[k]);
-  const weapons = [...sheet?.ranged || [], ...sheet?.melee || []].filter((w) => modelCarries(m, w.name));
-  return {
-    unit: u.id,
-    unitName: u.name,
-    side: u.side,
-    mid: m.mid,
-    kind: m.kind || u.name,
-    datasheet: sheet?.slug ?? u.datasheet ?? null,
-    M: stat("M"),
-    T: stat("T"),
-    Sv: stat("Sv"),
-    W: maxWounds(u, m, sheet),
-    Ld: stat("Ld"),
-    OC: stat("OC"),
-    invuln: stat("invuln"),
-    keywords: (ov.keywords || sheet?.keywords || u.keywords || []).map((k) => String(k).toUpperCase()),
-    factionKeywords: sheet?.faction_keywords || [],
-    weapons,
-    gear: m.gear || null,
-    wounds: m.wounds ?? maxWounds(u, m, sheet),
-    effects: (u.effects || []).map((e) => e.label),
-    shaken: hasEffect(u, "shaken"),
-    status: u.locationState ?? "deployed",
-    at: (u.locationState ?? "deployed") === "deployed" ? modelCenter(u, m) : null
-  };
-}
-function upgradeUnit(u) {
-  u.locationState ??= "deployed";
-  u.models ??= [];
-  u.casualties ??= [];
-  u.effects ??= [];
-  if (u.wounds === void 0) u.wounds = null;
-  for (const m of u.models) {
-    delete m.W;
-    if (m.wounds == null && maxWounds(u, m)) m.wounds = maxWounds(u, m);
-  }
-  u.nextMid = Math.max(Number(u.nextMid) || 0, ...[...u.models, ...u.casualties].map((m) => Number(m.mid) || 0));
-  for (const m of u.models) if (!(Number(m.mid) > 0)) m.mid = ++u.nextMid;
-  return u;
-}
-function modelLabel(u, m) {
-  const gear = (m.gear || []).map((g) => typeof g === "string" ? g : (g.count > 1 ? g.count + "\xD7 " : "") + g.name).filter(Boolean);
-  return "#" + m.mid + " " + (m.kind || u.name + " model") + (gear.length ? " (" + gear.join(", ") + ")" : "");
-}
-var vpTotal = (sc) => Number(sc.primary || 0) + Number(sc.secondary || 0) + (sc.painted ? 10 : 0);
-function findUnit(state2, ref) {
-  const units = state2.units || [];
-  return units.find((u) => String(u.id) === String(ref)) || units.find((u) => String(u.name || "").toLowerCase() === String(ref ?? "").toLowerCase());
-}
-function attachedGroup(state2, u) {
-  const root = rootOf(state2, u);
-  return state2.units.filter((v) => rootOf(state2, v) === root && v.locationState === u.locationState);
-}
-function rootOf(state2, u) {
-  let cur = u;
-  const seen = /* @__PURE__ */ new Set();
-  while (cur.attachedTo != null && !seen.has(String(cur.id))) {
-    seen.add(String(cur.id));
-    const p = state2.units.find((v) => String(v.id) === String(cur.attachedTo));
-    if (!p) break;
-    cur = p;
-  }
-  return String(cur.id);
-}
-function resetOrigin(u, mode) {
-  if (mode) u.moveMode = mode;
-  u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
-  u.spent = 0;
-  u.trail = [];
-  delete u.lastMove;
-  (u.models || []).forEach((m) => {
-    m.spent = 0;
-    delete m.lastMove;
-  });
-}
-function measureOrigin(u) {
-  if (!u.origin || !Array.isArray(u.origin.models) || u.origin.models.length !== (u.models || []).length) resetOrigin(u);
-  u.models.forEach((m, i) => {
-    const p = modelCenter(u, m), o = u.origin.models[i];
-    m.spent = Math.hypot(p.x - o.x, p.y - o.y);
-  });
-  u.spent = Math.max(0, ...u.models.map((m) => m.spent));
-  return u.spent;
-}
-var allowance = (u) => u?.move == null || !Number.isFinite(Number(u.move)) ? null : Math.max(0, Number(u.move) + Number(u.bonus || 0));
-var moment = (state2) => state2?.asOf || state2?.turn || {};
-function logEntry(state2, entry) {
-  state2.log ??= [];
-  state2.logSeq = Math.max(Number(state2.logSeq) || 0, ...state2.log.map((e2) => Number(e2.seq) || 0)) + 1;
-  const m = moment(state2), t = state2.turn || {};
-  const late = state2.asOf ? { late: { round: t.round, side: t.active, phase: t.phase } } : {};
-  const stage = !state2.asOf && !t.started ? { stage: state2.setup?.deploying || state2.setup?.deployed ? "deployment" : "setup" } : {};
-  const e = { round: m.round, side: m.active, phase: m.phase, at: entry.at || null, ...late, ...stage, ...entry, seq: state2.logSeq };
-  state2.log.push(e);
-  if (state2.log.length > 300) state2.log.splice(0, state2.log.length - 300);
-  return e;
-}
-var log = logEntry;
+
+// js/engine/log.js
 var MOVE_VERB = { move: "moves", charge: "charges", pile_in: "piles in", consolidate: "consolidates" };
 var at = (u) => ({ x: round2(u.x), y: round2(u.y), angle: round2(u.angle ?? 0) });
 var sameTurn = (e, t) => e.round === t.round && e.side === t.active && e.phase === t.phase;
@@ -632,6 +309,103 @@ function entryText(e, state2) {
   })();
   return pre + t + (e.late ? " (added later)" : "");
 }
+function unitSummary(u, opts = {}) {
+  const slain = (u.models || []).filter((m) => m.slain).length, alive = (u.models?.length || 0) - slain, lost = u.casualties?.length || 0;
+  const s = {
+    id: u.id,
+    name: u.name,
+    side: u.side,
+    status: u.locationState,
+    models: alive + "/" + (alive + slain + lost)
+  };
+  if (slain) {
+    s.slain = slain;
+    if (!alive) s.allSlain = true;
+  }
+  if (u.locationState === "deployed") {
+    s.x = round2(u.x);
+    s.y = round2(u.y);
+    if (u.vehicle && u.angle) s.angle = round2(u.angle);
+  }
+  if (u.wounds) {
+    const hurt = (u.models || []).filter((m) => !m.slain && m.wounds < maxWounds(u, m)).map((m) => m.wounds);
+    s.W = u.wounds;
+    if (hurt.length) s.wounded = hurt;
+  }
+  s.move = allowance(u) == null ? "no limit" : round2(allowance(u));
+  if (u.spent && u.locationState === "deployed") s.moved = round2(u.spent);
+  if (u.attachedTo != null) s.attachedTo = u.attachedTo;
+  if (u.transportId != null && u.locationState === "embarked") s.in = u.transportId;
+  if (u.effects?.length) s.effects = u.effects.map((e) => e.label);
+  if (u.datasheet) s.datasheet = u.datasheet;
+  if (opts.loadout && u.loadout?.length) s.loadout = u.loadout;
+  if (u.needsEmergencyDisembark) s.emergencyDisembark = true;
+  return s;
+}
+function threatMap(state2, side, limit = 3) {
+  const mine = state2.units.filter((u) => u.side === side && isOnTable(u));
+  const theirs = state2.units.filter((u) => u.side !== side && isOnTable(u));
+  return mine.map((u) => ({
+    id: u.id,
+    name: u.name,
+    nearest: theirs.map((v) => ({ id: v.id, name: v.name, d: round2(unitDistance(u, v)) })).sort((a, b) => a.d - b.d).slice(0, limit)
+  }));
+}
+function describeChanges(prev, next) {
+  const out = [];
+  if (!prev || !next) return out;
+  const pt = prev.turn || {}, nt = next.turn || {};
+  if (pt.round !== nt.round || pt.active !== nt.active || pt.phase !== nt.phase)
+    out.push({ type: "phase", text: "Round " + nt.round + " \xB7 " + sideName(next, nt.active) + " \xB7 " + (PHASE_LABEL[nt.phase] || nt.phase) });
+  for (const s of SIDES) {
+    const a = prev.score?.[s] || {}, b = next.score?.[s] || {};
+    for (const k of ["primary", "secondary", "cp"]) if (Number(a[k] || 0) !== Number(b[k] || 0)) out.push({ type: "score", side: s, kind: k, from: Number(a[k] || 0), to: Number(b[k] || 0) });
+    const cards = (x) => (x.secondaries || []).map((c) => ({ name: c.name, mode: c.mode, done: !!c.done }));
+    if (JSON.stringify(cards(a)) !== JSON.stringify(cards(b))) out.push({ type: "secondaries", side: s, cards: cards(b) });
+  }
+  const pu = new Map((prev.units || []).map((u) => [String(u.id), u]));
+  for (const u of next.units || []) {
+    const o = pu.get(String(u.id));
+    if (!o) {
+      out.push({ type: "added", unit: u.name });
+      continue;
+    }
+    if (o.locationState !== u.locationState) out.push({ type: "location", unit: u.name, id: u.id, from: o.locationState, to: u.locationState });
+    else if (u.locationState === "deployed" && (Math.abs(o.x - u.x) > 0.01 || Math.abs(o.y - u.y) > 0.01 || (o.angle || 0) !== (u.angle || 0)))
+      out.push({ type: "moved", unit: u.name, id: u.id, from: [round2(o.x), round2(o.y)], to: [round2(u.x), round2(u.y)], distance: round2(Math.hypot(o.x - u.x, o.y - u.y)) });
+    const om = o.models?.length || 0, nm = u.models?.length || 0;
+    if (om !== nm) out.push({ type: "models", unit: u.name, id: u.id, from: om, to: nm });
+    const ow = (o.models || []).reduce((s, m) => s + (m.wounds || 0), 0), nw = (u.models || []).reduce((s, m) => s + (m.wounds || 0), 0);
+    if (om === nm && ow !== nw) out.push({ type: "wounds", unit: u.name, id: u.id, from: ow, to: nw });
+    const oe = (o.effects || []).map((e) => e.label).sort().join("|"), ne = (u.effects || []).map((e) => e.label).sort().join("|");
+    if (oe !== ne) out.push({ type: "effects", unit: u.name, id: u.id, effects: (u.effects || []).map((e) => e.label) });
+  }
+  return out;
+}
+
+// js/engine/attack.js
+function kwApplies(cond, targetKw) {
+  if (!cond) return true;
+  const neg = /^non-/i.test(cond), list = cond.replace(/^non-/i, "").split("/").map((x) => x.trim().toUpperCase());
+  const has = list.some((k) => targetKw.includes(k));
+  return neg ? !has : has;
+}
+function weaponRules(w, targetKeywords = []) {
+  const tk = targetKeywords.map((k) => String(k).toUpperCase()), out = { critWoundsVs: [] };
+  for (const raw of w?.kw || w?.keywords || []) {
+    const [head, cond] = String(raw).split(/:\s*/);
+    if (!kwApplies(cond, tk)) continue;
+    const e = keywordEffect(head);
+    if (!e) continue;
+    if (e.effect === "critWoundsVs") {
+      if (e.value.keyword.split("/").some((x) => tk.includes(x.trim()))) out.critWoundsVs.push(e.value);
+    } else if (e.effect === "perFiveAttacks") out.perFiveAttacks = Number(e.value === true ? 1 : e.value) || 1;
+    else out[e.effect] = e.value;
+  }
+  return out;
+}
+
+// js/engine/rules.js
 function applyWounds(state2, u, amount, opts = {}) {
   upgradeUnit(u);
   let left = Math.max(0, Math.floor(Number(amount) || 0));
@@ -745,685 +519,6 @@ function restoreUnit(state2, u) {
   resetOrigin(u);
   log(state2, { kind: "restored", unit: u.id, name: u.name });
   return u;
-}
-var effectSeq = 0;
-function addEffect(state2, u, effect) {
-  upgradeUnit(u);
-  const e = {
-    id: effect.id || "e" + Date.now().toString(36) + (effectSeq++).toString(36),
-    ...effect.key ? { key: effect.key } : {},
-    label: String(effect.label || "Effect").slice(0, 60),
-    kind: effect.kind || "status",
-    mods: effect.mods || void 0,
-    expires: effect.expires || "end_of_turn",
-    side: u.side,
-    round: state2.turn?.round,
-    phase: state2.turn?.phase,
-    owner: state2.turn?.active,
-    note: effect.note ? String(effect.note).slice(0, 200) : void 0
-  };
-  u.effects = u.effects.filter((x) => x.label !== e.label);
-  u.effects.push(e);
-  log(state2, { kind: "effect", unit: u.id, name: u.name, label: e.label });
-  return e;
-}
-function removeEffect(state2, u, idOrLabel) {
-  const before = u.effects?.length || 0;
-  u.effects = (u.effects || []).filter((e) => e.id !== idOrLabel && e.label !== idOrLabel);
-  return before - u.effects.length;
-}
-var hasEffect = (u, name) => {
-  const names = [String(name).toLowerCase(), String(label(name)).toLowerCase()];
-  return (u.effects || []).some((e) => e.key === name || names.includes(String(e.label).toLowerCase()));
-};
-function expireEffects(state2, moment2) {
-  const expired = [];
-  for (const u of state2.units) {
-    u.effects = (u.effects || []).filter((e) => {
-      const x = e.expires;
-      let gone = false;
-      if (x === "end_of_phase") gone = moment2.type === "phase_end" || moment2.type === "turn_end";
-      else if (x === "end_of_turn") gone = moment2.type === "turn_end";
-      else if (x === "end_of_round") gone = moment2.type === "round_end";
-      else if (x === "start_of_your_command") gone = moment2.type === "command_start" && moment2.side === u.side;
-      else if (x && typeof x === "object") gone = moment2.round > x.round || moment2.round === x.round && x.phase && PHASES.indexOf(moment2.phase) > PHASES.indexOf(x.phase) && (!x.side || x.side === moment2.side);
-      if (gone) expired.push({ unit: u.name, label: e.label });
-      return !gone;
-    });
-  }
-  return expired;
-}
-function advancePhase(state2, opts = {}) {
-  upgradeState(state2);
-  recordMoves(state2);
-  for (const u of state2.units) if (u.models?.some((m) => m.slain)) removeSlain(state2, u);
-  const t = state2.turn;
-  const from = { round: t.round, active: t.active, phase: t.phase };
-  const expired = [];
-  const i = PHASES.indexOf(t.phase);
-  expired.push(...expireEffects(state2, { type: "phase_end", side: t.active, round: t.round, phase: t.phase }));
-  let turnEnded = false, roundEnded = false, gameOver = false;
-  if (i < PHASES.length - 1) {
-    t.phase = PHASES[i + 1];
-  } else {
-    turnEnded = true;
-    expired.push(...expireEffects(state2, { type: "turn_end", side: t.active, round: t.round, phase: t.phase }));
-    if (t.active === t.first) {
-      t.active = other(t.active);
-    } else {
-      roundEnded = true;
-      expired.push(...expireEffects(state2, { type: "round_end", side: t.active, round: t.round }));
-      if (t.round >= (opts.maxRounds || RULESET.rounds)) gameOver = true;
-      else {
-        t.round += 1;
-        t.active = t.first;
-      }
-    }
-    t.phase = "command";
-  }
-  if (gameOver) {
-    t.over = true;
-    t.phase = "fight";
-  }
-  if (t.phase === "command" && !gameOver) {
-    expired.push(...expireEffects(state2, { type: "command_start", side: t.active, round: t.round }));
-    if (opts.autoCP !== false) for (const s of SIDES) state2.score[s].cp = Number(state2.score[s].cp || 0) + 1;
-  }
-  for (const s of SIDES) state2.score[s].cpByRound[t.round] = state2.score[s].cp;
-  for (const u of state2.units) {
-    u.bonus = 0;
-    delete u.moveMode;
-    if (u.locationState === "deployed") resetOrigin(u);
-  }
-  t.started = true;
-  log(state2, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
-  return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state2) };
-}
-function setPhase(state2, { round, active, phase }) {
-  upgradeState(state2);
-  recordMoves(state2);
-  if (round != null) state2.turn.round = clamp(Math.floor(round), 1, 5);
-  if (active && SIDES.includes(active)) state2.turn.active = active;
-  if (phase && PHASES.includes(phase)) state2.turn.phase = phase;
-  for (const u of state2.units) {
-    u.bonus = 0;
-    delete u.moveMode;
-    if (u.locationState === "deployed") resetOrigin(u);
-  }
-  log(state2, { kind: "phase_set", to: { ...state2.turn } });
-  return state2.turn;
-}
-function phasePrompts(state2) {
-  const t = state2.turn, p = [];
-  const mine = state2.units.filter((u) => u.side === t.active);
-  if (t.phase === "command") {
-    p.push("Gain CP (applied automatically).");
-    if (mine.some((u) => hasEffect(u, "shaken") || belowHalf(u))) p.push(label("nerveTest") + "s for units below half strength.");
-    p.push("Score command-phase primary/secondary conditions.");
-  }
-  if (t.phase === "movement") {
-    if (t.round >= RULESET.reserves.fromRound && mine.some((u) => u.locationState === "reserves")) p.push("Reserves may arrive at the end of this phase.");
-    if (mine.some((u) => u.needsEmergencyDisembark)) p.push("Emergency disembark pending.");
-  }
-  if (t.phase === "shooting") p.push("Select targets; check range and visibility.");
-  if (t.phase === "charge") p.push("Declare charges and roll 2D6.");
-  if (t.phase === "fight") p.push("Pile in 3\u2033, fight, consolidate 3\u2033. End of turn scoring next.");
-  if (t.phase === "fight") p.push("End-of-turn scoring happens when you end this phase.");
-  return p;
-}
-function belowHalf(u) {
-  const start = (u.models?.length || 0) + (u.casualties?.length || 0);
-  return start > 1 ? u.models.length * 2 < start : u.models.length === 1 && !!maxWounds(u, u.models[0]) && u.models[0].wounds * 2 < maxWounds(u, u.models[0]);
-}
-var CAPS = { primary: 45, secondary: 45, painted: 10 };
-function conditionKey(kind, mission, index) {
-  return (kind === "primary" ? "P|" : "S|") + mission + "|" + index;
-}
-function setCondition(state2, side, round, { kind, mission, index, vp, label: label2, n, eob }) {
-  upgradeState(state2);
-  const sc = state2.score[side], r = String(round || state2.turn.round);
-  sc.sheet[r] ??= {};
-  const key = conditionKey(kind, mission, index);
-  const v = Math.max(0, Math.floor(Number(n) || 0));
-  if (!v) delete sc.sheet[r][key];
-  else sc.sheet[r][key] = { n: v, vp: Number(vp) || 0, kind, mission, label: label2 ? String(label2).slice(0, 140) : void 0, eob: eob || void 0 };
-  recomputeScore(state2, side);
-  log(state2, { kind: "score", side, score: kind, mission, n: v, round: Number(r) });
-  return sc;
-}
-function recomputeScore(state2, side) {
-  const sc = state2.score[side];
-  let p = 0, s2 = 0;
-  for (const r of Object.keys(sc.sheet || {})) for (const e of Object.values(sc.sheet[r])) {
-    const v = e.n * e.vp;
-    if (e.kind === "primary") p += v;
-    else s2 += v;
-  }
-  sc.primary = Math.max(0, Math.min(CAPS.primary, p));
-  sc.secondary = Math.max(0, Math.min(CAPS.secondary, s2));
-  return sc;
-}
-function addVP(state2, side, kind, delta, reason) {
-  upgradeState(state2);
-  if (!SIDES.includes(side)) throw Error("Unknown side");
-  if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
-  const sc = state2.score[side];
-  if (kind === "cp") {
-    sc.cp = Math.max(0, Number(sc.cp || 0) + Number(delta || 0));
-    sc.cpByRound[state2.turn.round] = sc.cp;
-  } else {
-    const r = String(moment(state2).round);
-    sc.sheet[r] ??= {};
-    const key = (kind === "primary" ? "P|" : "S|") + "Adjustment|0";
-    const cur = sc.sheet[r][key]?.n || 0;
-    const n = cur + Number(delta || 0);
-    if (!n) delete sc.sheet[r][key];
-    else sc.sheet[r][key] = { n, vp: 1, kind, mission: "Adjustment" };
-    recomputeScore(state2, side);
-  }
-  sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
-  if (sc.history.length > 200) sc.history.shift();
-  log(state2, { kind: "score", side, score: kind, delta: Number(delta), reason });
-  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
-}
-function setSecondary(state2, side, c) {
-  upgradeState(state2);
-  if (!SIDES.includes(side)) throw Error("Unknown side");
-  const list = state2.score[side].secondaries, name = String(c?.name || "").trim();
-  if (!name) throw Error("Secondary name required");
-  const i = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
-  const entry = (action, card2) => log(state2, { kind: "secondary", side, name: card2.name, mode: card2.mode, action });
-  if (c.remove) {
-    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
-    const [gone] = list.splice(i, 1);
-    return entry("remove", gone);
-  }
-  if (c.discard != null) {
-    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
-    if (!!c.discard === !!list[i].discarded) return null;
-    if (c.discard) list[i].discarded = true;
-    else delete list[i].discarded;
-    return entry(c.discard ? "discard" : "undiscard", list[i]);
-  }
-  if (i >= 0) {
-    if (c.done == null || !!c.done === !!list[i].done) return null;
-    list[i].done = !!c.done;
-    return entry(c.done ? "complete" : "reopen", list[i]);
-  }
-  const card = { name, mode: c.mode === "fixed" ? "fixed" : "tactical", vp: Number(c.vp || 0), done: !!c.done };
-  list.push(card);
-  return entry(card.mode === "fixed" ? "choose" : "draw", card);
-}
-function unitDistance(a, b) {
-  const pa = modelPolygons(a), pb = modelPolygons(b);
-  let best = Infinity;
-  for (const x of pa) for (const y of pb) best = Math.min(best, polyDistance(x, y));
-  return best;
-}
-function modelsInRange(attacker, target, range) {
-  const pa = modelPolygons(attacker), pt = modelPolygons(target);
-  const out = pa.map((poly, i) => {
-    let best = Infinity, idx = -1;
-    pt.forEach((q, j2) => {
-      const d = polyDistance(poly, q);
-      if (d < best) {
-        best = d;
-        idx = j2;
-      }
-    });
-    return { model: i, distance: round2(best), nearestTarget: idx, inRange: range == null ? void 0 : best <= range + EPS };
-  });
-  return { count: range == null ? void 0 : out.filter((m) => m.inRange).length, total: out.length, models: out };
-}
-var round2 = (n) => Math.round(n * 100) / 100;
-function terrainContext(features = [], obstacles = []) {
-  const ruins = [], dense = [], light = [], solid = [], low = [];
-  const ta = features.filter((f) => f.feature_type === "terrain_area");
-  const logical = ta.filter((f) => (f.geometry?.physical_component ?? f.physical_component) === false);
-  const seenArea = /* @__PURE__ */ new Set(), areas = [];
-  for (const f of logical.length ? logical : ta) {
-    const rs = rings(f.geometry), k = JSON.stringify(rs);
-    if (rs.length && !seenArea.has(k)) {
-      seenArea.add(k);
-      areas.push(rs);
-    }
-  }
-  for (const f of features) {
-    const rs = rings(f.geometry);
-    if (f.feature_type === "terrain_area") ruins.push(...rs);
-    else if (f.feature_type === "dense") dense.push(...rs);
-    else if (f.feature_type === "light") light.push(...rs);
-    else if (f.feature_type === "solid") solid.push(...rs);
-    else if (f.feature_type === "low") low.push(...rs);
-  }
-  for (const o of obstacles || []) {
-    if (!Array.isArray(o.polygon) || o.polygon.length < 3) continue;
-    (o.kind === "low" ? low : solid).push(o.polygon);
-  }
-  const uniq = (list) => {
-    const seen = /* @__PURE__ */ new Set();
-    return list.filter((r) => {
-      const k = JSON.stringify(r);
-      return !seen.has(k) && seen.add(k);
-    });
-  };
-  return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low };
-}
-function polyBounds(poly) {
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [x, y] of poly) {
-    x0 = Math.min(x0, x);
-    y0 = Math.min(y0, y);
-    x1 = Math.max(x1, x);
-    y1 = Math.max(y1, y);
-  }
-  return { x0, y0, x1, y1 };
-}
-var bboxHit = (b, p, q) => !(Math.max(p[0], q[0]) < b.x0 || Math.min(p[0], q[0]) > b.x1 || Math.max(p[1], q[1]) < b.y0 || Math.min(p[1], q[1]) > b.y1);
-var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
-  const bs = pieces.map(polyBounds);
-  return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
-});
-var areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []);
-var solidList = (ctx) => ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) }));
-function crossings(p, q, poly) {
-  const ts = [], dx = q[0] - p[0], dy = q[1] - p[1];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i], b = poly[(i + 1) % poly.length], ex = b[0] - a[0], ey = b[1] - a[1];
-    const den = dx * ey - dy * ex;
-    if (Math.abs(den) < 1e-12) continue;
-    const t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den, u = ((a[0] - p[0]) * dy - (a[1] - p[1]) * dx) / den;
-    if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) ts.push(Math.min(1, Math.max(0, t)));
-  }
-  return ts;
-}
-function insideRuns(p, q, poly) {
-  const ts = [0, ...crossings(p, q, poly), 1].sort((x, y) => x - y), runs = [];
-  for (let i = 0; i < ts.length - 1; i++) {
-    const t0 = ts[i], t1 = ts[i + 1];
-    if (t1 - t0 < 1e-6) continue;
-    const m = (t0 + t1) / 2;
-    if (insidePoly([p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m], poly)) {
-      if (runs.length && Math.abs(runs[runs.length - 1][1] - t0) < 1e-6) runs[runs.length - 1][1] = t1;
-      else runs.push([t0, t1]);
-    }
-  }
-  return runs;
-}
-function sightBlocked(ctx, p, q) {
-  for (const s of solidList(ctx)) if (bboxHit(s.b, p, q) && segmentPolyIntersects(p, q, s.poly)) return "solid";
-  for (const a of areaList(ctx)) {
-    if (!bboxHit(a.b, p, q)) continue;
-    const runs = areaRuns(a, p, q);
-    if (runs.length && !runs.some(([t0]) => t0 <= 1e-4) && !runs.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
-  }
-  return null;
-}
-function outlinePoints(poly, step = 0.35) {
-  const out = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i], b = poly[(i + 1) % poly.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
-    for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
-  }
-  return out;
-}
-function modelSight(ctx, a, b) {
-  const ap = outlinePoints(a), bp = outlinePoints(b), pairs = [];
-  for (const p of ap) for (const q of bp) pairs.push([p, q, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2]);
-  pairs.sort((x, y) => x[2] - y[2]);
-  const blockers = /* @__PURE__ */ new Set();
-  for (const [p, q] of pairs) {
-    const why = sightBlocked(ctx, p, q);
-    if (!why) return { visible: true, line: [p, q] };
-    blockers.add(why);
-  }
-  return { visible: false, line: null, blockers: [...blockers] };
-}
-var modelInCover = (ctx, poly) => [...ctx.light, ...ctx.ruins].some((r) => polyDistance(poly, r) < EPS);
-function unitVisibility(ctx, attacker, target, opts = {}) {
-  const pa = modelPolygons(attacker), pt = modelPolygons(target);
-  const eligible = (j2) => {
-    const k = modelView(target, target.models[j2] || {}).keywords;
-    return k.length ? k.includes("INFANTRY") || k.includes("SWARM") : !target.vehicle;
-  };
-  const tCover = pt.map((q, j2) => eligible(j2) && modelInCover(ctx, q));
-  const seenBy = pt.map(() => 0);
-  const models = pa.map((poly, i) => {
-    const sees = [], lines = [];
-    let near = Infinity;
-    pt.forEach((q, j2) => {
-      near = Math.min(near, polyDistance(poly, q));
-      const s = modelSight(ctx, poly, q);
-      if (s.visible) {
-        sees.push(j2);
-        lines.push(s.line);
-        seenBy[j2]++;
-      }
-    });
-    const clearShot = sees.some((j2) => !tCover[j2]);
-    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near), cover: sees.length > 0 && !clearShot };
-  });
-  const seeing = models.filter((m) => m.sees > 0);
-  const range = opts.range;
-  const carry = (i, w) => {
-    const m = attacker.models[i];
-    return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1;
-  };
-  const weapons = (opts.weapons || []).map((w) => {
-    const able = seeing.filter((m) => m.distance <= w.range + EPS && carry(m.model, w) > 0);
-    const half = able.filter((m) => m.distance <= w.range / 2 + EPS);
-    return {
-      name: w.name,
-      range: w.range,
-      models: able.length,
-      shots: able.reduce((n, m) => n + carry(m.model, w), 0),
-      halfShots: half.reduce((n, m) => n + carry(m.model, w), 0),
-      coverShots: able.filter((m) => m.cover).reduce((n, m) => n + carry(m.model, w), 0)
-    };
-  });
-  const canFire = opts.weapons?.length ? seeing.filter((m) => opts.weapons.some((w) => m.distance <= w.range + EPS && carry(m.model, w) > 0)) : null;
-  return {
-    attacker: attacker.name,
-    target: target.name,
-    range: range ?? null,
-    distance: round2(unitDistance(attacker, target)),
-    visible: seeing.length > 0,
-    attackersEligible: canFire ? canFire.length : range == null ? seeing.length : seeing.filter((m) => m.distance <= range + EPS).length,
-    attackersTotal: pa.length,
-    attackersWithCover: seeing.filter((m) => m.cover).length,
-    targetModelsVisible: seenBy.filter((n) => n > 0).length,
-    targetModelsTotal: pt.length,
-    targetInCover: seeing.length > 0 && seeing.every((m) => m.cover),
-    targetObscuredByDense: pt.length > 0 && pt.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
-    weapons,
-    models,
-    note: "2D: sight runs base-to-base; terrain areas block lines passing through them. Cover is per firing model (all models it sees are in cover)."
-  };
-}
-function objectivesFromFeatures(features = []) {
-  const areas = features.filter((f) => f.feature_type === "terrain_area").map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
-  return features.filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point").map((f, i) => {
-    const p = f.geometry.coordinates;
-    let area = areas.find((a) => a.rings.some((r) => insidePoly(p, r)));
-    if (!area) {
-      let best = null, bd = 1;
-      for (const a of areas) for (const r of a.rings) {
-        const d = pointPoly(p, r);
-        if (d < bd) {
-          bd = d;
-          best = a;
-        }
-      }
-      area = best;
-    }
-    return { id: f.feature_id || f.feature_type + "-" + i, kind: f.feature_type.replace("_objective", ""), side: f.geometry.side || null, x: p[0], y: p[1], area: area?.id || null, rings: area?.rings || null };
-  });
-}
-var overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
-function unitOC(u, opts = {}) {
-  if (hasEffect(u, "shaken")) return 0;
-  const mod = (u.effects || []).find((e) => e.mods && e.mods.oc != null);
-  if (mod) return Number(mod.mods.oc);
-  if (u.oc != null) return Number(u.oc);
-  if (opts.datasheetOC != null) return Number(opts.datasheetOC);
-  return u.vehicle ? 2 : 1;
-}
-function objectiveControl(state2, objectives, opts = {}) {
-  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
-  const prev = state2.objectiveHolds || {};
-  const result = objectives.map((o) => {
-    const oc = { p1: 0, p2: 0 }, contributors = [];
-    for (const u of state2.units) {
-      if (!isOnTable(u)) continue;
-      const per = unitOC(u, opts);
-      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
-      if (n) {
-        oc[u.side] += n * per;
-        contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per });
-      }
-    }
-    let controller = oc.p1 > oc.p2 ? "p1" : oc.p2 > oc.p1 ? "p2" : null;
-    if (!controller && prev[o.id]?.sticky && oc.p1 === 0 && oc.p2 === 0) controller = prev[o.id].side;
-    return { id: o.id, kind: o.kind, x: round2(o.x), y: round2(o.y), area: o.area ?? null, method: o.rings ? "terrain area" : "3in radius (no area found)", oc, controller, contributors };
-  });
-  return { objectives: result, held: { p1: result.filter((r) => r.controller === "p1").length, p2: result.filter((r) => r.controller === "p2").length } };
-}
-function coherency(state2, u) {
-  const group = attachedGroup(state2, u).filter(isOnTable);
-  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
-  const n = polys.length;
-  if (n < 2) return { ok: true, issues: [] };
-  const need = n >= RULESET.coherency.bigUnit ? RULESET.coherency.bigUnitNeighbours : 1;
-  const near = Array(n).fill(0);
-  const issues = [];
-  let worst = 0;
-  for (let i = 0; i < n; i++)
-    for (let j2 = i + 1; j2 < n; j2++) {
-      const d = polyDistance(polys[i].poly, polys[j2].poly);
-      if (d <= RULESET.coherency.range + EPS) {
-        near[i]++;
-        near[j2]++;
-      }
-      worst = Math.max(worst, d);
-    }
-  const isolated = polys.filter((_, i) => near[i] < need).map((p) => p.label);
-  if (isolated.length) issues.push("Needs " + need + " neighbour(s) within " + RULESET.coherency.range + "\u2033: " + isolated.join(", "));
-  if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
-  return { ok: !issues.length, issues, maxSeparation: round2(worst) };
-}
-function coherencyAll(state2, side) {
-  const seen = /* @__PURE__ */ new Set(), out = [];
-  for (const u of state2.units) {
-    if (!isOnTable(u) || side && u.side !== side) continue;
-    const r = rootOf(state2, u);
-    if (seen.has(r)) continue;
-    seen.add(r);
-    const c = coherency(state2, u);
-    if (!c.ok) out.push({ unit: u.name, ...c });
-  }
-  return out;
-}
-function canCrossSolid(u) {
-  const k = unitKeywords(u);
-  if (k.some((x) => CROSS_SOLID.includes(x))) return true;
-  if (k.includes("FLY")) return true;
-  if (!k.length) return !u.vehicle;
-  return false;
-}
-function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
-  const issues = [];
-  const after = modelPolygons(u, x, y, angle);
-  for (const poly of after) {
-    for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) {
-      issues.push("Model would end on solid terrain");
-      break;
-    }
-    for (const s of ctx.low) if (polyDistance(poly, s) < EPS) {
-      issues.push("Model would end on low terrain");
-      break;
-    }
-  }
-  if (!canCrossSolid(u)) {
-    const from = (u.models || []).map((m) => modelCenter(u, m));
-    const to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
-    for (let i = 0; i < from.length; i++)
-      for (const s of ctx.solid)
-        if (segmentPolyIntersects([from[i].x, from[i].y], [to[i].x, to[i].y], s)) {
-          issues.push("Path crosses solid terrain (unit cannot move through)");
-          i = from.length;
-          break;
-        }
-  }
-  return [...new Set(issues)];
-}
-function deploymentZone(features, role) {
-  const f = features.find((x) => x.feature_type === role + "_deployment");
-  return f ? rings(f.geometry)[0] : null;
-}
-function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
-  if (!zone) return null;
-  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
-}
-function deploymentIssues(state2, u, zone, { coherent = true } = {}) {
-  const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
-  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
-  const e = placementError(state2, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
-  if (e) out.push(e);
-  if (coherent) for (const i of coherency(state2, u).issues) out.push(i);
-  return out;
-}
-function sideRole(setup, side) {
-  return setup?.players?.[side]?.role || null;
-}
-function placementError(state2, u, p, rule) {
-  const W = Number(state2.board?.width || 44), H = Number(state2.board?.height || 60);
-  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat();
-  if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
-  const units = state2.units;
-  if (rule.action === "disembark") {
-    const carrier = units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed");
-    if (!carrier) return "Transport is not deployed.";
-    const hull = modelPolygons(carrier);
-    if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "\u2033 of transport.";
-    const er = rule.engage ?? ENGAGEMENT_RANGE;
-    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
-      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < er - EPS) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
-  } else {
-    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
-      return "Entire unit must be wholly within " + rule.edge + "\u2033 of one battlefield edge.";
-    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
-      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) <= rule.enemy + EPS) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
-  }
-  for (const v of units.filter((v2) => v2.id !== u.id && v2.locationState === "deployed"))
-    for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < EPS) return "Models overlap " + v.name + ".";
-  return null;
-}
-var datasheetAlias = (n) => {
-  for (const [k, v] of Object.entries(VOCAB?.aliases || {})) if (datasheetKey(k) === n) return datasheetKey(v);
-  return n;
-};
-var datasheetKey = (n) => String(n || "").replace(/^(left|right|center|centre)\s+/i, "").replace(/\s*(—.*|×\s*\d+|x\s*\d+|\d+)$/i, "").replace(/^\d+\s+/, "").trim().toLowerCase();
-function matchDatasheet(u, sheets) {
-  if (!sheets?.length || !u) return null;
-  if (u.datasheet) {
-    const s = sheets.find((x) => x.slug === u.datasheet || x.name === u.datasheet);
-    if (s) return s;
-  }
-  let n = datasheetAlias(datasheetKey(u.name));
-  const plain = (x) => x.toLowerCase().replace(/[’']/g, "");
-  return sheets.find((s) => s.name.toLowerCase() === n) || sheets.find((s) => plain(s.name) === plain(n)) || sheets.find((s) => n.length > 3 && s.name.toLowerCase().startsWith(n)) || null;
-}
-function applyDatasheet(u, s) {
-  if (!s) return false;
-  let changed = false;
-  if (!u.datasheet) {
-    u.datasheet = s.slug;
-    changed = true;
-  }
-  const p = s.profiles?.[0];
-  if (p && u.wounds == null && Number(p.W)) {
-    u.wounds = Number(p.W);
-    (u.models || []).forEach((m) => {
-      if (m.wounds == null) m.wounds = u.wounds;
-    });
-    changed = true;
-  }
-  if (p && statNum(p.M) == null && String(p.M ?? "").trim() !== "" && Number(u.move) === 6) {
-    u.move = null;
-    changed = true;
-  }
-  if (p && u.oc == null && p.OC != null && p.OC !== "-" && !isNaN(Number(p.OC))) {
-    u.oc = Number(p.OC);
-    changed = true;
-  }
-  if (!u.keywords?.length && s.keywords?.length) {
-    u.keywords = s.keywords;
-    changed = true;
-  }
-  if (!u.woundsFromSheet && (s.profiles || []).some((p2) => statNum(p2.W))) {
-    for (const m of u.models || []) {
-      const W = maxWounds(u, m, s);
-      if (W && (m.wounds == null || Number(m.wounds) === Number(u.wounds))) m.wounds = W;
-      delete m.W;
-    }
-    u.woundsFromSheet = true;
-    changed = true;
-  }
-  if (applyFootprints(u, s)) changed = true;
-  return changed;
-}
-function unitSummary(u, opts = {}) {
-  const slain = (u.models || []).filter((m) => m.slain).length, alive = (u.models?.length || 0) - slain, lost = u.casualties?.length || 0;
-  const s = {
-    id: u.id,
-    name: u.name,
-    side: u.side,
-    status: u.locationState,
-    models: alive + "/" + (alive + slain + lost)
-  };
-  if (slain) {
-    s.slain = slain;
-    if (!alive) s.allSlain = true;
-  }
-  if (u.locationState === "deployed") {
-    s.x = round2(u.x);
-    s.y = round2(u.y);
-    if (u.vehicle && u.angle) s.angle = round2(u.angle);
-  }
-  if (u.wounds) {
-    const hurt = (u.models || []).filter((m) => !m.slain && m.wounds < maxWounds(u, m)).map((m) => m.wounds);
-    s.W = u.wounds;
-    if (hurt.length) s.wounded = hurt;
-  }
-  s.move = allowance(u) == null ? "no limit" : round2(allowance(u));
-  if (u.spent && u.locationState === "deployed") s.moved = round2(u.spent);
-  if (u.attachedTo != null) s.attachedTo = u.attachedTo;
-  if (u.transportId != null && u.locationState === "embarked") s.in = u.transportId;
-  if (u.effects?.length) s.effects = u.effects.map((e) => e.label);
-  if (u.datasheet) s.datasheet = u.datasheet;
-  if (opts.loadout && u.loadout?.length) s.loadout = u.loadout;
-  if (u.needsEmergencyDisembark) s.emergencyDisembark = true;
-  return s;
-}
-function threatMap(state2, side, limit = 3) {
-  const mine = state2.units.filter((u) => u.side === side && isOnTable(u));
-  const theirs = state2.units.filter((u) => u.side !== side && isOnTable(u));
-  return mine.map((u) => ({
-    id: u.id,
-    name: u.name,
-    nearest: theirs.map((v) => ({ id: v.id, name: v.name, d: round2(unitDistance(u, v)) })).sort((a, b) => a.d - b.d).slice(0, limit)
-  }));
-}
-function describeChanges(prev, next) {
-  const out = [];
-  if (!prev || !next) return out;
-  const pt = prev.turn || {}, nt = next.turn || {};
-  if (pt.round !== nt.round || pt.active !== nt.active || pt.phase !== nt.phase)
-    out.push({ type: "phase", text: "Round " + nt.round + " \xB7 " + sideName(next, nt.active) + " \xB7 " + (PHASE_LABEL[nt.phase] || nt.phase) });
-  for (const s of SIDES) {
-    const a = prev.score?.[s] || {}, b = next.score?.[s] || {};
-    for (const k of ["primary", "secondary", "cp"]) if (Number(a[k] || 0) !== Number(b[k] || 0)) out.push({ type: "score", side: s, kind: k, from: Number(a[k] || 0), to: Number(b[k] || 0) });
-    const cards = (x) => (x.secondaries || []).map((c) => ({ name: c.name, mode: c.mode, done: !!c.done }));
-    if (JSON.stringify(cards(a)) !== JSON.stringify(cards(b))) out.push({ type: "secondaries", side: s, cards: cards(b) });
-  }
-  const pu = new Map((prev.units || []).map((u) => [String(u.id), u]));
-  for (const u of next.units || []) {
-    const o = pu.get(String(u.id));
-    if (!o) {
-      out.push({ type: "added", unit: u.name });
-      continue;
-    }
-    if (o.locationState !== u.locationState) out.push({ type: "location", unit: u.name, id: u.id, from: o.locationState, to: u.locationState });
-    else if (u.locationState === "deployed" && (Math.abs(o.x - u.x) > 0.01 || Math.abs(o.y - u.y) > 0.01 || (o.angle || 0) !== (u.angle || 0)))
-      out.push({ type: "moved", unit: u.name, id: u.id, from: [round2(o.x), round2(o.y)], to: [round2(u.x), round2(u.y)], distance: round2(Math.hypot(o.x - u.x, o.y - u.y)) });
-    const om = o.models?.length || 0, nm = u.models?.length || 0;
-    if (om !== nm) out.push({ type: "models", unit: u.name, id: u.id, from: om, to: nm });
-    const ow = (o.models || []).reduce((s, m) => s + (m.wounds || 0), 0), nw = (u.models || []).reduce((s, m) => s + (m.wounds || 0), 0);
-    if (om === nm && ow !== nw) out.push({ type: "wounds", unit: u.name, id: u.id, from: ow, to: nw });
-    const oe = (o.effects || []).map((e) => e.label).sort().join("|"), ne = (u.effects || []).map((e) => e.label).sort().join("|");
-    if (oe !== ne) out.push({ type: "effects", unit: u.name, id: u.id, effects: (u.effects || []).map((e) => e.label) });
-  }
-  return out;
 }
 var STRAT_PHASES = ["command", "movement", "shooting", "charge", "fight", "any"];
 var upper = (x) => String(x || "").toUpperCase().replace(/[-_]+/g, " ").replace(/[’']/g, "'").trim();
@@ -1653,112 +748,6 @@ function queryRules(rules, q = {}) {
     return true;
   });
 }
-var normName = (s) => String(s || "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
-var looseName = (s) => normName(s).replace(/[^a-z0-9]/g, "").replace(/s$/, "");
-var profileBase = (p) => p.replace(/\s+(-|\().*$/, "");
-function itemNames(item, profileName) {
-  const n = normName(item), p = normName(profileName);
-  return p === n || p.startsWith(n + " -") || p.startsWith(n + " (") || looseName(item) === looseName(profileBase(p));
-}
-function profilesFor(sheet, item) {
-  return [...sheet?.ranged || [], ...sheet?.melee || []].filter((w) => itemNames(item, w.name));
-}
-function modelCarries(m, profileName) {
-  if (!Array.isArray(m?.gear)) return true;
-  return m.gear.some((g) => itemNames(g, profileName));
-}
-function unmatchedGear(u, sheet) {
-  if (!sheet) return [];
-  const items = [...new Set((u?.models || []).flatMap((m) => m.gear || []))];
-  return items.filter((g) => !profilesFor(sheet, g).length);
-}
-function equippedProfiles(sheet, u, kind = "ranged") {
-  const list = sheet?.[kind] || [];
-  if (!(u?.models || []).some((m) => Array.isArray(m.gear))) return list;
-  return list.filter((w) => u.models.some((m) => modelCarries(m, w.name)));
-}
-var detachmentList = (d) => (Array.isArray(d) ? d : String(d || "").split(/\s*,\s*/)).map((x) => x.trim()).filter(Boolean);
-var MOVE_TOOLS = ["propose_changes", "propose_move", "propose_location", "propose_deployment", "measure", "check_coherency"];
-var NOTE_TOOL_GROUPS = { move: MOVE_TOOLS, shoot: ["find_targets", "check_visibility", "propose_changes"], plan: ["get_turn_brief"], rules: ["search_rules", "get_stratagems", "get_datasheet"] };
-var PHASE_GUIDE = {
-  deployment: { yours: "Deployment: get_map for zones; propose_deployment for the whole army; remember units that deploy forward or move before the battle, and units kept in reserves.", opponents: "Opponent deploying: note where their threats are." },
-  command: { yours: "Command phase: CP gained; nerve tests for units below half strength; check command-phase abilities/stratagems (search_rules now=true) and what scores now (get_applicable_scoring).", opponents: "Opponent's Command phase: note their CP and any shaken units." },
-  movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
-  shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
-  charge: { yours: "Charge: charge roll 2D6 vs distance (enemies within 12\u2033); check modifiers (search_rules event=['charge']) and the risk of reaction fire.", opponents: "Opponent's Charge: counter-charge / reaction fire options \u2014 get_stratagems phase=charge turn=opponents." },
-  fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems.", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." }
-};
-var TOOL_GUIDE = {
-  list_games: "Next: get_turn_brief(game_id, side). Record your plan with agent_notes so it is repeated in later results.",
-  get_turn_brief: "Next: query only what you need (find_targets, search_rules, get_stratagems now=true), then stage everything in ONE propose_changes.",
-  propose_changes: "Next: tell the player what you proposed and wait with get_events_since(since_revision). Never commit_move without explicit approval.",
-  propose_move: "Next: tell the player and wait with get_events_since. Prefer one propose_changes per phase.",
-  propose_location: "Next: tell the player and wait with get_events_since.",
-  propose_deployment: "Next: tell the player and wait with get_events_since.",
-  commit_move: "Resolved as the player said. After an approval, continue with the next step of the phase, or get_turn_brief; after a rejection, ask what they want instead.",
-  get_events_since: "If the player moved your units or applied damage, re-check (get_turn_brief) before acting.",
-  find_targets: "Counts use equipped weapons and per-model line of sight. Check abilities (search_rules event=['select_to_shoot']) and stratagems before proposing damage.",
-  check_visibility: "Visibility is per model; cover applies to a model's shots only if every target model it sees is in cover.",
-  get_datasheet: "Abilities include full numbers; search_rules shows which apply in the current situation.",
-  search_rules: "Rules come from the unit's abilities, its weapons, army and detachment rules and stratagems; check CP before using stratagems.",
-  get_stratagems: "One use of each stratagem per phase; check CP in get_turn_brief.",
-  objective_control: "Objectives are terrain-area footprints; any overlap counts. Plan moves to contest or hold them.",
-  get_roster: "Per-model loadouts are on the game units (get_unit).",
-  agent_notes: "Notes repeat in the readme of matching results. Scope with phases/tools/units/turns; empty scope = always."
-};
-function noteMatches(note, ctx) {
-  const tools2 = (note.tools || []).flatMap((t) => NOTE_TOOL_GROUPS[t] || [t]);
-  if (tools2.length && !tools2.includes(ctx.tool)) return false;
-  if ((note.phases || []).length && !note.phases.includes(ctx.phase)) return false;
-  if ((note.turns || []).length && ctx.turn && !note.turns.includes(ctx.turn)) return false;
-  if ((note.units || []).length) {
-    const names = (ctx.units || []).map((x) => normName(x));
-    if (!note.units.some((u) => names.some((n) => n.includes(normName(u))))) return false;
-  }
-  return true;
-}
-function buildReadme(ctx) {
-  const lines = [], st = ctx.state, t = st?.turn;
-  const side = ctx.side || null;
-  const turn = t && side ? t.active === side ? "yours" : "opponents" : null;
-  const dep = st && deploymentStatus(st);
-  if (dep?.active && Array.isArray(st.units)) {
-    const nm = (x) => sideName(st, x);
-    lines.push(`Deployment \xB7 ${nm(dep.attacker)} attacker, ${nm(dep.defender)} defender${side ? " \xB7 you are " + nm(side) + " (" + side + ")" : ""}`);
-    const empty = side ? (dep.emptyTransports?.[side] || []).map((id) => st.units.find((u) => u.id === id)?.name).filter(Boolean) : [];
-    if (empty.length) lines.push("Dedicated transport(s) with no unit embarked: " + empty.join(", ") + ". Each must start with a unit embarked (location action 'embark', transport_id).");
-    if (dep.done) lines.push("All units placed; players roll off in the app for the first turn (highest goes first).");
-    else if (side && dep.next === side) lines.push(`Your turn to place ONE unit (${dep.remaining[side].length} left): propose_deployment {unit, action:'deploy', x, y} wholly inside your deployment zone (or action:'reserves'), then wait for approval. TITANIC units count as two placements.`);
-    else lines.push(`${nm(dep.next)} places next (${dep.remaining[dep.next]?.length ?? 0} left)` + (side ? "; wait with get_events_since." : "."));
-  } else if (t) lines.push(`Round ${t.round} \xB7 ${sideName(st, t.active)} turn \xB7 ${PHASE_LABEL[t.phase] || t.phase}${side ? " \xB7 you are " + sideName(st, side) + " (" + (turn === "yours" ? "your turn" : "opponent's turn") + ")" : ""}`);
-  const notes = (ctx.notes || []).filter((n) => noteMatches(n, { tool: ctx.tool, phase: t?.phase, turn, units: ctx.units }));
-  for (const n of notes) lines.push("\u{1F4CC} " + n.text);
-  const g = t && !dep?.active && PHASE_GUIDE[t.phase];
-  if (g && (turn || t.active)) lines.push(g[turn || "yours"]);
-  if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
-  if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");
-  return lines;
-}
-function kwApplies(cond, targetKw) {
-  if (!cond) return true;
-  const neg = /^non-/i.test(cond), list = cond.replace(/^non-/i, "").split("/").map((x) => x.trim().toUpperCase());
-  const has = list.some((k) => targetKw.includes(k));
-  return neg ? !has : has;
-}
-function weaponRules(w, targetKeywords = []) {
-  const tk = targetKeywords.map((k) => String(k).toUpperCase()), out = { critWoundsVs: [] };
-  for (const raw of w?.kw || w?.keywords || []) {
-    const [head, cond] = String(raw).split(/:\s*/);
-    if (!kwApplies(cond, tk)) continue;
-    const e = keywordEffect(head);
-    if (!e) continue;
-    if (e.effect === "critWoundsVs") {
-      if (e.value.keyword.split("/").some((x) => tk.includes(x.trim()))) out.critWoundsVs.push(e.value);
-    } else if (e.effect === "perFiveAttacks") out.perFiveAttacks = Number(e.value === true ? 1 : e.value) || 1;
-    else out[e.effect] = e.value;
-  }
-  return out;
-}
 var UNCHECKED = /\b(if|while|unless|until|whilst|wholly within|within \d|within range|objective|shaken|below (?:its )?(?:starting|half)|destroyed|once per|selected|greater than|less than|more than|lower than|higher than|strength|toughness|characteristic|engagement range|visible)\b/i;
 var UNCHECKED_SOURCE = UNCHECKED.source;
 function ruleCondition(text, ctx = {}) {
@@ -1887,6 +876,237 @@ function attackConditions(ctx = {}) {
   fromText(targetSheet?.abilities, "target", "target");
   return out;
 }
+
+// js/engine/state.js
+var APP_NAME = "Grim Dark Battles";
+var ENGINE_VERSION = 2;
+var ENGAGEMENT_RANGE = RULESET.engagementRange;
+var PHASES = RULESET.phases;
+var PHASE_LABEL = { command: "Command", movement: "Movement", shooting: "Shooting", charge: "Charge", fight: "Fight" };
+var SIDES = ["p1", "p2"];
+var STATE_VERSION = 2;
+function checkState(state2) {
+  if (!state2 || state2.version !== STATE_VERSION) throw Error("This game was saved by an older version of the app and can't be opened.");
+  return state2;
+}
+var playerSetup = (state2, side) => ({ ...state2?.setup?.players?.[side] || {} });
+function setPlayerSetup(state2, side, patch) {
+  state2.setup ??= {};
+  state2.setup.players ??= {};
+  const cur = { ...state2.setup.players[side] || {}, ...patch };
+  for (const k of Object.keys(cur)) if (cur[k] == null) delete cur[k];
+  state2.setup.players[side] = cur;
+  return cur;
+}
+var OBJECTIVE_RANGE = RULESET.objectiveRange;
+var OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
+var PILE_IN = RULESET.pileIn;
+var EPS = 5e-3;
+var CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
+var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+var other = (side) => side === "p1" ? "p2" : "p1";
+var isOnTable = (u) => (u.locationState ?? "deployed") === "deployed";
+var unitKeywords = (u) => (u.keywords || []).map((k) => String(k).toUpperCase());
+function defaultTurn(setup = {}) {
+  const first = setup.firstSide || (setup.players?.p2?.role === "attacker" ? "p2" : "p1");
+  return { round: 1, active: first, first, phase: "command", started: false };
+}
+var DISPOSITIONS = ["Take and Hold", "Purge the Foe", "Disruption", "Reconnaissance", "Priority Assets"];
+var dispositionName = (t) => DISPOSITIONS.find((d) => d.toLowerCase() === String(t || "").trim().toLowerCase()) || null;
+function upgradeState(state2) {
+  const s = state2 || {};
+  s.units ??= [];
+  for (const side of SIDES) {
+    const d = dispositionName(s.rosters?.[side]?.mission);
+    if (d && !s.setup?.players?.[side]?.disposition) setPlayerSetup(s, side, { disposition: d });
+  }
+  s.turn ??= defaultTurn(s.setup);
+  if (!PHASES.includes(s.turn.phase)) s.turn.phase = "command";
+  s.score ??= {};
+  for (const side of SIDES) {
+    s.score[side] ??= {};
+    const sc = s.score[side];
+    sc.primary ??= 0;
+    sc.secondary ??= 0;
+    sc.cp ??= 0;
+    sc.secondaries ??= [];
+    sc.history ??= [];
+    sc.cpByRound ??= {};
+    if (!sc.sheet) {
+      sc.sheet = {};
+      if (sc.primary) sc.sheet["1"] = { ...sc.sheet["1"] || {}, "P|Adjustment|0": { n: Number(sc.primary), vp: 1, kind: "primary", mission: "Adjustment" } };
+      if (sc.secondary) sc.sheet["1"] = { ...sc.sheet["1"] || {}, "S|Adjustment|0": { n: Number(sc.secondary), vp: 1, kind: "secondary", mission: "Adjustment" } };
+    }
+  }
+  s.log ??= [];
+  s.obstacles ??= [];
+  for (const u of s.units) upgradeUnit(u);
+  s.engine = ENGINE_VERSION;
+  return s;
+}
+function resetOrigin(u, mode) {
+  if (mode) u.moveMode = mode;
+  u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
+  u.spent = 0;
+  u.trail = [];
+  delete u.lastMove;
+  (u.models || []).forEach((m) => {
+    m.spent = 0;
+    delete m.lastMove;
+  });
+}
+function measureOrigin(u) {
+  if (!u.origin || !Array.isArray(u.origin.models) || u.origin.models.length !== (u.models || []).length) resetOrigin(u);
+  u.models.forEach((m, i) => {
+    const p = modelCenter(u, m), o = u.origin.models[i];
+    m.spent = Math.hypot(p.x - o.x, p.y - o.y);
+  });
+  u.spent = Math.max(0, ...u.models.map((m) => m.spent));
+  return u.spent;
+}
+var allowance = (u) => u?.move == null || !Number.isFinite(Number(u.move)) ? null : Math.max(0, Number(u.move) + Number(u.bonus || 0));
+var moment = (state2) => state2?.asOf || state2?.turn || {};
+function logEntry(state2, entry) {
+  state2.log ??= [];
+  state2.logSeq = Math.max(Number(state2.logSeq) || 0, ...state2.log.map((e2) => Number(e2.seq) || 0)) + 1;
+  const m = moment(state2), t = state2.turn || {};
+  const late = state2.asOf ? { late: { round: t.round, side: t.active, phase: t.phase } } : {};
+  const stage = !state2.asOf && !t.started ? { stage: state2.setup?.deploying || state2.setup?.deployed ? "deployment" : "setup" } : {};
+  const e = { round: m.round, side: m.active, phase: m.phase, at: entry.at || null, ...late, ...stage, ...entry, seq: state2.logSeq };
+  state2.log.push(e);
+  if (state2.log.length > 300) state2.log.splice(0, state2.log.length - 300);
+  return e;
+}
+var log = logEntry;
+var effectSeq = 0;
+function addEffect(state2, u, effect) {
+  upgradeUnit(u);
+  const e = {
+    id: effect.id || "e" + Date.now().toString(36) + (effectSeq++).toString(36),
+    ...effect.key ? { key: effect.key } : {},
+    label: String(effect.label || "Effect").slice(0, 60),
+    kind: effect.kind || "status",
+    mods: effect.mods || void 0,
+    expires: effect.expires || "end_of_turn",
+    side: u.side,
+    round: state2.turn?.round,
+    phase: state2.turn?.phase,
+    owner: state2.turn?.active,
+    note: effect.note ? String(effect.note).slice(0, 200) : void 0
+  };
+  u.effects = u.effects.filter((x) => x.label !== e.label);
+  u.effects.push(e);
+  log(state2, { kind: "effect", unit: u.id, name: u.name, label: e.label });
+  return e;
+}
+function removeEffect(state2, u, idOrLabel) {
+  const before = u.effects?.length || 0;
+  u.effects = (u.effects || []).filter((e) => e.id !== idOrLabel && e.label !== idOrLabel);
+  return before - u.effects.length;
+}
+var hasEffect = (u, name) => {
+  const names = [String(name).toLowerCase(), String(label(name)).toLowerCase()];
+  return (u.effects || []).some((e) => e.key === name || names.includes(String(e.label).toLowerCase()));
+};
+function expireEffects(state2, moment2) {
+  const expired = [];
+  for (const u of state2.units) {
+    u.effects = (u.effects || []).filter((e) => {
+      const x = e.expires;
+      let gone = false;
+      if (x === "end_of_phase") gone = moment2.type === "phase_end" || moment2.type === "turn_end";
+      else if (x === "end_of_turn") gone = moment2.type === "turn_end";
+      else if (x === "end_of_round") gone = moment2.type === "round_end";
+      else if (x === "start_of_your_command") gone = moment2.type === "command_start" && moment2.side === u.side;
+      else if (x && typeof x === "object") gone = moment2.round > x.round || moment2.round === x.round && x.phase && PHASES.indexOf(moment2.phase) > PHASES.indexOf(x.phase) && (!x.side || x.side === moment2.side);
+      if (gone) expired.push({ unit: u.name, label: e.label });
+      return !gone;
+    });
+  }
+  return expired;
+}
+function advancePhase(state2, opts = {}) {
+  upgradeState(state2);
+  recordMoves(state2);
+  for (const u of state2.units) if (u.models?.some((m) => m.slain)) removeSlain(state2, u);
+  const t = state2.turn;
+  const from = { round: t.round, active: t.active, phase: t.phase };
+  const expired = [];
+  const i = PHASES.indexOf(t.phase);
+  expired.push(...expireEffects(state2, { type: "phase_end", side: t.active, round: t.round, phase: t.phase }));
+  let turnEnded = false, roundEnded = false, gameOver = false;
+  if (i < PHASES.length - 1) {
+    t.phase = PHASES[i + 1];
+  } else {
+    turnEnded = true;
+    expired.push(...expireEffects(state2, { type: "turn_end", side: t.active, round: t.round, phase: t.phase }));
+    if (t.active === t.first) {
+      t.active = other(t.active);
+    } else {
+      roundEnded = true;
+      expired.push(...expireEffects(state2, { type: "round_end", side: t.active, round: t.round }));
+      if (t.round >= (opts.maxRounds || RULESET.rounds)) gameOver = true;
+      else {
+        t.round += 1;
+        t.active = t.first;
+      }
+    }
+    t.phase = "command";
+  }
+  if (gameOver) {
+    t.over = true;
+    t.phase = "fight";
+  }
+  if (t.phase === "command" && !gameOver) {
+    expired.push(...expireEffects(state2, { type: "command_start", side: t.active, round: t.round }));
+    if (opts.autoCP !== false) for (const s of SIDES) state2.score[s].cp = Number(state2.score[s].cp || 0) + 1;
+  }
+  for (const s of SIDES) state2.score[s].cpByRound[t.round] = state2.score[s].cp;
+  for (const u of state2.units) {
+    u.bonus = 0;
+    delete u.moveMode;
+    if (u.locationState === "deployed") resetOrigin(u);
+  }
+  t.started = true;
+  log(state2, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
+  return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state2) };
+}
+function setPhase(state2, { round, active, phase }) {
+  upgradeState(state2);
+  recordMoves(state2);
+  if (round != null) state2.turn.round = clamp(Math.floor(round), 1, 5);
+  if (active && SIDES.includes(active)) state2.turn.active = active;
+  if (phase && PHASES.includes(phase)) state2.turn.phase = phase;
+  for (const u of state2.units) {
+    u.bonus = 0;
+    delete u.moveMode;
+    if (u.locationState === "deployed") resetOrigin(u);
+  }
+  log(state2, { kind: "phase_set", to: { ...state2.turn } });
+  return state2.turn;
+}
+function phasePrompts(state2) {
+  const t = state2.turn, p = [];
+  const mine = state2.units.filter((u) => u.side === t.active);
+  if (t.phase === "command") {
+    p.push("Gain CP (applied automatically).");
+    if (mine.some((u) => hasEffect(u, "shaken") || belowHalf(u))) p.push(label("nerveTest") + "s for units below half strength.");
+    p.push("Score command-phase primary/secondary conditions.");
+  }
+  if (t.phase === "movement") {
+    if (t.round >= RULESET.reserves.fromRound && mine.some((u) => u.locationState === "reserves")) p.push("Reserves may arrive at the end of this phase.");
+    if (mine.some((u) => u.needsEmergencyDisembark)) p.push("Emergency disembark pending.");
+  }
+  if (t.phase === "shooting") p.push("Select targets; check range and visibility.");
+  if (t.phase === "charge") p.push("Declare charges and roll 2D6.");
+  if (t.phase === "fight") p.push("Pile in 3\u2033, fight, consolidate 3\u2033. End of turn scoring next.");
+  if (t.phase === "fight") p.push("End-of-turn scoring happens when you end this phase.");
+  return p;
+}
+function belowHalf(u) {
+  const start = (u.models?.length || 0) + (u.casualties?.length || 0);
+  return start > 1 ? u.models.length * 2 < start : u.models.length === 1 && !!maxWounds(u, u.models[0]) && u.models[0].wounds * 2 < maxWounds(u, u.models[0]);
+}
 var PLAYER_NAME = { p1: "Player 1", p2: "Player 2" };
 var armyName = (state2, side) => {
   const r = state2?.rosters?.[side];
@@ -1923,6 +1143,804 @@ function deploymentStatus(state2) {
     else if (left.length === 2) next = placed[attacker] < placed[defender] ? attacker : defender;
   }
   return { active, pending, attacker, defender, next, remaining, placed, reserves, emptyTransports, done: !!defender && !remaining.p1.length && !remaining.p2.length, firstTurn: setup.firstSide || null };
+}
+
+// js/engine/geometry.js
+var fpOk = (fp) => fp && (fp.kind === "base" || fp.kind === "hull") && Number(fp.w) > 0 && Number(fp.l) > 0;
+function legacyFootprint(u, m = {}) {
+  const w = Number(m.widthMm || u.widthMm), l = Number(m.lengthMm || u.lengthMm), shape = m.shape || u.shape;
+  if (w > 0 && l > 0) return { kind: !shape || shape === "rectangle" ? "hull" : "base", w, l };
+  if (Number(u.baseSize) > 0) return { kind: "base", w: Number(u.baseSize), l: Number(u.baseSize) };
+  return null;
+}
+function modelFootprint(u, m = {}) {
+  for (const fp of [m.footprint, u.footprint]) if (fpOk(fp)) return fp;
+  if (u.footprint?.unknown) return null;
+  return legacyFootprint(u, m);
+}
+function modelDims(u, m = {}) {
+  const fp = modelFootprint(u, m);
+  if (!fp) return { w: 1, h: 1, shape: "hexagon", unknown: true };
+  return { w: fp.w / 25.4, h: fp.l / 25.4, shape: fp.kind === "hull" ? fp.polygon ? "polygon" : "rectangle" : fp.w === fp.l ? "circle" : "oval", polygon: fp.polygon };
+}
+function footprintsFromSheet(sheet) {
+  const text = String(sheet?.base || "");
+  const one = (t) => {
+    let m = t.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*mm/i);
+    if (m) return { kind: "base", w: +m[1], l: +m[2] };
+    m = t.match(/(\d+(?:\.\d+)?)\s*mm/i);
+    return m ? { kind: "base", w: +m[1], l: +m[1] } : null;
+  };
+  const kinds = {};
+  for (const [, who, size2] of text.matchAll(/\(\s*([A-Za-z][A-Za-z' -]*?)\s+(\d[^)]*mm)\s*\)/g)) {
+    const fp = one(size2);
+    if (fp) kinds[who.trim()] = fp;
+  }
+  const main = text.replace(/\([^)]*\)/g, "");
+  const hull = /\b(model|hull)\b/i.test(main), size = one(main);
+  const unit = hull ? size ? { ...size, kind: "hull" } : null : size;
+  return { unit, kinds };
+}
+function applyFootprints(u, sheet) {
+  if (!sheet) return false;
+  const { unit, kinds } = footprintsFromSheet(sheet);
+  let changed = false;
+  if (!u.footprint?.set) {
+    const fp = unit || { unknown: true };
+    if (JSON.stringify(u.footprint) !== JSON.stringify(fp)) {
+      u.footprint = fp;
+      changed = true;
+    }
+  }
+  for (const m of [...u.models || [], ...u.casualties || []]) {
+    const k = Object.keys(kinds).find((who) => new RegExp("\\b" + who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i").test(String(m.kind || "")));
+    if (k && !m.footprint?.set && JSON.stringify(m.footprint) !== JSON.stringify(kinds[k])) {
+      m.footprint = kinds[k];
+      changed = true;
+    }
+  }
+  return changed;
+}
+function attachedUnits(state2, u, from) {
+  return (state2?.units || []).filter((v) => v.attachedTo != null && String(v.attachedTo) === String(u.id) && v.side === u.side && (from == null || (v.locationState ?? "deployed") === from));
+}
+function attachedPositions(state2, root, p, from = root.locationState) {
+  const a = (Number(p.angle) || 0) * Math.PI / 180, out = [];
+  const halfW = (v) => Math.max(...(v.models || [{ x: 0 }]).map((m) => Math.abs(Number(m.x) || 0) + modelDims(v, m).w / 2));
+  let offset = Math.min(...(root.models || [{ x: 0 }]).map((m) => (Number(m.x) || 0) - modelDims(root, m).w / 2));
+  for (const v of attachedUnits(state2, root, from)) {
+    const r = halfW(v);
+    offset -= r + 0.2;
+    out.push({ unit: v, x: p.x + offset * Math.cos(a), y: p.y + offset * Math.sin(a), angle: Number(p.angle) || 0 });
+    offset -= r;
+  }
+  return out;
+}
+function modelCenter(u, m, x = u.x, y = u.y, angle = u.angle ?? 0) {
+  const a = Number(angle) * Math.PI / 180;
+  return { x: x + m.x * Math.cos(a) - m.y * Math.sin(a), y: y + m.x * Math.sin(a) + m.y * Math.cos(a) };
+}
+function recentreUnit(u) {
+  const ms = u?.models || [];
+  if (!ms.length || !Number.isFinite(u.x) || !Number.isFinite(u.y)) return false;
+  const cs = ms.map((m) => modelCenter(u, m));
+  const cx = cs.reduce((a2, c) => a2 + c.x, 0) / cs.length, cy = cs.reduce((a2, c) => a2 + c.y, 0) / cs.length;
+  if (Math.hypot(cx - u.x, cy - u.y) < 0.01) return false;
+  const a = -((u.angle ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  ms.forEach((m, i) => {
+    const dx = cs[i].x - cx, dy = cs[i].y - cy;
+    m.x = dx * cos - dy * sin;
+    m.y = dx * sin + dy * cos;
+  });
+  u.x = cx;
+  u.y = cy;
+  return true;
+}
+function modelPolygon(u, m, x = u.x, y = u.y, angle = u.angle ?? 0, segments = 32) {
+  const a = Number(angle) * Math.PI / 180, c = Math.cos(a), d = Math.sin(a);
+  const { w, h, shape, polygon } = modelDims(u, m), hw = w / 2, hh = h / 2;
+  const local = shape === "polygon" ? polygon.map(([px, py]) => [px / 25.4, py / 25.4]) : shape === "hexagon" ? Array.from({ length: 6 }, (_, i) => [hw * Math.cos(i * Math.PI / 3), hh * Math.sin(i * Math.PI / 3)]) : shape === "rectangle" ? [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]] : Array.from({ length: segments }, (_, i) => [hw * Math.cos(i * 2 * Math.PI / segments), hh * Math.sin(i * 2 * Math.PI / segments)]);
+  const ma = (Number(m.angle) || 0) * Math.PI / 180, mc = Math.cos(ma), ms = Math.sin(ma);
+  return local.map(([qx, qy]) => {
+    const px = qx * mc - qy * ms, py = qx * ms + qy * mc;
+    return [x + (px + m.x) * c - (py + m.y) * d, y + (px + m.x) * d + (py + m.y) * c];
+  });
+}
+function modelPolygons(u, x = u.x, y = u.y, angle = u.angle ?? 0) {
+  return (u.models || []).map((m) => modelPolygon(u, m, x, y, angle));
+}
+function pointSegment(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+function insidePoly(p, poly) {
+  let hit = false;
+  for (let i = 0, j2 = poly.length - 1; i < poly.length; j2 = i++) {
+    const a = poly[i], b = poly[j2];
+    if (a[1] > p[1] !== b[1] > p[1] && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
+  }
+  return hit;
+}
+function pointPoly(p, poly) {
+  return insidePoly(p, poly) ? 0 : Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
+}
+var cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+function segmentsIntersect(p, q, r, s) {
+  const d1 = cross(p, q, r), d2 = cross(p, q, s), d3 = cross(r, s, p), d4 = cross(r, s, q);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+}
+function polyDistance(a, b) {
+  for (let i = 0; i < a.length; i++)
+    for (let j2 = 0; j2 < b.length; j2++)
+      if (segmentsIntersect(a[i], a[(i + 1) % a.length], b[j2], b[(j2 + 1) % b.length])) return 0;
+  if (insidePoly(a[0], b) || insidePoly(b[0], a)) return 0;
+  return Math.min(...a.map((p) => pointPoly(p, b)), ...b.map((p) => pointPoly(p, a)));
+}
+function segmentPolyIntersects(p, q, poly) {
+  if (insidePoly(p, poly) || insidePoly(q, poly)) return true;
+  for (let i = 0; i < poly.length; i++) if (segmentsIntersect(p, q, poly[i], poly[(i + 1) % poly.length])) return true;
+  return false;
+}
+function rings(geometry) {
+  if (!geometry?.coordinates) return [];
+  if (geometry.type === "Polygon") return [geometry.coordinates[0]];
+  if (geometry.type === "MultiPolygon") return geometry.coordinates.map((p) => p[0]);
+  return [];
+}
+function unitDistance(a, b) {
+  const pa = modelPolygons(a), pb = modelPolygons(b);
+  let best = Infinity;
+  for (const x of pa) for (const y of pb) best = Math.min(best, polyDistance(x, y));
+  return best;
+}
+function modelsInRange(attacker, target, range) {
+  const pa = modelPolygons(attacker), pt = modelPolygons(target);
+  const out = pa.map((poly, i) => {
+    let best = Infinity, idx = -1;
+    pt.forEach((q, j2) => {
+      const d = polyDistance(poly, q);
+      if (d < best) {
+        best = d;
+        idx = j2;
+      }
+    });
+    return { model: i, distance: round2(best), nearestTarget: idx, inRange: range == null ? void 0 : best <= range + EPS };
+  });
+  return { count: range == null ? void 0 : out.filter((m) => m.inRange).length, total: out.length, models: out };
+}
+var round2 = (n) => Math.round(n * 100) / 100;
+function terrainContext(features = [], obstacles = []) {
+  const ruins = [], dense = [], light = [], solid = [], low = [];
+  const ta = features.filter((f) => f.feature_type === "terrain_area");
+  const logical = ta.filter((f) => (f.geometry?.physical_component ?? f.physical_component) === false);
+  const seenArea = /* @__PURE__ */ new Set(), areas = [];
+  for (const f of logical.length ? logical : ta) {
+    const rs = rings(f.geometry), k = JSON.stringify(rs);
+    if (rs.length && !seenArea.has(k)) {
+      seenArea.add(k);
+      areas.push(rs);
+    }
+  }
+  for (const f of features) {
+    const rs = rings(f.geometry);
+    if (f.feature_type === "terrain_area") ruins.push(...rs);
+    else if (f.feature_type === "dense") dense.push(...rs);
+    else if (f.feature_type === "light") light.push(...rs);
+    else if (f.feature_type === "solid") solid.push(...rs);
+    else if (f.feature_type === "low") low.push(...rs);
+  }
+  for (const o of obstacles || []) {
+    if (!Array.isArray(o.polygon) || o.polygon.length < 3) continue;
+    (o.kind === "low" ? low : solid).push(o.polygon);
+  }
+  const uniq = (list) => {
+    const seen = /* @__PURE__ */ new Set();
+    return list.filter((r) => {
+      const k = JSON.stringify(r);
+      return !seen.has(k) && seen.add(k);
+    });
+  };
+  return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low };
+}
+function polyBounds(poly) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return { x0, y0, x1, y1 };
+}
+var bboxHit = (b, p, q) => !(Math.max(p[0], q[0]) < b.x0 || Math.min(p[0], q[0]) > b.x1 || Math.max(p[1], q[1]) < b.y0 || Math.min(p[1], q[1]) > b.y1);
+var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
+  const bs = pieces.map(polyBounds);
+  return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
+});
+var areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []);
+var solidList = (ctx) => ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) }));
+function crossings(p, q, poly) {
+  const ts = [], dx = q[0] - p[0], dy = q[1] - p[1];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], ex = b[0] - a[0], ey = b[1] - a[1];
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den, u = ((a[0] - p[0]) * dy - (a[1] - p[1]) * dx) / den;
+    if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) ts.push(Math.min(1, Math.max(0, t)));
+  }
+  return ts;
+}
+function insideRuns(p, q, poly) {
+  const ts = [0, ...crossings(p, q, poly), 1].sort((x, y) => x - y), runs = [];
+  for (let i = 0; i < ts.length - 1; i++) {
+    const t0 = ts[i], t1 = ts[i + 1];
+    if (t1 - t0 < 1e-6) continue;
+    const m = (t0 + t1) / 2;
+    if (insidePoly([p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m], poly)) {
+      if (runs.length && Math.abs(runs[runs.length - 1][1] - t0) < 1e-6) runs[runs.length - 1][1] = t1;
+      else runs.push([t0, t1]);
+    }
+  }
+  return runs;
+}
+function sightBlocked(ctx, p, q) {
+  for (const s of solidList(ctx)) if (bboxHit(s.b, p, q) && segmentPolyIntersects(p, q, s.poly)) return "solid";
+  for (const a of areaList(ctx)) {
+    if (!bboxHit(a.b, p, q)) continue;
+    const runs = areaRuns(a, p, q);
+    if (runs.length && !runs.some(([t0]) => t0 <= 1e-4) && !runs.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
+  }
+  return null;
+}
+function outlinePoints(poly, step = 0.35) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+  }
+  return out;
+}
+function modelSight(ctx, a, b) {
+  const ap = outlinePoints(a), bp = outlinePoints(b), pairs = [];
+  for (const p of ap) for (const q of bp) pairs.push([p, q, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2]);
+  pairs.sort((x, y) => x[2] - y[2]);
+  const blockers = /* @__PURE__ */ new Set();
+  for (const [p, q] of pairs) {
+    const why = sightBlocked(ctx, p, q);
+    if (!why) return { visible: true, line: [p, q] };
+    blockers.add(why);
+  }
+  return { visible: false, line: null, blockers: [...blockers] };
+}
+var modelInCover = (ctx, poly) => [...ctx.light, ...ctx.ruins].some((r) => polyDistance(poly, r) < EPS);
+function unitVisibility(ctx, attacker, target, opts = {}) {
+  const pa = modelPolygons(attacker), pt = modelPolygons(target);
+  const eligible = (j2) => {
+    const k = modelView(target, target.models[j2] || {}).keywords;
+    return k.length ? k.includes("INFANTRY") || k.includes("SWARM") : !target.vehicle;
+  };
+  const tCover = pt.map((q, j2) => eligible(j2) && modelInCover(ctx, q));
+  const seenBy = pt.map(() => 0);
+  const models = pa.map((poly, i) => {
+    const sees = [], lines = [];
+    let near = Infinity;
+    pt.forEach((q, j2) => {
+      near = Math.min(near, polyDistance(poly, q));
+      const s = modelSight(ctx, poly, q);
+      if (s.visible) {
+        sees.push(j2);
+        lines.push(s.line);
+        seenBy[j2]++;
+      }
+    });
+    const clearShot = sees.some((j2) => !tCover[j2]);
+    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near), cover: sees.length > 0 && !clearShot };
+  });
+  const seeing = models.filter((m) => m.sees > 0);
+  const range = opts.range;
+  const carry = (i, w) => {
+    const m = attacker.models[i];
+    return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1;
+  };
+  const weapons = (opts.weapons || []).map((w) => {
+    const able = seeing.filter((m) => m.distance <= w.range + EPS && carry(m.model, w) > 0);
+    const half = able.filter((m) => m.distance <= w.range / 2 + EPS);
+    return {
+      name: w.name,
+      range: w.range,
+      models: able.length,
+      shots: able.reduce((n, m) => n + carry(m.model, w), 0),
+      halfShots: half.reduce((n, m) => n + carry(m.model, w), 0),
+      coverShots: able.filter((m) => m.cover).reduce((n, m) => n + carry(m.model, w), 0)
+    };
+  });
+  const canFire = opts.weapons?.length ? seeing.filter((m) => opts.weapons.some((w) => m.distance <= w.range + EPS && carry(m.model, w) > 0)) : null;
+  return {
+    attacker: attacker.name,
+    target: target.name,
+    range: range ?? null,
+    distance: round2(unitDistance(attacker, target)),
+    visible: seeing.length > 0,
+    attackersEligible: canFire ? canFire.length : range == null ? seeing.length : seeing.filter((m) => m.distance <= range + EPS).length,
+    attackersTotal: pa.length,
+    attackersWithCover: seeing.filter((m) => m.cover).length,
+    targetModelsVisible: seenBy.filter((n) => n > 0).length,
+    targetModelsTotal: pt.length,
+    targetInCover: seeing.length > 0 && seeing.every((m) => m.cover),
+    targetObscuredByDense: pt.length > 0 && pt.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
+    weapons,
+    models,
+    note: "2D: sight runs base-to-base; terrain areas block lines passing through them. Cover is per firing model (all models it sees are in cover)."
+  };
+}
+function coherency(state2, u) {
+  const group = attachedGroup(state2, u).filter(isOnTable);
+  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
+  const n = polys.length;
+  if (n < 2) return { ok: true, issues: [] };
+  const need = n >= RULESET.coherency.bigUnit ? RULESET.coherency.bigUnitNeighbours : 1;
+  const near = Array(n).fill(0);
+  const issues = [];
+  let worst = 0;
+  for (let i = 0; i < n; i++)
+    for (let j2 = i + 1; j2 < n; j2++) {
+      const d = polyDistance(polys[i].poly, polys[j2].poly);
+      if (d <= RULESET.coherency.range + EPS) {
+        near[i]++;
+        near[j2]++;
+      }
+      worst = Math.max(worst, d);
+    }
+  const isolated = polys.filter((_, i) => near[i] < need).map((p) => p.label);
+  if (isolated.length) issues.push("Needs " + need + " neighbour(s) within " + RULESET.coherency.range + "\u2033: " + isolated.join(", "));
+  if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
+  return { ok: !issues.length, issues, maxSeparation: round2(worst) };
+}
+function coherencyAll(state2, side) {
+  const seen = /* @__PURE__ */ new Set(), out = [];
+  for (const u of state2.units) {
+    if (!isOnTable(u) || side && u.side !== side) continue;
+    const r = rootOf(state2, u);
+    if (seen.has(r)) continue;
+    seen.add(r);
+    const c = coherency(state2, u);
+    if (!c.ok) out.push({ unit: u.name, ...c });
+  }
+  return out;
+}
+function canCrossSolid(u) {
+  const k = unitKeywords(u);
+  if (k.some((x) => CROSS_SOLID.includes(x))) return true;
+  if (k.includes("FLY")) return true;
+  if (!k.length) return !u.vehicle;
+  return false;
+}
+function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+  const issues = [];
+  const after = modelPolygons(u, x, y, angle);
+  for (const poly of after) {
+    for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) {
+      issues.push("Model would end on solid terrain");
+      break;
+    }
+    for (const s of ctx.low) if (polyDistance(poly, s) < EPS) {
+      issues.push("Model would end on low terrain");
+      break;
+    }
+  }
+  if (!canCrossSolid(u)) {
+    const from = (u.models || []).map((m) => modelCenter(u, m));
+    const to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
+    for (let i = 0; i < from.length; i++)
+      for (const s of ctx.solid)
+        if (segmentPolyIntersects([from[i].x, from[i].y], [to[i].x, to[i].y], s)) {
+          issues.push("Path crosses solid terrain (unit cannot move through)");
+          i = from.length;
+          break;
+        }
+  }
+  return [...new Set(issues)];
+}
+
+// js/engine/datasheets.js
+var catalog = [];
+function useDatasheets(list) {
+  catalog = Array.isArray(list) ? list : [];
+}
+var sheetOf = (u) => matchDatasheet(u, catalog);
+var statNum = (v) => {
+  const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+};
+function modelProfile(sheet, m) {
+  const ps = sheet?.profiles || [];
+  if (!ps.length) return null;
+  const k = m?.kind;
+  return k && (ps.find((p) => normName(p.name) === normName(k)) || ps.find((p) => looseName(p.name) === looseName(k))) || ps[0];
+}
+var maxWounds = (u, m, sheet = sheetOf(u)) => statNum(u?.override?.W) ?? statNum(modelProfile(sheet, m)?.W) ?? statNum(u?.wounds);
+function modelView(u, m, sheet = sheetOf(u)) {
+  const p = modelProfile(sheet, m) || {}, ov = u.override || {};
+  const stat = (k) => statNum(ov[k] ?? p[k]);
+  const weapons = [...sheet?.ranged || [], ...sheet?.melee || []].filter((w) => modelCarries(m, w.name));
+  return {
+    unit: u.id,
+    unitName: u.name,
+    side: u.side,
+    mid: m.mid,
+    kind: m.kind || u.name,
+    datasheet: sheet?.slug ?? u.datasheet ?? null,
+    M: stat("M"),
+    T: stat("T"),
+    Sv: stat("Sv"),
+    W: maxWounds(u, m, sheet),
+    Ld: stat("Ld"),
+    OC: stat("OC"),
+    invuln: stat("invuln"),
+    keywords: (ov.keywords || sheet?.keywords || u.keywords || []).map((k) => String(k).toUpperCase()),
+    factionKeywords: sheet?.faction_keywords || [],
+    weapons,
+    gear: m.gear || null,
+    wounds: m.wounds ?? maxWounds(u, m, sheet),
+    effects: (u.effects || []).map((e) => e.label),
+    shaken: hasEffect(u, "shaken"),
+    status: u.locationState ?? "deployed",
+    at: (u.locationState ?? "deployed") === "deployed" ? modelCenter(u, m) : null
+  };
+}
+function upgradeUnit(u) {
+  u.locationState ??= "deployed";
+  u.models ??= [];
+  u.casualties ??= [];
+  u.effects ??= [];
+  if (u.wounds === void 0) u.wounds = null;
+  for (const m of u.models) {
+    delete m.W;
+    if (m.wounds == null && maxWounds(u, m)) m.wounds = maxWounds(u, m);
+  }
+  u.nextMid = Math.max(Number(u.nextMid) || 0, ...[...u.models, ...u.casualties].map((m) => Number(m.mid) || 0));
+  for (const m of u.models) if (!(Number(m.mid) > 0)) m.mid = ++u.nextMid;
+  return u;
+}
+function modelLabel(u, m) {
+  const gear = (m.gear || []).map((g) => typeof g === "string" ? g : (g.count > 1 ? g.count + "\xD7 " : "") + g.name).filter(Boolean);
+  return "#" + m.mid + " " + (m.kind || u.name + " model") + (gear.length ? " (" + gear.join(", ") + ")" : "");
+}
+var vpTotal = (sc) => Number(sc.primary || 0) + Number(sc.secondary || 0) + (sc.painted ? 10 : 0);
+function findUnit(state2, ref) {
+  const units = state2.units || [];
+  return units.find((u) => String(u.id) === String(ref)) || units.find((u) => String(u.name || "").toLowerCase() === String(ref ?? "").toLowerCase());
+}
+function attachedGroup(state2, u) {
+  const root = rootOf(state2, u);
+  return state2.units.filter((v) => rootOf(state2, v) === root && v.locationState === u.locationState);
+}
+function rootOf(state2, u) {
+  let cur = u;
+  const seen = /* @__PURE__ */ new Set();
+  while (cur.attachedTo != null && !seen.has(String(cur.id))) {
+    seen.add(String(cur.id));
+    const p = state2.units.find((v) => String(v.id) === String(cur.attachedTo));
+    if (!p) break;
+    cur = p;
+  }
+  return String(cur.id);
+}
+var datasheetAlias = (n) => {
+  for (const [k, v] of Object.entries(VOCAB?.aliases || {})) if (datasheetKey(k) === n) return datasheetKey(v);
+  return n;
+};
+var datasheetKey = (n) => String(n || "").replace(/^(left|right|center|centre)\s+/i, "").replace(/\s*(—.*|×\s*\d+|x\s*\d+|\d+)$/i, "").replace(/^\d+\s+/, "").trim().toLowerCase();
+function matchDatasheet(u, sheets) {
+  if (!sheets?.length || !u) return null;
+  if (u.datasheet) {
+    const s = sheets.find((x) => x.slug === u.datasheet || x.name === u.datasheet);
+    if (s) return s;
+  }
+  let n = datasheetAlias(datasheetKey(u.name));
+  const plain = (x) => x.toLowerCase().replace(/[’']/g, "");
+  return sheets.find((s) => s.name.toLowerCase() === n) || sheets.find((s) => plain(s.name) === plain(n)) || sheets.find((s) => n.length > 3 && s.name.toLowerCase().startsWith(n)) || null;
+}
+function applyDatasheet(u, s) {
+  if (!s) return false;
+  let changed = false;
+  if (!u.datasheet) {
+    u.datasheet = s.slug;
+    changed = true;
+  }
+  const p = s.profiles?.[0];
+  if (p && u.wounds == null && Number(p.W)) {
+    u.wounds = Number(p.W);
+    (u.models || []).forEach((m) => {
+      if (m.wounds == null) m.wounds = u.wounds;
+    });
+    changed = true;
+  }
+  if (p && statNum(p.M) == null && String(p.M ?? "").trim() !== "" && Number(u.move) === 6) {
+    u.move = null;
+    changed = true;
+  }
+  if (p && u.oc == null && p.OC != null && p.OC !== "-" && !isNaN(Number(p.OC))) {
+    u.oc = Number(p.OC);
+    changed = true;
+  }
+  if (!u.keywords?.length && s.keywords?.length) {
+    u.keywords = s.keywords;
+    changed = true;
+  }
+  if (!u.woundsFromSheet && (s.profiles || []).some((p2) => statNum(p2.W))) {
+    for (const m of u.models || []) {
+      const W = maxWounds(u, m, s);
+      if (W && (m.wounds == null || Number(m.wounds) === Number(u.wounds))) m.wounds = W;
+      delete m.W;
+    }
+    u.woundsFromSheet = true;
+    changed = true;
+  }
+  if (applyFootprints(u, s)) changed = true;
+  return changed;
+}
+var normName = (s) => String(s || "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
+var looseName = (s) => normName(s).replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+var profileBase = (p) => p.replace(/\s+(-|\().*$/, "");
+function itemNames(item, profileName) {
+  const n = normName(item), p = normName(profileName);
+  return p === n || p.startsWith(n + " -") || p.startsWith(n + " (") || looseName(item) === looseName(profileBase(p));
+}
+function profilesFor(sheet, item) {
+  return [...sheet?.ranged || [], ...sheet?.melee || []].filter((w) => itemNames(item, w.name));
+}
+function modelCarries(m, profileName) {
+  if (!Array.isArray(m?.gear)) return true;
+  return m.gear.some((g) => itemNames(g, profileName));
+}
+function unmatchedGear(u, sheet) {
+  if (!sheet) return [];
+  const items = [...new Set((u?.models || []).flatMap((m) => m.gear || []))];
+  return items.filter((g) => !profilesFor(sheet, g).length);
+}
+function equippedProfiles(sheet, u, kind = "ranged") {
+  const list = sheet?.[kind] || [];
+  if (!(u?.models || []).some((m) => Array.isArray(m.gear))) return list;
+  return list.filter((w) => u.models.some((m) => modelCarries(m, w.name)));
+}
+var detachmentList = (d) => (Array.isArray(d) ? d : String(d || "").split(/\s*,\s*/)).map((x) => x.trim()).filter(Boolean);
+
+// js/engine/agent.js
+var MOVE_TOOLS = ["propose_changes", "propose_move", "propose_location", "propose_deployment", "measure", "check_coherency"];
+var NOTE_TOOL_GROUPS = { move: MOVE_TOOLS, shoot: ["find_targets", "check_visibility", "propose_changes"], plan: ["get_turn_brief"], rules: ["search_rules", "get_stratagems", "get_datasheet"] };
+var PHASE_GUIDE = {
+  deployment: { yours: "Deployment: get_map for zones; propose_deployment for the whole army; remember units that deploy forward or move before the battle, and units kept in reserves.", opponents: "Opponent deploying: note where their threats are." },
+  command: { yours: "Command phase: CP gained; nerve tests for units below half strength; check command-phase abilities/stratagems (search_rules now=true) and what scores now (get_applicable_scoring).", opponents: "Opponent's Command phase: note their CP and any shaken units." },
+  movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
+  shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
+  charge: { yours: "Charge: charge roll 2D6 vs distance (enemies within 12\u2033); check modifiers (search_rules event=['charge']) and the risk of reaction fire.", opponents: "Opponent's Charge: counter-charge / reaction fire options \u2014 get_stratagems phase=charge turn=opponents." },
+  fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems.", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." }
+};
+var TOOL_GUIDE = {
+  list_games: "Next: get_turn_brief(game_id, side). Record your plan with agent_notes so it is repeated in later results.",
+  get_turn_brief: "Next: query only what you need (find_targets, search_rules, get_stratagems now=true), then stage everything in ONE propose_changes.",
+  propose_changes: "Next: tell the player what you proposed and wait with get_events_since(since_revision). Never commit_move without explicit approval.",
+  propose_move: "Next: tell the player and wait with get_events_since. Prefer one propose_changes per phase.",
+  propose_location: "Next: tell the player and wait with get_events_since.",
+  propose_deployment: "Next: tell the player and wait with get_events_since.",
+  commit_move: "Resolved as the player said. After an approval, continue with the next step of the phase, or get_turn_brief; after a rejection, ask what they want instead.",
+  get_events_since: "If the player moved your units or applied damage, re-check (get_turn_brief) before acting.",
+  find_targets: "Counts use equipped weapons and per-model line of sight. Check abilities (search_rules event=['select_to_shoot']) and stratagems before proposing damage.",
+  check_visibility: "Visibility is per model; cover applies to a model's shots only if every target model it sees is in cover.",
+  get_datasheet: "Abilities include full numbers; search_rules shows which apply in the current situation.",
+  search_rules: "Rules come from the unit's abilities, its weapons, army and detachment rules and stratagems; check CP before using stratagems.",
+  get_stratagems: "One use of each stratagem per phase; check CP in get_turn_brief.",
+  objective_control: "Objectives are terrain-area footprints; any overlap counts. Plan moves to contest or hold them.",
+  get_roster: "Per-model loadouts are on the game units (get_unit).",
+  agent_notes: "Notes repeat in the readme of matching results. Scope with phases/tools/units/turns; empty scope = always."
+};
+function noteMatches(note, ctx) {
+  const tools2 = (note.tools || []).flatMap((t) => NOTE_TOOL_GROUPS[t] || [t]);
+  if (tools2.length && !tools2.includes(ctx.tool)) return false;
+  if ((note.phases || []).length && !note.phases.includes(ctx.phase)) return false;
+  if ((note.turns || []).length && ctx.turn && !note.turns.includes(ctx.turn)) return false;
+  if ((note.units || []).length) {
+    const names = (ctx.units || []).map((x) => normName(x));
+    if (!note.units.some((u) => names.some((n) => n.includes(normName(u))))) return false;
+  }
+  return true;
+}
+function buildReadme(ctx) {
+  const lines = [], st = ctx.state, t = st?.turn;
+  const side = ctx.side || null;
+  const turn = t && side ? t.active === side ? "yours" : "opponents" : null;
+  const dep = st && deploymentStatus(st);
+  if (dep?.active && Array.isArray(st.units)) {
+    const nm = (x) => sideName(st, x);
+    lines.push(`Deployment \xB7 ${nm(dep.attacker)} attacker, ${nm(dep.defender)} defender${side ? " \xB7 you are " + nm(side) + " (" + side + ")" : ""}`);
+    const empty = side ? (dep.emptyTransports?.[side] || []).map((id) => st.units.find((u) => u.id === id)?.name).filter(Boolean) : [];
+    if (empty.length) lines.push("Dedicated transport(s) with no unit embarked: " + empty.join(", ") + ". Each must start with a unit embarked (location action 'embark', transport_id).");
+    if (dep.done) lines.push("All units placed; players roll off in the app for the first turn (highest goes first).");
+    else if (side && dep.next === side) lines.push(`Your turn to place ONE unit (${dep.remaining[side].length} left): propose_deployment {unit, action:'deploy', x, y} wholly inside your deployment zone (or action:'reserves'), then wait for approval. TITANIC units count as two placements.`);
+    else lines.push(`${nm(dep.next)} places next (${dep.remaining[dep.next]?.length ?? 0} left)` + (side ? "; wait with get_events_since." : "."));
+  } else if (t) lines.push(`Round ${t.round} \xB7 ${sideName(st, t.active)} turn \xB7 ${PHASE_LABEL[t.phase] || t.phase}${side ? " \xB7 you are " + sideName(st, side) + " (" + (turn === "yours" ? "your turn" : "opponent's turn") + ")" : ""}`);
+  const notes = (ctx.notes || []).filter((n) => noteMatches(n, { tool: ctx.tool, phase: t?.phase, turn, units: ctx.units }));
+  for (const n of notes) lines.push("\u{1F4CC} " + n.text);
+  const g = t && !dep?.active && PHASE_GUIDE[t.phase];
+  if (g && (turn || t.active)) lines.push(g[turn || "yours"]);
+  if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
+  if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");
+  return lines;
+}
+
+// js/engine/board.js
+function objectivesFromFeatures(features = []) {
+  const areas = features.filter((f) => f.feature_type === "terrain_area").map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
+  return features.filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point").map((f, i) => {
+    const p = f.geometry.coordinates;
+    let area = areas.find((a) => a.rings.some((r) => insidePoly(p, r)));
+    if (!area) {
+      let best = null, bd = 1;
+      for (const a of areas) for (const r of a.rings) {
+        const d = pointPoly(p, r);
+        if (d < bd) {
+          bd = d;
+          best = a;
+        }
+      }
+      area = best;
+    }
+    return { id: f.feature_id || f.feature_type + "-" + i, kind: f.feature_type.replace("_objective", ""), side: f.geometry.side || null, x: p[0], y: p[1], area: area?.id || null, rings: area?.rings || null };
+  });
+}
+var overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
+function unitOC(u, opts = {}) {
+  if (hasEffect(u, "shaken")) return 0;
+  const mod = (u.effects || []).find((e) => e.mods && e.mods.oc != null);
+  if (mod) return Number(mod.mods.oc);
+  if (u.oc != null) return Number(u.oc);
+  if (opts.datasheetOC != null) return Number(opts.datasheetOC);
+  return u.vehicle ? 2 : 1;
+}
+function objectiveControl(state2, objectives, opts = {}) {
+  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
+  const prev = state2.objectiveHolds || {};
+  const result = objectives.map((o) => {
+    const oc = { p1: 0, p2: 0 }, contributors = [];
+    for (const u of state2.units) {
+      if (!isOnTable(u)) continue;
+      const per = unitOC(u, opts);
+      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
+      if (n) {
+        oc[u.side] += n * per;
+        contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per });
+      }
+    }
+    let controller = oc.p1 > oc.p2 ? "p1" : oc.p2 > oc.p1 ? "p2" : null;
+    if (!controller && prev[o.id]?.sticky && oc.p1 === 0 && oc.p2 === 0) controller = prev[o.id].side;
+    return { id: o.id, kind: o.kind, x: round2(o.x), y: round2(o.y), area: o.area ?? null, method: o.rings ? "terrain area" : "3in radius (no area found)", oc, controller, contributors };
+  });
+  return { objectives: result, held: { p1: result.filter((r) => r.controller === "p1").length, p2: result.filter((r) => r.controller === "p2").length } };
+}
+function deploymentZone(features, role) {
+  const f = features.find((x) => x.feature_type === role + "_deployment");
+  return f ? rings(f.geometry)[0] : null;
+}
+function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
+  if (!zone) return null;
+  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
+}
+function deploymentIssues(state2, u, zone, { coherent = true } = {}) {
+  const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
+  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
+  const e = placementError(state2, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
+  if (e) out.push(e);
+  if (coherent) for (const i of coherency(state2, u).issues) out.push(i);
+  return out;
+}
+function sideRole(setup, side) {
+  return setup?.players?.[side]?.role || null;
+}
+function placementError(state2, u, p, rule) {
+  const W = Number(state2.board?.width || 44), H = Number(state2.board?.height || 60);
+  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat();
+  if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
+  const units = state2.units;
+  if (rule.action === "disembark") {
+    const carrier = units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed");
+    if (!carrier) return "Transport is not deployed.";
+    const hull = modelPolygons(carrier);
+    if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "\u2033 of transport.";
+    const er = rule.engage ?? ENGAGEMENT_RANGE;
+    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
+      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < er - EPS) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
+  } else {
+    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
+      return "Entire unit must be wholly within " + rule.edge + "\u2033 of one battlefield edge.";
+    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
+      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) <= rule.enemy + EPS) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
+  }
+  for (const v of units.filter((v2) => v2.id !== u.id && v2.locationState === "deployed"))
+    for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < EPS) return "Models overlap " + v.name + ".";
+  return null;
+}
+
+// js/engine/scoring.js
+var CAPS = { primary: 45, secondary: 45, painted: 10 };
+function conditionKey(kind, mission, index) {
+  return (kind === "primary" ? "P|" : "S|") + mission + "|" + index;
+}
+function setCondition(state2, side, round, { kind, mission, index, vp, label: label2, n, eob }) {
+  upgradeState(state2);
+  const sc = state2.score[side], r = String(round || state2.turn.round);
+  sc.sheet[r] ??= {};
+  const key = conditionKey(kind, mission, index);
+  const v = Math.max(0, Math.floor(Number(n) || 0));
+  if (!v) delete sc.sheet[r][key];
+  else sc.sheet[r][key] = { n: v, vp: Number(vp) || 0, kind, mission, label: label2 ? String(label2).slice(0, 140) : void 0, eob: eob || void 0 };
+  recomputeScore(state2, side);
+  log(state2, { kind: "score", side, score: kind, mission, n: v, round: Number(r) });
+  return sc;
+}
+function recomputeScore(state2, side) {
+  const sc = state2.score[side];
+  let p = 0, s2 = 0;
+  for (const r of Object.keys(sc.sheet || {})) for (const e of Object.values(sc.sheet[r])) {
+    const v = e.n * e.vp;
+    if (e.kind === "primary") p += v;
+    else s2 += v;
+  }
+  sc.primary = Math.max(0, Math.min(CAPS.primary, p));
+  sc.secondary = Math.max(0, Math.min(CAPS.secondary, s2));
+  return sc;
+}
+function addVP(state2, side, kind, delta, reason) {
+  upgradeState(state2);
+  if (!SIDES.includes(side)) throw Error("Unknown side");
+  if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
+  const sc = state2.score[side];
+  if (kind === "cp") {
+    sc.cp = Math.max(0, Number(sc.cp || 0) + Number(delta || 0));
+    sc.cpByRound[state2.turn.round] = sc.cp;
+  } else {
+    const r = String(moment(state2).round);
+    sc.sheet[r] ??= {};
+    const key = (kind === "primary" ? "P|" : "S|") + "Adjustment|0";
+    const cur = sc.sheet[r][key]?.n || 0;
+    const n = cur + Number(delta || 0);
+    if (!n) delete sc.sheet[r][key];
+    else sc.sheet[r][key] = { n, vp: 1, kind, mission: "Adjustment" };
+    recomputeScore(state2, side);
+  }
+  sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
+  if (sc.history.length > 200) sc.history.shift();
+  log(state2, { kind: "score", side, score: kind, delta: Number(delta), reason });
+  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+}
+function setSecondary(state2, side, c) {
+  upgradeState(state2);
+  if (!SIDES.includes(side)) throw Error("Unknown side");
+  const list = state2.score[side].secondaries, name = String(c?.name || "").trim();
+  if (!name) throw Error("Secondary name required");
+  const i = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+  const entry = (action, card2) => log(state2, { kind: "secondary", side, name: card2.name, mode: card2.mode, action });
+  if (c.remove) {
+    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
+    const [gone] = list.splice(i, 1);
+    return entry("remove", gone);
+  }
+  if (c.discard != null) {
+    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
+    if (!!c.discard === !!list[i].discarded) return null;
+    if (c.discard) list[i].discarded = true;
+    else delete list[i].discarded;
+    return entry(c.discard ? "discard" : "undiscard", list[i]);
+  }
+  if (i >= 0) {
+    if (c.done == null || !!c.done === !!list[i].done) return null;
+    list[i].done = !!c.done;
+    return entry(c.done ? "complete" : "reopen", list[i]);
+  }
+  const card = { name, mode: c.mode === "fixed" ? "fixed" : "tactical", vp: Number(c.vp || 0), done: !!c.done };
+  list.push(card);
+  return entry(card.mode === "fixed" ? "choose" : "draw", card);
 }
 
 // supabase/functions/battlefield-mcp/server.ts
