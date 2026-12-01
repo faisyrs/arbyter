@@ -534,3 +534,9 @@ test("a proposal's state records the actions that produced it, as the AI's", asy
   assert.deepEqual(j.map((x) => [x.action.type, x.action.label, x.by]), [["effect", "Charged", "ai"]]);
   db.proposals.length = 0;
 });
+
+test("the AI proposes only the changes it has always had; app-only actions are refused", async () => {
+  const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "layout", map_id: "m2" }] });
+  assert.match(r.error || "", /unknown op/);
+  db.proposals.length = 0;
+});

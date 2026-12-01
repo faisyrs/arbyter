@@ -220,18 +220,20 @@ window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? J
 async function commit(action = "turn", why = "") {
   if (replay) { toast("Close the replay to change the game."); return; }
   render();
-  if (!online()) { toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return; }
+  if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return; }
   if (saving) return;
   saving = true;
   const before = history.length; // snapshots taken while this save is in flight (a drag that just started) survive it
   try {
     window.beforeSave();
-    const state = cloudState();
+    const state = cloudState(), journalled = (state.journal || []).length;
     const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: cloudGameId, p_expected_revision: cloudRevision, p_state: state, p_action: action } });
     cloudRevision = Number(rev);
     savedRedo = { at: cloudRevision, n: 0 }; // a new save ends the chance to redo
-    proposalBaseline = JSON.stringify(state);
-    loadedMetadata.journal = []; // the next save records only the actions taken after this one
+    // The next save records only the actions taken after this one (including any taken while this save was in flight);
+    // the baseline is the saved state without its journal, which is each revision's own record.
+    loadedMetadata.journal = (loadedMetadata.journal || []).slice(journalled);
+    proposalBaseline = JSON.stringify({ ...state, journal: [] });
     clearLocalHistory(before); // a save point: local undo never reaches back past it
     $("cloudGameId").textContent = "Game: " + cloudGameId + " · revision " + cloudRevision;
     if (why) toast(why + " · saved r" + cloudRevision);
@@ -296,7 +298,7 @@ async function savedStep(kind) {
     const what = row.action.replace(/_/g, " ") + ": " + (E.stepCaption(row.prior_state, row.next_state).slice(0, 2).join("; ") || "no visible change");
     // Save first, against the revision the step was worked out from; the table shows the state only once it is saved.
     let rev;
-    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: cloudGameId, p_expected_revision: base, p_state: state, p_action: kind } }); }
+    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: cloudGameId, p_expected_revision: base, p_state: { ...state, journal: [] }, p_action: kind } }); }
     catch (e) {
       if (!/Revision conflict/.test(e.message)) throw e;
       toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest();
@@ -2193,8 +2195,9 @@ function openArmy(initialSide) {
       if (busy) return; busy = true;
       try {
         snap();
-        const done = act({ type: "roster_import", side, parsed, plan, create }).applied[0];
-        const res = { linked: { length: done.linked }, created: done.created.map(unitById).filter(Boolean) };
+        const done = act({ type: "roster_import", side, parsed, create,
+          plan: plan.map(({ unit, sheet, ...p }) => ({ ...p, unit: unit?.id ?? null, sheet: sheet?.slug ?? null })) }).applied[0];
+        const res = { linked: { length: done.linked }, created: done.created.map(unitById).filter(Boolean), skipped: done.skipped };
         for (const u of res.created) { if (typeof initModels === "function") initModels(u); if (typeof arrange === "function") arrange(u); } // lay the new models out on the board
         applySheets();
         await commit("save", "Imported " + SIDE_NAME[side] + " list" + (parsed.name ? " “" + parsed.name + "”" : "") + ": " + res.linked.length + " linked, " + res.created.length + " added");
@@ -2213,7 +2216,7 @@ function openArmy(initialSide) {
 function openSheet(u, s, tab = "sheet") {
   const d = sheet(s ? s.name : u.name, (b, rebuild) => {
     b.append(el("div", { class: "tabs" }, btn("Datasheet", () => { tab = "sheet"; rebuild(); }, { cls: tab === "sheet" ? "on" : "", disabled: !s }), btn("Models & gear", () => { tab = "gear"; rebuild(); }, { cls: tab === "gear" ? "on" : "" }), btn("⚡ Stratagems", () => { tab = "strats"; rebuild(); }, { cls: tab === "strats" ? "on" : "" })));
-    if (tab === "gear") return drawGear(b, u, s, rebuild);
+    if (tab === "gear") return drawGear(b, unitById(u.id) || u, s, rebuild); // the unit as it is now: actions replace unit objects
     if (tab === "strats" || !s) return drawStrats(b, u, s, rebuild);
     const ctx = { sheet: s };
     const links = (list) => (list || []).flatMap((k, i) => [i ? ", " : null, ruleLink(k, ctx)]);
@@ -3015,7 +3018,7 @@ function openGames() {
         hist ? el("div", { class: "muted", style: "max-height:140px;overflow:auto;margin-top:4px" }, hist.map((h) => el("div", {}, "r" + h.revision + " · " + h.action + " · " + ago(h.created_at)))) : null,
         el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay, btn("Change", () => lay.value !== curMap() && run(async () => {
           if (!confirm("Change the battlefield layout? Unit positions stay where they are.")) return "";
-          activeCatalogMap = await fetchCatalogMap(lay.value); act({ type: "layout", map_id: lay.value }); render(); await commit("save", "Layout: " + mapLabel(activeCatalogMap?.map)); return "Layout changed and saved.";
+          act({ type: "layout", map_id: lay.value || null }); activeCatalogMap = await fetchCatalogMap(lay.value); render(); await commit("save", "Layout: " + mapLabel(activeCatalogMap?.map)); return "Layout changed and saved.";
         })))));
     } else if (user) box.append(el("section", {}, el("h3", {}, "This game"), el("p", { class: "muted" }, cloudGameId ? "The selected game isn't in your list." : "Not saved to the cloud yet. Create a game below to save this table, or open one of your games.")));
     // New game

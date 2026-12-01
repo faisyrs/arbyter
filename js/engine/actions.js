@@ -4,6 +4,11 @@
 // with its features, the terrain context built from them (made from map when absent), and the secondary-mission
 // catalog rows. An invalid action throws an Error naming it: "#<n> <type> <unit>: <reason>".
 import * as E from "../engine.js";
+import { catalog } from "./datasheets.js";
+
+/** The changes an AI player can propose (propose_changes); the rest of the vocabulary is the app's. */
+export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
+  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set"];
 
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
@@ -250,8 +255,12 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       case "roster_import": {
         // An army list already parsed and matched (parsed, plan from E.parseArmyList / E.rosterPlan): units linked or added.
         if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
-        const res = E.applyRoster(state, c.side, c.parsed, c.plan, { create: !!c.create });
-        applied.push({ op, side: c.side, linked: res.linked.length, created: res.created.map((x) => x.id) });
+        // plan rows name their unit by id and their datasheet by slug (plain JSON); they are resolved in this state.
+        const plan = (c.plan || []).map((p) => ({ ...p,
+          unit: p.unit == null ? null : E.findUnit(state, typeof p.unit === "object" ? p.unit.id : p.unit) || null,
+          sheet: p.sheet == null ? null : catalog.find((x) => x.slug === (typeof p.sheet === "object" ? p.sheet.slug : p.sheet)) || (typeof p.sheet === "object" ? structuredClone(p.sheet) : null) }));
+        const res = E.applyRoster(state, c.side, structuredClone(c.parsed), plan, { create: !!c.create });
+        applied.push({ op, side: c.side, linked: res.linked.length, created: res.created.map((x) => x.id), skipped: res.skipped });
         break;
       }
       case "terrain": {
@@ -264,7 +273,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         applied.push({ op, obstacles: state.obstacles.length });
         break;
       }
-      case "layout": { if (!c.map_id) fail("map_id required"); state.map_id = c.map_id; applied.push({ op, map_id: c.map_id }); break; }
+      case "layout": { if (c.map_id) state.map_id = c.map_id; else delete state.map_id; applied.push({ op, map_id: c.map_id || null }); break; } // no map: a plain board
       case "player_setup": {
         // A player's detachment, role, disposition, or army name (null clears it).
         if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));

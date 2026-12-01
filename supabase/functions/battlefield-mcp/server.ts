@@ -216,6 +216,7 @@ Deno.serve(async (req) => {
   /** Apply changes (engine actions) to a game state in place, with the map, terrain and catalogs the engine needs. */
   const applyChanges = async (state: any, changes: any[], opts: any = {}) => {
     const { m, ctx } = await terrainFor(state);
+    for (const [i, c] of changes.entries()) { const t = c?.type ?? c?.op; if (!E.AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op"); }
     const needsCatalog = changes.some((c: any) => (c?.type ?? c?.op) === "secondary");
     const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : undefined };
     // A proposal's journal is the AI's changes in it, on top of the saved state.

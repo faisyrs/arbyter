@@ -340,7 +340,7 @@ export function rebaseProposal(base, proposed, current) {
     if (k < 0) out.units.push(structuredClone(pu)); else out.units[k] = structuredClone(pu);
   }
   for (const key of Object.keys(proposed)) {
-    if (["units", "log", "logSeq"].includes(key)) continue;
+    if (["units", "log", "logSeq", "journal"].includes(key)) continue; // the journal is each revision's own record
     const pb = JSON.stringify(base?.[key]), pp = JSON.stringify(proposed[key]);
     if (pb === pp) continue;
     if (pb !== JSON.stringify(current?.[key])) { conflicts.push(key); continue; }

@@ -140,3 +140,24 @@ test("app actions: attacks, dice, setup declarations, deployment, unit edits, te
   const g = E.recordAction(structuredClone(s), { type: "move", unit: 1, x: 12, y: 10 }, "player");
   assert.deepEqual(g.journal.map((j) => j.action.type), ["move"]);
 });
+
+test("review fixes: the journal never blocks a proposal, roster import works on plain ids without touching its input, no map clears the layout", () => {
+  const base = started([inf(1, "p1", 10, 10)]), cur = structuredClone(base), prop = structuredClone(base);
+  base.journal = [{ action: { type: "move" } }]; cur.journal = [{ action: { type: "dice" } }]; prop.journal = [{ action: { type: "effect" } }];
+  prop.units[0].x = 12;
+  assert.equal(E.rebaseProposal(base, prop, cur).conflicts, undefined);
+
+  E.useDatasheets([{ slug: "Test-Grunts", name: "Test Grunts", base: "32mm", profiles: [{ M: '6"', W: "1" }] }]);
+  const s = deepFreeze(started([inf(1, "p1", 10, 10, 2)]));
+  const action = deepFreeze({ type: "roster_import", side: "p1", parsed: { name: "L", faction: "Grunts", detachments: [], units: [{ name: "Test Grunts" }, { name: "Missing" }] }, create: false,
+    plan: [{ index: 0, roster: { name: "Test Grunts" }, loadout: [{ kind: "Grunt", gear: ["Rifle"] }, { kind: "Grunt", gear: ["Rifle"] }], unit: 1, sheet: "Test-Grunts" },
+           { index: 1, roster: { name: "Missing" }, loadout: [], unit: null, sheet: null }] });
+  const r = E.apply(s, action);
+  assert.equal(r.state.units[0].datasheet, "Test-Grunts");
+  assert.deepEqual(r.state.units[0].models.map((m) => m.gear), [["Rifle"], ["Rifle"]]);
+  assert.deepEqual([r.applied[0].linked, r.applied[0].skipped], [1, ["Missing"]]);
+  E.useDatasheets([]);
+
+  const m = E.apply(E.apply(started([inf(1, "p1", 10, 10)]), { type: "layout", map_id: "m7" }).state, { type: "layout", map_id: null });
+  assert.equal("map_id" in m.state, false);
+});
