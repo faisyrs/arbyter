@@ -1900,7 +1900,7 @@ function openAttackCard(A) {
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? [st.char ? charSum(st.char) : "S " + (A.w.S ?? "?"), " v ", st.charT ? charSum(st.charT) : "T " + (A.setup.T ?? "?")]
-      : st.groups ? "Group 1 saves on" // each group's own target is in the list below; − / + and a typed number apply to all
+      : st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number apply to all
       : st.invuln ? "InSv " + A.setup.invuln + "+ (ignores AP)"
       : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
