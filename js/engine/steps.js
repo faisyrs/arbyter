@@ -161,10 +161,12 @@ export function attackSteps(a = {}) {
   if (grouped) { // each group's save target, known before any die is rolled
     const probe = res || resolveSaves({ ...rArgs, saves: [], dev: 0 });
     save.groups = probe.order.map((id) => al.groups.find((g) => g.id === id)).map((g) => ({ ...g, need: probe.needs[g.id] }));
+    // The step's number is the best target any group has, so a group that can save (a character's invulnerable
+    // save behind a bodyguard with none) still gets its dice; each die is then judged against its own group.
+    save.need = Math.min(...save.groups.map((g) => Math.min(g.need, g.invuln == null || set.save != null ? 7 : g.invuln + (adj.save ?? 0))));
   }
   if (res) {
     save.resolution = res;
-    save.need = res.needs[res.order[0]] ?? save.need;
     const at = (rw) => ks.idx[rw.index];
     save.sorted = res.rows.map((x) => ({ ...x, at: at(x) })); // lowest first, each with its place in the roll
     save.rows = { miss: res.rows.filter((x) => x.saved === false).map(at), hit: res.rows.filter((x) => x.saved).map(at), crit: [], spare: res.rows.filter((x) => x.group == null).map(at) };
@@ -195,11 +197,14 @@ export function attackSteps(a = {}) {
   const damage = { count: save.decided.n, dev: devN, failed: failedN, char: chr.D ?? null, split, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
     decided: { key: "dealt", n: dealt }, toRoll: { key: "ignored", n: ignored } };
   if (res) { // the resolution decides which models take what
-    const fails = res.rows.filter((x) => x.saved === false), sumOf = (xs, k) => sum(xs.map((x) => x[k]));
+    const fails = res.rows.filter((x) => x.saved === false && !x.waiting), sumOf = (xs, k) => sum(xs.map((x) => x[k]));
     Object.assign(damage, { hits: res.hits, pending: res.pending, split: { saves: fails.map((x) => x.damage), dev: res.mortal.map((x) => x.damage) },
       perWound: [...fails, ...res.mortal].map((x) => x.damage), dealt: sumOf(fails, "lost") + sumOf(res.mortal, "lost"),
       ignored: sumOf(fails, "ignored") + sumOf(res.mortal, "ignored"), mortal: sumOf(res.mortal, "lost") });
     damage.decided = { key: "dealt", n: damage.dealt }; damage.toRoll = { key: "ignored", n: damage.ignored };
+    // For the log: what each model lost, and only the dice the resolution used.
+    damage.logged = { damage: fails.map((x) => x.lost), mortal: sumOf(res.mortal, "lost"), dmgDice: (dice.damage || []).slice(0, res.usedDamage).map((d) => (typeof d === "number" ? d : d?.total)),
+      ignoreDice: (dice.ignoreDice || []).slice(0, res.usedIgnore) };
   }
 
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };

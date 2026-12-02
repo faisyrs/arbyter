@@ -122,3 +122,20 @@ test("precision makes a living character's group current; a destroyed one leaves
   const gone = base05(); gone.groups[2].models = [];
   assert.equal(E.resolveSaves({ ...gone, saves: [1], precision: "F" }).rows[0].group, "E");
 });
+
+/* ---------- final review fixes ---------- */
+test("while damage dice are still to roll, every save die is still sorted and the failed ones counted", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 5, 1, 4)], order: ["A"], saves: [1, 2, 5, 6, 1], pen: 0, damage: "D3" });
+  assert.deepEqual(r.rows.map((x) => [x.die, x.saved, x.waiting ?? false]), [[1, false, true], [1, false, true], [2, false, true], [5, true, false], [6, true, false]]);
+  assert.deepEqual([r.unsaved, r.pending.damage], [3, 3]);
+});
+
+test("ignore-wounds dice are asked for all at once", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 10, 1, 7)], order: ["A"], saves: Array(10).fill(2), pen: 0, damage: "1", ignoreOn: 5 });
+  assert.equal(r.pending.ignore, 10);
+});
+
+test("the player's one-harder or one-easier reaches the invulnerable save too", () => {
+  const at = (adj, die) => E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 3, 4)], order: ["A"], saves: [die], pen: 3, adj }).rows[0].saved;
+  assert.deepEqual([at(1, 4), at(1, 5), at(-1, 3)], [false, true, true]);
+});

@@ -314,3 +314,16 @@ test("moving to the next step never rolls its dice: the player rolls them there"
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.doesNotMatch(src, /attackRoll\(A, nk\)/);
 });
+
+test("with groups, the save dice are rolled when any group can save, even if the first group can't", () => {
+  const a = { groups: [grp("G", 3, 1, 5), grp("C", 1, 4, 3, 4, { character: true })], order: ["G", "C"], precision: null };
+  const s = E.attackSteps(base({ weapon: { A: 3, S: 4, AP: -3, D: 1, instances: 1 }, target: { T: 3, Sv: 5 }, alloc: a, over: { attacks: 3, woundRolls: 3, saveRolls: 3 } }));
+  assert.deepEqual([s.save.need, s.save.count], [4, 3]);
+  const rolled = E.attackSteps(base({ weapon: { A: 3, S: 4, AP: -3, D: 1, instances: 1 }, target: { T: 3, Sv: 5 }, alloc: a, over: { attacks: 3, woundRolls: 3, saveRolls: 3 }, dice: { save: [1, 2, 6] } }));
+  assert.equal(rolled.save.need, 4); // still the best target, not the first group's "no save"
+});
+
+test("for the log, a grouped attack reports the damage each model lost and only the dice it used", () => {
+  const s = E.attackSteps(grouped({ D: "D3", damage: [3, 2, 1, 3, 3] }));
+  assert.deepEqual(s.damage.logged, { damage: [1, 1, 1], mortal: 0, dmgDice: [3, 2, 1], ignoreDice: [] });
+});

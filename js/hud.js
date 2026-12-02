@@ -2006,7 +2006,7 @@ function openAttackCard(A) {
     if (p?.ignore) out.push(el("div", { class: "ac-line" }, el("button", { class: "ac-roll", onclick: () => { A.ignoreDice = [...(A.ignoreDice || []), ...E.rollDice(p.ignore)]; draw(); } }, "Roll " + p.ignore + " ignore-wounds")));
     const who = (x) => { const v = unitById(x.unit), m = v?.models.find((mm) => mm.mid === x.mid); return (v?.name || "") + " " + (v && m ? E.modelLabel(v, m) : ""); };
     const line = (x, what) => el("div", { class: "ac-bk " + (x.lost ? "miss" : "hit") }, el("span", { class: "n" }, what + " · group " + num[x.group]),
-      el("span", {}, who(x) + " takes " + x.lost + (x.ignored ? " (" + x.ignored + " ignored)" : "") + (res.slain.some((y) => y.unit === x.unit && y.mid === x.mid) && x.lost ? " → slain" : "")));
+      x.waiting ? el("span", { class: "ac-src" }, "waits for its damage roll") : el("span", {}, who(x) + " takes " + x.lost + (x.ignored ? " (" + x.ignored + " ignored)" : "") + (res.slain.some((y) => y.unit === x.unit && y.mid === x.mid) && x.lost ? " → slain" : "")));
     const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, "Save " + x.die)), ...res.mortal.map((x) => line(x, "Mortal"))];
     out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through."),
       el("div", { class: "ac-tally" }, el("div", { class: "ac-t" }, el("b", {}, d.dealt), el("span", {}, "Damage dealt")), el("div", { class: "ac-t" }, el("b", {}, slain), el("span", {}, "Slain")), el("div", { class: "ac-t" }, el("b", {}, d.ignored), el("span", {}, "Ignored")))));
@@ -2162,6 +2162,7 @@ function attackLog(A, c, extra = {}) {
     dmgDice: A.dmg ? A.dmg.map((r) => (typeof r === "number" ? r : r.total)) : undefined, ignoreDice: ignoreDice?.length ? ignoreDice : undefined,
     damage: c.left, mortal: c.mortal, ignoreOn: A.ignoreOn || null,
     conditions: A.conds.filter((x) => x.on).map((x) => x.label),
+    ...(c.steps.damage.logged || {}), // a grouped attack: what each model lost and only the dice used
     S: c.steps.wound.S ?? A.w.S, T: c.steps.wound.T ?? A.setup.T, hitNeed: c.hitNeed, woundNeed: c.woundNeed, saveNeed: c.saveNeed, hitCount: c.hit?.hits, woundCount: c.wounds, failed: c.failed, ...extra };
 }
 function allocateAttack(A) {
