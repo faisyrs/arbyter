@@ -63,8 +63,8 @@ export function attackSteps(a = {}) {
   // Snap shooting switches hit crits and hit re-rolls off by default; a rule the player forces back on (force) applies.
   const forced = snap ? conditionEffects(conds.filter((c) => c.force && !c.effect?.snapShot)) : eff;
   const hitCrit = snap ? forced.critAutoWound || forced.critExtraHits || forced.critHit : true;
-  const lim = RULESET.limits, w = a.weapon, tg = a.target || {}, chars = eff.chars || { A: [], S: [], AP: [], D: [] };
-  const chr = w ? { A: charSum("A", w.A, chars.A, lim.A), S: charSum("S", w.S, chars.S, lim.S), AP: charSum("AP", w.AP, chars.AP, lim.AP), D: charSum("D", w.D, chars.D, lim.D) } : {};
+  const lim = RULESET.limits, w = a.weapon, tg = a.target || {}, chars = eff.chars || { A: [], S: [], T: [], AP: [], D: [] };
+  const chr = w ? { A: charSum("A", w.A, chars.A, lim.A), S: charSum("S", w.S, chars.S, lim.S), T: charSum("T", tg.T, chars.T, lim.T), AP: charSum("AP", w.AP, chars.AP, lim.AP), D: charSum("D", w.D, chars.D, lim.D) } : {};
   // The attack count: each model's A (fixed, or its rolled total) changed per model, plus any bonus attacks.
   let fromWeapon;
   if (w) {
@@ -113,7 +113,9 @@ export function attackSteps(a = {}) {
     rerollAllowed: true, rolled: false, extra: 0, critRules: labelsWith(conds, ["critMortals", "critWound"]) };
   wound.char = chr.S ?? null;
   const S = w && charNum(w.S) != null ? modifyCharacteristic(charNum(w.S), chars.S, lim.S) : null;
-  const woundOn = S != null && tg.T != null ? woundTarget(S, tg.T) : a.woundOn;
+  const T = charNum(tg.T) != null ? modifyCharacteristic(charNum(tg.T), chars.T, lim.T) : null;
+  Object.assign(wound, { T, charT: chr.T ?? null }); // the target's Toughness, changed by the rules switched on
+  const woundOn = S != null && T != null ? woundTarget(S, T) : a.woundOn;
   Object.assign(wound, { S, base: woundOn ?? null }); // the changed Strength and the target before modifiers
   wound.need = set.wound ?? (woundOn == null ? null : clamp(2, 6, woundOn - clampPm1(eff.wound) + (adj.wound ?? 0)));
   const kw = keep(dice.wound, wound.count, drop.wound);

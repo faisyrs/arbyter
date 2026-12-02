@@ -25,6 +25,7 @@ var RULESET = Object.freeze({
   limits: Object.freeze({
     A: Object.freeze({ min: 1 }),
     S: Object.freeze({ min: 1 }),
+    T: Object.freeze({ min: 1 }),
     D: Object.freeze({ min: 1 }),
     AP: Object.freeze({ min: 0 }),
     Ld: Object.freeze({ min: 5, max: 8 }),
@@ -827,10 +828,10 @@ function ruleCondition(text, ctx = {}) {
   const clause = t.split(/[,.;]/).find((x) => UNCHECKED.test(x));
   return { ok: true, when: open[0] ?? (clause ? clause.trim().replace(/^(?:if|while|whilst)\s+/i, "") : null) };
 }
-var CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", "armour penetration": "AP", damage: "D", d: "D" };
-var CHAR_RE = /(?:^|[\s(])([+\-\u2212\u2013])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|AP|[Dd]amage|A|S|D)\b/g;
+var CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", "armour penetration": "AP", damage: "D", d: "D", toughness: "T", t: "T" };
+var CHAR_RE = /(?:^|[\s(])([+\-\u2212\u2013])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|[Tt]oughness|AP|[Dd]amage|A|S|T|D)\b/g;
 var HALVE_RE = /\bhalve (?:the )?Damage\b/i;
-var CHAR_NAME = "(Attacks|Strength|Armour Penetration|AP|Damage)";
+var CHAR_NAME = "(Attacks|Strength|Toughness|Armour Penetration|AP|Damage)";
 var ADD_RE = new RegExp("\\badd (\\d+) to the " + CHAR_NAME + " characteristic", "gi");
 var SUB_RE = new RegExp("\\bsubtract (\\d+) from the " + CHAR_NAME + " characteristic", "gi");
 var AP_BY_RE = /\b(improve|worsen) the (?:Armour Penetration|AP)\b[^.]*? by (\d+)/gi;
@@ -853,8 +854,8 @@ function ruleAttackEffect(text, side) {
   if (side === "target") {
     if (/(-1|subtract 1)[^.]*\bwound/i.test(t)) e.wound = -1;
     if (/(-1|subtract 1)[^.]*\bhit/i.test(t)) e.hit = -1;
-    const d = AGAINST_RE.test(t) && charChanges(t, ["D"]);
-    if (d) e.chars = d;
+    const ch2 = { ...charChanges(t, ["T"]), ...AGAINST_RE.test(t) && charChanges(t, ["D"]) };
+    if (Object.keys(ch2).length) e.chars = ch2;
     return e;
   }
   if (/(-1|subtract 1)[^.]*\bhit rolls?/i.test(t)) e.hit = -1;
@@ -871,8 +872,8 @@ function ruleAttackEffect(text, side) {
     if (k?.effect === "snapShot") e.snapShot = true;
   }
   if (m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i)) e.critHit = Number(m[1]);
-  const ch = !AGAINST_RE.test(t) && charChanges(t);
-  if (ch) e.chars = ch;
+  const ch = { ...!AGAINST_RE.test(t) && charChanges(t), .../\btarget\b[^.]*\btoughness\b|\btoughness of (?:the|that) target/i.test(t) && charChanges(t, ["T"]) };
+  if (Object.keys(ch).length) e.chars = ch;
   return e;
 }
 var CHAR_OP = { add: (k, v) => "+" + v + " " + k, sub: (k, v) => "-" + v + " " + k, mul: (k, v) => "\xD7" + v + " " + k, set: (k, v) => k + " " + v, div: (k, v) => v === 2 ? "\xBD " + k : k + " \xF7" + v };
@@ -901,11 +902,11 @@ var EFFECT_TEXT = {
 var effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 var conditionSteps = (e = {}) => [
   ["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A],
-  ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S],
+  ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T],
   ["save", e.save || e.chars?.AP],
   ["damage", e.chars?.D]
 ].filter(([, x]) => x).map(([k]) => k);
-var conditionStep = (e = {}) => e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
+var conditionStep = (e = {}) => e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
 var ABOUT_ATTACK = /\b(?:makes? an attack|attacks? (?:made|that targets?|against)|an attack is allocated|hit rolls?|wound rolls?|saving throws?|save rolls?|invulnerable save|damage characteristic|(?:would )?lose a wound|ballistic skill|weapon skill|critical (?:hit|wound)s?)\b/i;
 var REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/i, "hit"], [/wound rolls?|critical wounds?/i, "wound"], [/saving throws?|save rolls?|invulnerable save/i, "save"], [/damage|lose a wound|allocated/i, "damage"]];
 var reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";

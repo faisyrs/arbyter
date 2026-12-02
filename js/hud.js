@@ -1886,7 +1886,7 @@ function openAttackCard(A) {
   };
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
-      : key === "wound" ? (st.char ? [charSum(st.char), " v T " + (A.setup.T ?? "?")] : "S" + (A.w.S ?? "?") + " v T" + (A.setup.T ?? "?"))
+      : key === "wound" ? [st.char ? charSum(st.char) : "S " + (A.w.S ?? "?"), " v ", st.charT ? charSum(st.charT) : "T " + (A.setup.T ?? "?")]
       : st.invuln ? "InSv " + A.setup.invuln + "+ (ignores AP)"
       : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
@@ -2103,7 +2103,7 @@ function attackLog(A, c, extra = {}) {
     dmgDice: A.dmg ? A.dmg.map((r) => (typeof r === "number" ? r : r.total)) : undefined, ignoreDice: ignoreDice?.length ? ignoreDice : undefined,
     damage: c.left, mortal: c.mortal, ignoreOn: A.ignoreOn || null,
     conditions: A.conds.filter((x) => x.on).map((x) => x.label),
-    S: c.steps.wound.S ?? A.w.S, T: A.setup.T, hitNeed: c.hitNeed, woundNeed: c.woundNeed, saveNeed: c.saveNeed, hitCount: c.hit?.hits, woundCount: c.wounds, failed: c.failed, ...extra };
+    S: c.steps.wound.S ?? A.w.S, T: c.steps.wound.T ?? A.setup.T, hitNeed: c.hitNeed, woundNeed: c.woundNeed, saveNeed: c.saveNeed, hitCount: c.hit?.hits, woundCount: c.wounds, failed: c.failed, ...extra };
 }
 function allocateAttack(A) {
   const c = attackCalc(A), chunks = [...c.left.filter((x) => x > 0), ...c.devLeft.filter((x) => x > 0)];

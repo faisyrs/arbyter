@@ -520,12 +520,12 @@ export function ruleCondition(text, ctx = {}) {
 }
 /* Changes to a weapon's characteristics in rule text: "+1 Attacks", "+2 S", "+1 AP", "-1 Damage", "halve the Damage".
    A bare A, S or D counts only right after a signed number. AP is held as penetration, so "+1 AP" adds 1. */
-const CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", "armour penetration": "AP", damage: "D", d: "D" };
-const CHAR_RE = /(?:^|[\s(])([+\-\u2212\u2013])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|AP|[Dd]amage|A|S|D)\b/g;
+const CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", "armour penetration": "AP", damage: "D", d: "D", toughness: "T", t: "T" };
+const CHAR_RE = /(?:^|[\s(])([+\-\u2212\u2013])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|[Tt]oughness|AP|[Dd]amage|A|S|T|D)\b/g;
 const HALVE_RE = /\bhalve (?:the )?Damage\b/i;
 // The official wordings: "add 1 to the Strength characteristic", "subtract 1 from the Damage characteristic",
 // "improve (worsen) the Armour Penetration characteristic of those weapons by 1".
-const CHAR_NAME = "(Attacks|Strength|Armour Penetration|AP|Damage)";
+const CHAR_NAME = "(Attacks|Strength|Toughness|Armour Penetration|AP|Damage)";
 const ADD_RE = new RegExp("\\badd (\\d+) to the " + CHAR_NAME + " characteristic", "gi");
 const SUB_RE = new RegExp("\\bsubtract (\\d+) from the " + CHAR_NAME + " characteristic", "gi");
 const AP_BY_RE = /\b(improve|worsen) the (?:Armour Penetration|AP)\b[^.]*? by (\d+)/gi;
@@ -551,8 +551,9 @@ export function ruleAttackEffect(text, side) {
   if (side === "target") {
     if (/(-1|subtract 1)[^.]*\bwound/i.test(t)) e.wound = -1;
     if (/(-1|subtract 1)[^.]*\bhit/i.test(t)) e.hit = -1;
-    const d = AGAINST_RE.test(t) && charChanges(t, ["D"]); // a target's rule can change the Damage of attacks against it
-    if (d) e.chars = d;
+    // A target's rule can change its own Toughness, and the Damage of attacks against it.
+    const ch = { ...charChanges(t, ["T"]), ...(AGAINST_RE.test(t) && charChanges(t, ["D"])) };
+    if (Object.keys(ch).length) e.chars = ch;
     return e;
   }
   if (/(-1|subtract 1)[^.]*\bhit rolls?/i.test(t)) e.hit = -1;
@@ -568,8 +569,9 @@ export function ruleAttackEffect(text, side) {
     if (k?.effect === "snapShot") e.snapShot = true;
   }
   if ((m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i))) e.critHit = Number(m[1]);
-  const ch = !AGAINST_RE.test(t) && charChanges(t); // changes for attacks against the unit are not its own
-  if (ch) e.chars = ch;
+  // Changes for attacks against the unit are not its own; a Toughness change counts only when it is the target's.
+  const ch = { ...(!AGAINST_RE.test(t) && charChanges(t)), ...(/\btarget\b[^.]*\btoughness\b|\btoughness of (?:the|that) target/i.test(t) && charChanges(t, ["T"])) };
+  if (Object.keys(ch).length) e.chars = ch;
   return e;
 }
 const CHAR_OP = { add: (k, v) => "+" + v + " " + k, sub: (k, v) => "-" + v + " " + k, mul: (k, v) => "×" + v + " " + k, set: (k, v) => k + " " + v, div: (k, v) => (v === 2 ? "½ " + k : k + " ÷" + v) };
@@ -592,9 +594,9 @@ const effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[
 /** The step a condition changes: hit, wound, save or damage. */
 /** Every step a condition changes, in attack order (a rule may change two characteristics). */
 export const conditionSteps = (e = {}) => [["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A],
-  ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S], ["save", e.save || e.chars?.AP], ["damage", e.chars?.D]].filter(([, x]) => x).map(([k]) => k);
+  ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T], ["save", e.save || e.chars?.AP], ["damage", e.chars?.D]].filter(([, x]) => x).map(([k]) => k);
 export const conditionStep = (e = {}) => (e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit"
-  : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null);
+  : e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null);
 
 /* Conditions on one attack: every rule that changes it, each {id, label, source, summary, kind, step, on, when, effect}.
    Weapon abilities, effects with modifiers and core Stealth are switched on. Rules read from text (the attacker's,
@@ -720,7 +722,7 @@ export function weaponOptions({ melee, autoHit = false, targetKeywords = [], hav
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
   const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null,
-    chars: { A: [], S: [], AP: [], D: [] } };
+    chars: { A: [], S: [], T: [], AP: [], D: [] } };
   const better = (a, b) => (a === "fails" || b === "fails" ? "fails" : a || b);
   for (const c of conds || []) if (c.on) {
     const x = c.effect || {};
