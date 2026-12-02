@@ -241,7 +241,9 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         // Exact hits (the card resolved the saves per allocation group): each goes to its model; the excess is lost.
         const hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
         for (const h of hits || []) {
-          const v = members.find((x) => String(x.id) === h.unit), k = v ? v.models.findIndex((mm) => mm.mid === h.mid && !mm.slain) : -1;
+          const v = members.find((x) => String(x.id) === h.unit);
+          if (!v || !v.models.some((mm) => mm.mid === h.mid)) fail("hits: no model " + h.unit + ":" + h.mid + " in the unit");
+          const k = v.models.findIndex((mm) => mm.mid === h.mid && !mm.slain); // a model slain by an earlier hit takes no more
           if (k >= 0) slain += E.applyWounds(state, v, 1, { damage: h.damage, defer: true, model: k }).slain;
         }
         for (const dmg of hits ? [] : chunks) {

@@ -141,17 +141,21 @@ export function logMoments(log, state) {
   return list.map((e, i) => (e.stage || i > end ? entryMoment(e, state) : start >= 0 && i < start ? "Setup" : "Deployment"));
 }
 
-/* An attack as one line: each step's target number, dice (a re-rolled die as "1→5") and result. */
-export const rolled = (dice, re) => { const was = new Map((re || []).map(([i, v]) => [i, v])); return "[" + (dice || []).map((d, i) => (was.has(i) ? was.get(i) + "→" + d : d)).join(", ") + "]"; };
+/* An attack as one line: each step's target number, dice (a re-rolled die as "1→5", a dropped one as "(5 dropped)")
+   and result. */
+export const rolled = (dice, re, drop) => {
+  const was = new Map((re || []).map(([i, v]) => [i, v])), gone = new Set(drop || []);
+  return "[" + (dice || []).map((d, i) => { const t = was.has(i) ? was.get(i) + "→" + d : d; return gone.has(i) ? "(" + t + " dropped)" : t; }).join(", ") + "]";
+};
 function attackText(e, nm) {
   const parts = [], need = (n, on) => (n ?? on ?? "?") + "+";
   if (e.autoHit) parts.push("automatic, " + (e.hitCount ?? e.attacks ?? 0) + " hits");
   else if (e.hits?.length) {
     const extra = [e.hitExtra ? e.hitExtra + " extra" : null, e.autoWounds ? e.autoWounds + " auto-wounding" : null].filter(Boolean);
-    parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
+    parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe, e.hitDrop) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
   } else if (e.attacks != null) parts.push(e.attacks + " attacks");
-  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
-  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe) + " = " + (e.failed ?? 0) + " failed");
+  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe, e.woundDrop) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
+  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe, e.saveDrop) + " = " + (e.failed ?? 0) + " failed");
   else if (e.failed) parts.push("no save, " + e.failed + " failed");
   if (e.dmgDice?.length) parts.push("damage " + rolled(e.dmgDice));
   if (e.ignoreDice?.length) parts.push(label("ignoreWounds") + " " + e.ignoreOn + "+ " + rolled(e.ignoreDice));

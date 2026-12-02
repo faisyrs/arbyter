@@ -713,7 +713,7 @@ export function snapShotWarnings({ distance, targets = 1 } = {}) {
    common ones for this kind of attack, `others` the rest the engine can apply, including a critical-wounds rule for each
    of the target's keywords. Each is a condition, off, like those from attackConditions; rules in `have` are left out. */
 const OPTION_EFFECT = { critAutoWound: () => ({ critAutoWound: true }), critExtraHits: (v) => ({ critExtraHits: v }), critMortals: () => ({ critMortals: true }),
-  woundReroll: () => ({ rerollWound: "fails" }), stationaryHit: () => ({ hit: 1 }), chargeWound: () => ({ wound: 1 }), ignoreCover: () => ({}), snapShot: () => ({ snapShot: true }),
+  woundReroll: () => ({ rerollWound: "fails" }), stationaryHit: () => ({ hit: 1 }), chargeWound: () => ({ wound: 1 }), ignoreCover: () => ({ ignoreCover: true }), snapShot: () => ({ snapShot: true }),
   critWoundsVs: (v) => ({ critWound: v.on }) };
 const OPTION_STEP = { ignoreCover: "hit", critWoundsVs: "wound" };
 export function weaponOptions({ melee, autoHit = false, targetKeywords = [], have = [] } = {}) {

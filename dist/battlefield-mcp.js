@@ -240,19 +240,22 @@ var placeText = (action) => {
   const a = canonicalArrival(action), id = Object.keys(ARRIVAL).find((k) => ARRIVAL[k] === a);
   return id ? "arrives by " + label(id) : PLACE_TEXT[a];
 };
-var rolled = (dice, re) => {
-  const was = new Map((re || []).map(([i, v]) => [i, v]));
-  return "[" + (dice || []).map((d, i) => was.has(i) ? was.get(i) + "\u2192" + d : d).join(", ") + "]";
+var rolled = (dice, re, drop) => {
+  const was = new Map((re || []).map(([i, v]) => [i, v])), gone = new Set(drop || []);
+  return "[" + (dice || []).map((d, i) => {
+    const t = was.has(i) ? was.get(i) + "\u2192" + d : d;
+    return gone.has(i) ? "(" + t + " dropped)" : t;
+  }).join(", ") + "]";
 };
 function attackText(e, nm) {
   const parts = [], need = (n, on) => (n ?? on ?? "?") + "+";
   if (e.autoHit) parts.push("automatic, " + (e.hitCount ?? e.attacks ?? 0) + " hits");
   else if (e.hits?.length) {
     const extra = [e.hitExtra ? e.hitExtra + " extra" : null, e.autoWounds ? e.autoWounds + " auto-wounding" : null].filter(Boolean);
-    parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
+    parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe, e.hitDrop) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
   } else if (e.attacks != null) parts.push(e.attacks + " attacks");
-  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
-  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe) + " = " + (e.failed ?? 0) + " failed");
+  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe, e.woundDrop) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
+  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe, e.saveDrop) + " = " + (e.failed ?? 0) + " failed");
   else if (e.failed) parts.push("no save, " + e.failed + " failed");
   if (e.dmgDice?.length) parts.push("damage " + rolled(e.dmgDice));
   if (e.ignoreDice?.length) parts.push(label("ignoreWounds") + " " + e.ignoreOn + "+ " + rolled(e.ignoreDice));
@@ -2307,7 +2310,9 @@ function applyAll(input, actions, world = {}, opts = {}) {
         let slain = 0;
         const hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
         for (const h of hits || []) {
-          const v = members.find((x) => String(x.id) === h.unit), k = v ? v.models.findIndex((mm) => mm.mid === h.mid && !mm.slain) : -1;
+          const v = members.find((x) => String(x.id) === h.unit);
+          if (!v || !v.models.some((mm) => mm.mid === h.mid)) fail("hits: no model " + h.unit + ":" + h.mid + " in the unit");
+          const k = v.models.findIndex((mm) => mm.mid === h.mid && !mm.slain);
           if (k >= 0) slain += applyWounds(state2, v, 1, { damage: h.damage, defer: true, model: k }).slain;
         }
         for (const dmg of hits ? [] : chunks) {

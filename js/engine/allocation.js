@@ -70,13 +70,13 @@ export function canAppend(groups, chosen, id) {
  * mortal wounds (dev) follow, one model each. Damage and ignore-wounds dice are used in order from their queues; when
  * a queue runs out the resolution stops there and `pending` says how many more dice it needs.
  * Also returns the full `order` (groups left out of r.order come last) and each group's armour `needs`.
- * r: { groups, order, precision, saves, pen, saveMod, set, adj, damage, dChanges, dev, damageDice, ignoreDice, ignoreOn } */
+ * r: { groups, order, precision, saves, dLimit (the Damage limit, RULESET.limits.D), pen, saveMod, set, adj, damage, dChanges, dev, damageDice, ignoreDice, ignoreOn } */
 export function resolveSaves(r) {
   const groups = (r.groups || []).map((g) => ({ ...g, models: g.models.map((m) => ({ ...m })) }));
   const order = [...(r.order || []).map((id) => groups.find((g) => g.id === id)).filter(Boolean), ...groups.filter((g) => !(r.order || []).includes(g.id))];
   const alive = (g) => g.models.some((m) => m.wounds > 0);
   const current = () => { const p = r.precision && groups.find((g) => g.id === r.precision); return p && alive(p) ? p : order.find(alive) || null; };
-  const needOf = (g) => (r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0));
+  const needOf = (g) => Math.min(7, Math.max(2, r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0)));
   // An invulnerable save is never modified: AP, save bonuses, the player's one easier / harder and a typed number all
   // change the armour save only.
   const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || (g.invuln != null && die >= g.invuln));
@@ -87,7 +87,7 @@ export function resolveSaves(r) {
   const inflict = (g) => {
     let raw = fixed;
     if (raw == null) { if (usedDamage >= dmgQ.length) { stalled = "damage"; return null; } raw = Number(dmgQ[usedDamage++]?.total ?? dmgQ[usedDamage - 1]) || 0; }
-    const damage = modifyCharacteristic(raw, r.dChanges || [], { min: 1 });
+    const damage = modifyCharacteristic(raw, r.dChanges || [], r.dLimit || { min: 1 });
     let ignored = 0;
     if (r.ignoreOn != null) for (let k = 0; k < damage; k++) {
       if (usedIgnore >= igQ.length) { stalled = "ignore"; stuckPoints = damage - k; return null; }

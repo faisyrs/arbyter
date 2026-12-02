@@ -140,3 +140,16 @@ test("an invulnerable save is never modified: one harder, one easier and save bo
   const at = (adj, die, saveMod = 0) => E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 3, 4)], order: ["A"], saves: [die], pen: 3, adj, saveMod }).rows[0].saved;
   assert.deepEqual([at(1, 4), at(-1, 3), at(0, 3, 2)], [true, false, false]);
 });
+
+test("a group's save target stays between 2+ and no save", () => {
+  const r = E.resolveSaves({ ...base05(), saves: [], pen: 0, saveMod: 2 });
+  assert.equal(r.needs.E, 2);
+  assert.equal(E.resolveSaves({ ...base05(), saves: [], pen: 6 }).needs.D, 7);
+});
+
+test("damage changes keep the Damage limit the steps pass in", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 1, 9, 6)], order: ["A"], saves: [1], pen: 0, damage: "2", dChanges: [{ op: "sub", v: 5 }], dLimit: { min: 1 } });
+  assert.equal(r.rows[0].damage, 1);
+  const r3 = E.resolveSaves({ ...base05(), groups: [grp("A", 1, 9, 6)], order: ["A"], saves: [1], pen: 0, damage: "2", dChanges: [{ op: "sub", v: 5 }], dLimit: { min: 3 } });
+  assert.equal(r3.rows[0].damage, 3);
+});

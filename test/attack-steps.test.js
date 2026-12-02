@@ -342,3 +342,28 @@ test("any unit can be picked to shoot in any turn (reactive shooting such as ove
   assert.doesNotMatch(src, /inShooting\(\)/); // not only in the Shooting phase: overwatch comes in Movement and Charge
   assert.match(src, /const inBattle = \(\) => !!gs\(\)\.turn\?\.started;/);
 });
+
+test("a switched-on rule that denies cover cancels the cover penalty", () => {
+  const cover = { ...on("cover", { hitOn: 1 }, "Cover"), id: "cover" };
+  assert.equal(E.attackSteps(base({ conds: [cover] })).hit.need, 5);
+  assert.equal(E.attackSteps(base({ conds: [cover, on("opt:ignoreCover", { ignoreCover: true }, "No cover")] })).hit.need, 4);
+  const opt = [...E.weaponOptions({}).likely, ...E.weaponOptions({}).others].find((x) => x.id === "opt:ignoreCover");
+  assert.deepEqual(opt.effect, { ignoreCover: true });
+});
+
+test("the attack log marks dropped dice as dropped, not as dice that counted", () => {
+  const st = { units: [{ id: 1, name: "Gunners" }, { id: 2, name: "Target" }] };
+  const e = { kind: "attack", attacker: 1, target: 2, weapon: "Gun", hits: [1, 4, 6, 5], hitDrop: [3], hitNeed: 4, hitCount: 2, attacks: 3 };
+  assert.match(E.entryText(e, st), /\[1, 4, 6, \(5 dropped\)\]/);
+});
+
+test("the card logs each step's dropped dice", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /hitDrop: drops\("hit"\)/);
+});
+
+test("the Damage value can be typed over on the Damage step, as a number or dice", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.equal((src.match(/"Damage ", typedDamage\(\)/g) || []).length, 2); // both damage views
+  assert.match(src, /E\.parseDice\(v\)/);
+});

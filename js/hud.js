@@ -1821,6 +1821,7 @@ const ruleFx = (c) => {
   const e = c.effect || {}, sg = (v) => (v > 0 ? "+" : "") + v, out = [];
   if (e.autoHit) out.push("auto hits");
   if (e.snapShot) out.push("6s only");
+  if (e.ignoreCover) out.push("no cover");
   if (e.hitOn) out.push("−" + e.hitOn + " BS");
   if (e.hit) out.push(sg(e.hit) + " hit"); if (e.wound) out.push(sg(e.wound) + " wound"); if (e.save) out.push(sg(e.save) + " save");
   if (e.rerollHit) out.push("re-roll " + (e.rerollHit === "ones" ? "1s" : "fails")); if (e.rerollWound) out.push("re-roll " + (e.rerollWound === "ones" ? "1s" : "fails"));
@@ -1865,7 +1866,8 @@ function openAttackCard(A) {
   // Under snap shooting, hit crits and hit re-rolls are off unless the player forces a rule back on.
   const snapOn = () => A.conds.some((x) => x.on && x.effect?.snapShot);
   const snapped = (x) => x.step === "hit" && !x.effect?.snapShot && ["critExtraHits", "critAutoWound", "critHit", "rerollHit"].some((k) => x.effect?.[k]) && snapOn();
-  const isOn = (x) => x.on && (!snapped(x) || !!x.force);
+  const coverIgnored = (x) => x.id === "cover" && A.conds.some((c) => c.on && c.effect?.ignoreCover);
+  const isOn = (x) => x.on && (!snapped(x) || !!x.force) && !coverIgnored(x);
   const flip = (x) => { if (x.effect?.autoHit) return; // the weapon's own keyword: always applies
     if (snapped(x)) { if (isOn(x)) x.force = false; else { x.on = true; x.force = true; } } else x.on = !x.on; draw(); };
   const rulesBox = (key) => {
@@ -1874,7 +1876,7 @@ function openAttackCard(A) {
     const rows = [];
     for (const x of shown) {
       const fx = ruleFx(x), reminder = !fx;
-      const lit = isOn(x), why = snapped(x) && !lit ? "off: snap shooting" : null;
+      const lit = isOn(x), why = coverIgnored(x) && x.on ? "off: cover ignored" : snapped(x) && !lit ? "off: snap shooting" : null;
       rows.push(el("div", { class: "ac-rule src-" + E.ruleSource(x.kind) + (lit ? " on" : "") + (reminder ? " hint" : ""), title: SOURCE_NAME[E.ruleSource(x.kind)] },
         el("button", { class: "ac-sw" + (lit ? " on" : ""), title: lit ? "Applied: tap to switch off" : why ? "Off under snap shooting: tap to apply it anyway" : "Tap to switch on", onclick: () => flip(x) }),
         el("span", { class: "ac-rn", onclick: () => { ui.open.has(x.id) ? ui.open.delete(x.id) : ui.open.add(x.id); draw(); } }, x.label.split(" — ")[0] + (ui.open.has(x.id) ? " ▾" : "")),
@@ -1895,6 +1897,20 @@ function openAttackCard(A) {
   const typed = (value, cls, title, onSet) => {
     const b = el("span", { class: "ac-box" + (cls ? " " + cls : ""), title }, value);
     b.onclick = () => { const i = el("input", { type: "number", min: 2, max: 7, value: String(value).replace(/\D/g, "") }); i.onchange = () => { onSet(i.value === "" ? null : Number(i.value)); draw(); }; b.replaceWith(i); i.focus(); };
+    return b;
+  };
+  // The weapon's Damage, typed over: a number or dice ("D3", "D6+1"); empty restores the weapon's own.
+  const typedDamage = () => {
+    const b = el("span", { class: "ac-box", title: "Tap to type the Damage (a number, or dice like D3 or D6+1)" }, A.damage);
+    b.onclick = () => {
+      const i = el("input", { type: "text", value: A.damage, size: 5 });
+      i.onchange = () => {
+        const v = i.value.trim().toUpperCase();
+        if (!v) A.damage = A.setup.damage; else if (E.parseDice(v)) A.damage = v; else toast("Damage must be a number or dice like D3 or D6+1.");
+        A.dmg = null; A.ignoreDice = null; A.ignoreRoll = null; draw();
+      };
+      b.replaceWith(i); i.focus();
+    };
     return b;
   };
   const targetLine = (c, key, st, after) => {
@@ -2002,7 +2018,7 @@ function openAttackCard(A) {
     const d = c.steps.damage, res = c.steps.save.resolution, gs = c.steps.save.groups, out = [], fixed = E.diceFixed(A.damage) != null;
     const num = Object.fromEntries(gs.map((g, i) => [g.id, i + 1])), slain = res.slain.length;
     if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
-    out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound",
+    out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per unsaved wound",
       !fixed && A.dmg?.length ? el("button", { class: "ac-roll", onclick: () => { A.dmg = null; A.ignoreDice = null; draw(); } }, "Roll again") : null));
     if (A.ignoreOn) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreDice = null; })));
     const p = d.pending;
@@ -2022,7 +2038,7 @@ function openAttackCard(A) {
     if (c.steps.save.resolution) return groupedDamage(c);
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
     if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
-    out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
+    out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
       !fixed && d.count ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "damage"); draw(); } }, A.dmg ? "Roll again" : "Roll damage") : null));
     if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "ignoreOn"); draw(); } }, A.ignoreRoll ? "Roll again" : "Roll ignore-wounds")));
@@ -2160,9 +2176,10 @@ async function cinemaReplay(e, state) {
 function attackLog(A, c, extra = {}) {
   const re = (key) => (A[key + "Re"] || []).map((i) => [i, A[key + "First"]?.[i]]).filter(([, v]) => v != null);
   const ignoreDice = A.ignoreRoll ? [...A.ignoreRoll.saves.dice, ...A.ignoreRoll.dev.dice] : null;
+  const drops = (key) => (c.steps[key]?.dropped?.length ? c.steps[key].dropped : undefined); // dice rolled but not counted
   return { kind: "attack", attacker: A.attacker.id, model_unit: A.m.id, target: A.v.id, weapon: A.w.name, melee: !!A.opts.melee, autoHit: !!A.setup.rules?.autoHit || undefined,
-    attacks: c.nAtk, attackDice: A.atkRoll || undefined, hitOn: A.hitOn, hits: A.hit, hitRe: re("hit"), hitExtra: c.hit?.extra || undefined, autoWounds: c.auto || undefined,
-    woundOn: c.steps.wound.base ?? A.woundOn, wounds: A.wound, woundRe: re("wound"), dev: c.devN || undefined, saveOn: c.steps.save.base ?? A.saveOn, saves: A.save, saveRe: re("save"),
+    attacks: c.nAtk, attackDice: A.atkRoll || undefined, hitOn: A.hitOn, hits: A.hit, hitRe: re("hit"), hitDrop: drops("hit"), hitExtra: c.hit?.extra || undefined, autoWounds: c.auto || undefined,
+    woundOn: c.steps.wound.base ?? A.woundOn, wounds: A.wound, woundRe: re("wound"), woundDrop: drops("wound"), dev: c.devN || undefined, saveOn: c.steps.save.base ?? A.saveOn, saves: A.save, saveRe: re("save"), saveDrop: drops("save"),
     dmgDice: A.dmg ? A.dmg.map((r) => (typeof r === "number" ? r : r.total)) : undefined, ignoreDice: ignoreDice?.length ? ignoreDice : undefined,
     damage: c.left, mortal: c.mortal, ignoreOn: A.ignoreOn || null,
     conditions: A.conds.filter((x) => x.on).map((x) => x.label),

@@ -59,7 +59,9 @@ function charSum(key, base, changes, limit) {
 const blank = (k) => ({ rows: { miss: [], hit: [], crit: [] }, dropped: k?.dropped || [], suggested: !!k?.suggested, short: k?.short || 0 });
 
 export function attackSteps(a = {}) {
-  const conds = a.conds || [], set = a.set || {}, adj = a.adj || {}, over = a.over || {}, dice = a.dice || {}, drop = a.drop || {};
+  // A switched-on rule that denies cover cancels the cover condition.
+  const conds0 = a.conds || [], noCover = conds0.some((c) => c.on && c.effect?.ignoreCover);
+  const conds = noCover ? conds0.map((c) => (c.id === "cover" ? { ...c, on: false } : c)) : conds0, set = a.set || {}, adj = a.adj || {}, over = a.over || {}, dice = a.dice || {}, drop = a.drop || {};
   const eff = conditionEffects(conds), snap = !!eff.snapShot;
   // Snap shooting switches hit crits and hit re-rolls off by default; a rule the player forces back on (force) applies.
   const forced = snap ? conditionEffects(conds.filter((c) => c.force && !c.effect?.snapShot)) : eff;
@@ -158,7 +160,7 @@ export function attackSteps(a = {}) {
   const al = a.alloc;
   const grouped = !!(al?.groups?.length && w);
   const rArgs = grouped && { groups: al.groups, order: al.order || [], precision: al.precision ?? null, saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
-    saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dev: wound.decided.n,
+    saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dLimit: lim.D, dev: wound.decided.n,
     damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] };
   const res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : ks.short === 0) ? resolveSaves(rArgs) : null;
   if (grouped) { // each group's save target, known before any die is rolled
