@@ -429,3 +429,11 @@ test("the Hit and Wound tabs change only through rules and + others: no typed ta
   assert.match(src, /key === "save" \? targetLine\(/, "the typed target stays on the Save tab only");
   assert.doesNotMatch(src, /A\.stat\b/, "nothing types the characteristics any more");
 });
+test("in melee the generic modifiers and the rule rows speak of WS, not BS", () => {
+  assert.deepEqual(E.genericModifiers("hit", { melee: true }).map((g) => g.label).slice(0, 2), ["+1 WS", "−1 WS"]);
+  assert.deepEqual(E.genericModifiers("hit").map((g) => g.label).slice(0, 2), ["+1 BS", "−1 BS"]);
+  const src = appSource();
+  assert.match(src, /E\.genericModifiers\(key, \{ melee: !!A\.opts\.melee \}\)/);
+  assert.match(src, /const ruleFx = \(c, skill = "BS"\)/);
+  assert.doesNotMatch(src, /player's changes to them are in A\.set and A\.adj/, "the stale comment is gone");
+});

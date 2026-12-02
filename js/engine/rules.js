@@ -741,7 +741,8 @@ const GENERIC = {
   hit: [["gen:bs+1", "+1 BS", { hitOn: -1 }], ["gen:bs-1", "−1 BS", { hitOn: 1 }], ["gen:hit+1", "+1 to hit", { hit: 1 }], ["gen:hit-1", "−1 to hit", { hit: -1 }]],
   wound: [["gen:s+1", "+1 S", charStep("S", "add")], ["gen:s-1", "−1 S", charStep("S", "sub")], ["gen:t+1", "+1 T", charStep("T", "add")], ["gen:t-1", "−1 T", charStep("T", "sub")],
     ["gen:wound+1", "+1 to wound", { wound: 1 }], ["gen:wound-1", "−1 to wound", { wound: -1 }]] };
-export const genericModifiers = (step) => (GENERIC[step] || []).map(([id, label, effect]) => ({ id, label, effect: structuredClone(effect) }));
+// In melee the hit roll uses WS, so the skill modifiers say WS.
+export const genericModifiers = (step, { melee = false } = {}) => (GENERIC[step] || []).map(([id, label, effect]) => ({ id, label: melee ? label.replace(/\bBS\b/, "WS") : label, effect: structuredClone(effect) }));
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
   const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null,

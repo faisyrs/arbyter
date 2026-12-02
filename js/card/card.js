@@ -59,7 +59,7 @@ export function refreshAttack(A) {
   A.vs = vs;
   const setup = setupFor(A.w, vs, A.v, A.q), typedDamage = A.damage !== A.setup.damage, typedIgnore = A.ignoreOn !== A.setup.ignoreOn;
   A.setup = setup;
-  A.hitOn = setup.bs; A.woundOn = setup.woundOn; A.critWoundOn = setup.critWoundOn; A.saveOn = setup.saveOn; if (!typedDamage) A.damage = setup.damage; if (!typedIgnore) A.ignoreOn = setup.ignoreOn; // typed by the player: kept; the other numbers are recomputed (the player's changes to them are in A.set and A.adj)
+  A.hitOn = setup.bs; A.woundOn = setup.woundOn; A.critWoundOn = setup.critWoundOn; A.saveOn = setup.saveOn; if (!typedDamage) A.damage = setup.damage; if (!typedIgnore) A.ignoreOn = setup.ignoreOn; // typed by the player: kept; the other numbers are recomputed (the rules switched on change them, and the Save tab's typed target and − / + are in A.set and A.adj)
   if (!A.atkRoll) A.attacks = setup.attacks;
   return A;
 }
@@ -146,7 +146,7 @@ const rerollHint = (A, key) => (A.pickRe === key ? el("span", { class: "muted", 
 export function plusOthers(A, key, redraw) {
   const stepOf = (o) => (o.steps?.length ? o.steps : [o.step]).includes(key);
   const left = (A.others || []).filter((o) => stepOf(o) && !A.conds.some((c) => c.id === o.id));
-  const gens = key === "hit" && A.setup.rules?.autoHit ? [] : E.genericModifiers(key);
+  const gens = key === "hit" && A.setup.rules?.autoHit ? [] : E.genericModifiers(key, { melee: !!A.opts.melee });
   if (!left.length && !gens.length) return null;
   const sel = el("select", { title: "Add a weapon rule or a modifier to this roll" }, el("option", { value: "" }, "+ others"),
     left.length ? el("optgroup", { label: "Weapon rules" }, left.map((o) => el("option", { value: o.id, title: o.summary }, o.label))) : null,
@@ -209,12 +209,13 @@ const STEP_LABEL = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" 
 const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Unsaved", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
 // The A.over key each counter corrects (none: the counter follows from the others).
 const COUNTER_OVER = { hit: { decided: "autoWounds", toRoll: "woundRolls" }, wound: { decided: "dev", toRoll: "saveRolls" }, save: { decided: "unsaved" } };
-const ruleFx = (c) => {
+// What a rule does, in short; `skill` is the hit roll's characteristic (WS in melee).
+const ruleFx = (c, skill = "BS") => {
   const e = c.effect || {}, sg = (v) => (v > 0 ? "+" : "") + v, out = [];
   if (e.autoHit) out.push("auto hits");
   if (e.snapShot) out.push("6s only");
   if (e.ignoreCover) out.push("no cover");
-  if (e.hitOn) out.push((e.hitOn > 0 ? "−" : "+") + Math.abs(e.hitOn) + " BS"); // hitOn worsens BS: cover is +1, "−1 BS"
+  if (e.hitOn) out.push((e.hitOn > 0 ? "−" : "+") + Math.abs(e.hitOn) + " " + skill); // hitOn worsens the skill: cover is +1, "−1 BS"
   if (e.hit) out.push(sg(e.hit) + " hit"); if (e.wound) out.push(sg(e.wound) + " wound"); if (e.save) out.push(sg(e.save) + " save");
   if (e.rerollHit) out.push("re-roll " + (e.rerollHit === "ones" ? "1s" : "fails")); if (e.rerollWound) out.push("re-roll " + (e.rerollWound === "ones" ? "1s" : "fails"));
   if (e.critExtraHits) out.push("crit +" + e.critExtraHits + " hit"); if (e.critAutoWound) out.push("crit wounds"); if (e.critMortals) out.push("crit → mortal");
@@ -300,7 +301,7 @@ export function openAttackCard(A) {
     const shown = ui.more ? cs : cs.slice(0, 5), rest = cs.length - shown.length;
     const rows = [];
     for (const x of shown) {
-      const fx = ruleFx(x), reminder = !fx;
+      const fx = ruleFx(x, skill()), reminder = !fx;
       const lit = isOn(x), why = coverIgnored(x) && x.on ? "off: cover ignored" : snapped(x) && !lit ? "off: snap shooting" : null;
       rows.push(el("div", { class: "ac-rule src-" + E.ruleSource(x.kind) + (lit ? " on" : "") + (reminder ? " hint" : ""), title: x.generic ? "Added modifier" : SOURCE_NAME[E.ruleSource(x.kind)] },
         el("button", { class: "ac-sw" + (lit ? " on" : ""), title: lit ? "Applied: tap to switch off" : why ? "Off under snap shooting: tap to apply it anyway" : "Tap to switch on", onclick: () => flip(x) }),
@@ -316,8 +317,8 @@ export function openAttackCard(A) {
     return el("div", { class: "ac-rules" }, rows);
   };
   const foldedLine = (key) => {
-    const cs = A.conds.filter((x) => onStep(x, key)), on = cs.filter((x) => isOn(x) && ruleFx(x)), rem = cs.filter((x) => !ruleFx(x)).length;
-    return el("div", { class: "ac-strip", onclick: () => { A.ui.folded = false; draw(); } }, "▸ " + (on.map((x) => x.label.split(":")[0].split(" — ")[0] + " " + ruleFx(x)).join(" · ") || "No rules applied") + (rem ? " · " + rem + " reminder" + (rem > 1 ? "s" : "") : ""));
+    const cs = A.conds.filter((x) => onStep(x, key)), on = cs.filter((x) => isOn(x) && ruleFx(x, skill())), rem = cs.filter((x) => !ruleFx(x, skill())).length;
+    return el("div", { class: "ac-strip", onclick: () => { A.ui.folded = false; draw(); } }, "▸ " + (on.map((x) => x.label.split(":")[0].split(" — ")[0] + " " + ruleFx(x, skill())).join(" · ") || "No rules applied") + (rem ? " · " + rem + " reminder" + (rem > 1 ? "s" : "") : ""));
   };
   // A number in a box: tap to type it.
   const typed = (value, cls, title, onSet) => {
