@@ -1,7 +1,7 @@
 // The attack card: one attack's state (newAttack), its numbers from the engine (attackCalc), the card over the board
 // (openAttackCard), and applying the result (applyHits, allocateAttack, applyAllocation) with its log entry (attackLog).
 import * as E from "../engine.js";
-import { el, btn, toast } from "../ui/dom.js";
+import { el, btn, toast, holdable } from "../ui/dom.js";
 import { units, render, snap, gs, act, commit, sheetFor, membersOf, unitById, visTo, factionOf, rules, strats, loadStrats, shooter, logDice, cinemaFinale, openShootCard, openFightCard, openSheet, SIDE_COLOR } from "../ui/bridge.js";
 import { openRule, openCorrection, openWeapon } from "./popups.js";
 import { headCounts } from "./counts.js";
@@ -161,7 +161,7 @@ export const attackBack = (A) => (A.from ? backToWeapons(A) : A.opts.melee ? ope
    Every number can be corrected, every die changed, re-rolled or dropped; the card's height never changes. */
 document.head.append(el("style", {}, `#attackCard{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;z-index:9;width:min(96%,560px);height:min(560px,calc(100% - 16px));
 display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#12202af7;border:2px solid #3a4c57;color:#e8f1f6;font:14px system-ui;box-shadow:0 10px 40px #000a}
-#attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-l1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}#attackCard .ac-l1 .arr{color:#9fb6c3;font-weight:400;font-size:13px}#attackCard .ac-title .unit{font-size:22px}#attackCard .ac-title .tgt{font-size:18px}#attackCard .ac-l2{margin-top:2px}#attackCard .ac-title .wpn{font-size:16px;color:#ffd45c}#attackCard .ac-title .unit,#attackCard .ac-title .tgt,#attackCard .ac-title .wpn{cursor:pointer;text-decoration:underline dotted #9fd3ff;text-underline-offset:4px}
+#attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-l1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}#attackCard .ac-l1 .arr{color:#9fb6c3;font-weight:400;font-size:13px}#attackCard .ac-title .unit{font-size:22px}#attackCard .ac-title .tgt{font-size:18px}#attackCard .ac-l2{margin-top:2px}#attackCard .ac-l3{display:flex;gap:18px;margin-top:2px;font:800 16px system-ui}#attackCard .ac-l3 .val{color:#ffd45c}#attackCard .ac-title .wpn{font-size:16px;color:#ffd45c}#attackCard .ac-title .unit,#attackCard .ac-title .tgt,#attackCard .ac-title .wpn{cursor:pointer;text-decoration:underline dotted #9fd3ff;text-underline-offset:4px}
 #attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
 #attackCard .ac-d6{display:flex;align-items:center;gap:4px;border:1px solid #9fd3ff;border-radius:9px;padding:2px 3px;background:#1b2c36}#attackCard .ac-d6 button{border:none;background:none;color:#fff;font-weight:800;padding:2px 6px}
 #attackCard .ac-d6 .r{min-width:24px;height:24px;border-radius:5px;background:#ffd45c;color:#111;font:800 14px system-ui;display:grid;place-items:center}#attackCard .ac-d6 .r:empty{background:#2b3d48}
@@ -231,6 +231,31 @@ export function openAttackCard(A) {
   document.getElementById("boardArea")?.append(box);
   A.ui = A.ui || { step: "hit", open: new Set(), more: false, folded: true, pickDrop: null, d6: null };
   const close = () => box.remove();
+  // Where a characteristic shown on the card lives in the datasheets: the weapon's S and AP on the firing unit's
+  // datasheet, the target's T, Sv and invulnerable save on the profile E.attackSetup reads (the sheet's first).
+  const datasheetValue = (key) => {
+    const weapon = ["S", "AP"].includes(key), sh = sheetFor(weapon ? A.m : A.v), part = weapon ? (A.opts.melee ? "melee" : "ranged") : "profiles";
+    const row = weapon ? A.w : sh?.profiles?.[0];
+    if (!sh?.slug || !row?.name) return null;
+    const dk = key === "Inv" ? "invuln" : key;
+    return { sheet: sh.slug, sheetName: sh.name, part, name: row.name, key: dk, value: row[dk] == null ? "" : String(row[dk]) };
+  };
+  // A datasheet value as plain text; a long press corrects it for the game.
+  const shown = (key, own) => {
+    const cur = A.stat[key] ?? own(), text = cur == null || cur === "" ? "–" : (key === "Sv" || key === "Inv") && /^\d+$/.test(String(cur)) ? cur + "+" : String(cur);
+    const b = el("span", { class: "val" }, text), fix = datasheetValue(key);
+    if (fix) holdable(b, () => openCorrection(fix.sheet, fix.part, fix.name, fix.key, fix.value, { sheetName: fix.sheetName, onDone: () => { delete A.stat[key]; refreshAttack(A); draw(); } }));
+    return b;
+  };
+  const OWN = { S: () => A.w.S, T: () => A.setup.T, Sv: () => A.setup.Sv, Inv: () => A.setup.invuln, AP: () => A.w.AP };
+  const plain = (key, ch) => (ch ? charSum(ch, shown(key, OWN[key])) : [key + " ", shown(key, OWN[key])]);
+  // The second line of the title on the Save and Damage tabs (Hit and Wound have their own start lines): Save has Sv
+  // and Inv on the left and AP on the right, Damage has S and T.
+  const statLine = (step, S) => {
+    if (step === "save") return el("div", { class: "ac-l3" }, el("span", {}, S.save.groups ? "Sv by group" : ["Sv ", shown("Sv", OWN.Sv), " / Inv ", shown("Inv", OWN.Inv)]), el("span", {}, plain("AP", S.save.char)));
+    if (step === "damage") return el("div", { class: "ac-l3" }, el("span", {}, plain("S", S.wound.char)), el("span", {}, plain("T", S.wound.charT)));
+    return null;
+  };
   const draw = () => {
     const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
     const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled);
@@ -241,7 +266,7 @@ export function openAttackCard(A) {
         el("div", { class: "ac-l1" }, el("span", { class: "unit", role: "button", tabindex: "0", onclick: () => openSheet(A.m, sheetFor(A.m)) }, A.m.name + times(models)),
           el("span", { class: "arr" }, "vs."),
           el("span", { class: "tgt", role: "button", tabindex: "0", style: "color:" + SIDE_COLOR[A.v.side], onclick: () => openSheet(A.v, sheetFor(A.v)) }, A.v.name)),
-        el("div", { class: "ac-l2" }, el("span", { class: "wpn", role: "button", tabindex: "0", onclick: () => openWeapon(A.w, sheetFor(A.m), { onDone: () => { refreshAttack(A); draw(); } }) }, A.w.name + times(weapon)))),
+        el("div", { class: "ac-l2" }, el("span", { class: "wpn", role: "button", tabindex: "0", onclick: () => openWeapon(A.w, sheetFor(A.m), { onDone: () => { refreshAttack(A); draw(); } }) }, A.w.name + times(weapon))), statLine(step, S)),
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
@@ -304,7 +329,7 @@ export function openAttackCard(A) {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? "Wound on"
       : st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number change every group's armour save
-      : st.invuln ? "Save on (invulnerable, ignores AP)" : "Save on"; // Sv, Inv and AP are in the title
+      : st.invuln ? "Save on (invulnerable, ignores AP)" : "Save on"; // Sv, Inv and AP are on the Save tab's title line
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
     if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically" + (st.rolled ? " · " + st.toRoll.n + " hits" : ""));
     const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";

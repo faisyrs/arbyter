@@ -34,3 +34,14 @@ test("without labels the counts fall back to the query", () => {
   assert.deepEqual(headCounts(null, { models: 2, shots: 6 }), { models: 2, weapon: 3 });
   assert.deepEqual(headCounts(null, { models: 2, shots: 5 }), { models: 2, weapon: 5 });
 });
+
+test("the Save tab shows Sv, Inv and AP and the Damage tab S and T, as plain values a long press corrects", () => {
+  const src = appSource();
+  const line = src.slice(src.indexOf("const statLine = "), src.indexOf("const draw = ", src.indexOf("const statLine = ")));
+  assert.match(line, /step === "save"[\s\S]{0,260}"Sv by group"[\s\S]{0,200}" \/ Inv "[\s\S]{0,120}plain\("AP"/);
+  assert.match(line, /step === "damage"[\s\S]{0,200}plain\("S"[\s\S]{0,120}plain\("T"/);
+  const shown = src.slice(src.indexOf("const shown = "), src.indexOf("const OWN = ", src.indexOf("const shown = ")));
+  assert.match(shown, /holdable\([\s\S]{0,80}openCorrection\(/, "each value is holdable");
+  assert.doesNotMatch(shown, /onclick|input/, "no typing");
+  assert.match(src, /sh\?\.profiles\?\.\[0\]/, "the target's values are corrected on the first profile");
+});
