@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
+import { appSource } from "./app-source.js";
 // The attack count defaults to the hit dice given, so a test rolls exactly what the attack needs.
 const base = (x = {}) => ({ attacks: x.dice?.hit?.length ?? 6, autoHit: false, bs: 4, woundOn: 4, critWoundOn: 6, saveOn: 4, damage: "1", ignoreOn: null,
   conds: [], set: {}, adj: {}, over: {}, dice: {}, ...x });
@@ -85,19 +86,19 @@ test("fixed damage needs no roll; dealt counts it per unsaved wound", () => {
 });
 
 test("the app builds the attack from attackSteps and no longer adds cover into the base", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /E\.attackSteps\(attackInput\(A\)\)/);
   assert.doesNotMatch(src, /hitOn: setup\.hitOn/);
 });
 
 test("the attack card exists and the free die logs its roll", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /function openAttackCard\(A\)/);
   assert.match(src, /logDice\(\[/);
 });
 
 test("one live attack view; the replay layer stays", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.doesNotMatch(src, /function openAttackPage|function openAttackSplash|setAttackView/);
   assert.match(src, /async function cinemaReplay/);
 });
@@ -132,7 +133,7 @@ test("dice rolled before the target number is known are listed unsorted", () => 
   assert.deepEqual([w.rows.unsorted, w.rolled], [[0, 1], false]);
 });
 test("the card honours the engine: re-roll blocked when not allowed, unsorted dice drawn, forced rules, auto-hit attack roll", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /st\.rerollAllowed \? rerollBtn/);
   assert.match(src, /rows\.unsorted/);
   assert.match(src, /\.force = /);
@@ -194,7 +195,7 @@ test("each change shows on its step as a sum: base, the rules' parts, the value"
   assert.equal(s.hit.char, null);
 });
 test("the app passes the weapon and target characteristics and draws their sums", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /weapon: \{ A: A\.stat\.A \?\? A\.w\.A/);
   assert.match(src, /\.char\b/);
   assert.match(src, /rulesBox\("damage"\)/);
@@ -207,7 +208,7 @@ test("AP written as 1 or with a true minus sign is still AP -1", () => {
   for (const AP of ["1", "−1", "-1"]) assert.equal(E.attackSteps(base({ weapon: wpn({ AP }), target: { T: 4, Sv: 3, invuln: null } })).save.need, 4, AP);
 });
 test("the app hides hit-roll rules for a weapon that hits automatically, and its next button carries the hits on", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /weaponOptions\(\{ melee: !!opts\.melee, autoHit: /);
   assert.match(src, /E\.stepButton\(c\.steps, key, \{ has, autoHit: auto \}\)/);
 });
@@ -258,7 +259,7 @@ test("the wound step shows the Toughness as a sum when rules change it, and woun
 });
 
 test("the wound line shows Strength and Toughness, each as a sum when rules change it, and the log records both as changed", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /charT \? charSum\(S\.wound\.charT, typedStat\("T"\)\)|st\.charT \? charSum\(st\.charT, typedStat\("T"\)\)/);
   assert.match(src, /T: c\.steps\.wound\.T \?\? A\.setup\.T/);
 });
@@ -299,19 +300,19 @@ test("each group's save target is known before the dice are rolled, and each sor
 });
 
 test("the card passes the target's groups to the engine and has an order picker", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /alloc: allocFor\(A\)/);
   assert.match(src, /picking\.orderPick/);
   assert.equal(E.allocationGroups([{ id: 1, name: "X", models: [{ mid: 1 }] }], () => null), null); // no datasheet: one save target, as before
 });
 
 test("the Damage step applies the resolved hits directly, with no second picker", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /function applyHits\(A\)[\s\S]{0,600}act\(\{ type: "attack", unit: [^,]+, hits: /);
 });
 
 test("moving to the next step never rolls its dice: the player rolls them there", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.doesNotMatch(src, /attackRoll\(A, nk\)/);
 });
 
@@ -336,7 +337,7 @@ test("without groups, modifiers change the armour save but never the invulnerabl
 });
 
 test("any unit can be picked to shoot in any turn (reactive shooting such as overwatch)", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.doesNotMatch(src, /if \(!hit \|\| hit\.side !== gs\(\)\.turn\?\.active\) return;/);
   assert.match(src, /enterTargeting\(hit\)/);
   assert.doesNotMatch(src, /inShooting\(\)/); // not only in the Shooting phase: overwatch comes in Movement and Charge
@@ -358,18 +359,18 @@ test("the attack log marks dropped dice as dropped, not as dice that counted", (
 });
 
 test("the card logs each step's dropped dice", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /hitDrop: drops\("hit"\)/);
 });
 
 test("the Damage value can be typed over on the Damage step, as a number or dice", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.equal((src.match(/"Damage ", typedDamage\(\)/g) || []).length, 2); // both damage views
   assert.match(src, /E\.parseDice\(v\)/);
 });
 
 test("the card shows S and T prominently, each typeable, and the weapon and target names in its title", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   for (const re of [/S: A\.stat\.S \?\? A\.w\.S/, /T: A\.stat\.T \?\? A\.setup\.T/, /A: A\.stat\.A \?\? A\.w\.A/, /instances: A\.stat\.N \?\? A\.setup\.instances/,
     /AP: A\.stat\.AP \?\? A\.w\.AP/, /Sv: A\.stat\.Sv \?\? A\.setup\.Sv/, /invuln: A\.stat\.Inv \?\? A\.setup\.invuln/]) assert.match(src, re);
   // The title: the attacker above; the weapon with its S under it, the target with its T under it.
@@ -385,7 +386,7 @@ test("a typed Strength or Toughness sets the wound target", () => {
 });
 
 test("the allocation order is declared before the save rolls, and models are chosen on the board after them", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /const declared = Array\.isArray\(A\.save\) && A\.save\.length > 0/);
   assert.match(src, /picking\.modelPick/);
   assert.match(src, /prefer: A\.alloc\.prefer \|\| \[\]/);

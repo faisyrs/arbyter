@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
+import { appSource } from "./app-source.js";
 
 /* ---------- rules that change an attack: named, with the step they change, checked against the situation ---------- */
 const gunwagonSheet = { abilities: [
@@ -359,7 +360,7 @@ test("snap shooting warns when the target is beyond 24 inches or the unit has mo
 });
 
 test("the attack card shows the snap shooting warnings on the Hit step", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /E\.snapShotWarnings\(/);
 });
 
@@ -375,6 +376,6 @@ test("a unit is snap shooting when a stratagem used on it this phase grants snap
 });
 
 test("the target bar warns about snap shooting's limits while targets are picked", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const src = appSource();
   assert.match(src, /function targetBar\(\)[\s\S]{0,1500}E\.snapShotting\([\s\S]{0,600}E\.snapShotWarnings\(/);
 });
