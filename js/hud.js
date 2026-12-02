@@ -999,7 +999,7 @@ async function nextPhase() {
   await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : ""));
   phaseBack.push({ game: cloudGameId ?? null, after: stateKey(cloudState()) });
   if (phaseBack.length > 10) phaseBack.shift();
-  if (r.to.phase === "command" && !r.gameOver) ruleEvent("command_phase", null, { side: r.to.active, armyOnly: true });
+  if (!r.gameOver) phaseRules(r.to.phase, r.to.active);
   if (r.gameOver) { toast("Game over! " + E.SIDES.map((s) => SIDE_SHORT[s] + " " + E.vpTotal(st.score[s])).join(" – "), 10000); openSummary(); return; }
   if (endTurn || r.to.phase === "command") openObjectives({ prompt: endTurn ? "End of " + SIDE_SHORT[r.from.active] + " turn: score end-of-turn conditions." : "Command phase: score command-phase conditions.", side: endTurn ? r.from.active : r.to.active, round: endTurn ? r.from.round : r.to.round });
 }
@@ -2155,6 +2155,20 @@ async function ruleEvent(events, u, opts = {}) {
   const hits = E.queryRules(all, { event: events, turn }).sort((a, b) => (order[a.kind] ?? 2) - (order[b.kind] ?? 2));
   showTips(events.map((e) => (e === "nerve_test" ? E.label("nerveTest") : EVENT_LABEL[e]) || e).join(" · ") + (u ? " — " + u.name : ""), hits.slice(0, 9), hits.length);
 }
+/* At the start of each phase: the army, detachment and stratagem rules for it, the active side's and the other side's
+   (those its wording ties to the opponent's turn), so a rule the engine can't apply is still in front of the players. */
+async function phaseRules(phase, active) {
+  if (!phase || phase === "deployment") return;
+  const seq = ++tipSeq, lib = await loadLib();
+  if (seq !== tipSeq) return;
+  const st = gs(), q = phase === "command" ? { event: "command_phase" } : { phase, phaseOnly: true };
+  const hits = E.SIDES.flatMap((side) => {
+    const all = E.rulesForUnit(lib, [], { detachment: E.playerSetup(st, side).detachment || null, faction: E.sideFaction(st, side) }).filter((r) => ["army", "detachment", "stratagem"].includes(r.kind));
+    const mine = side === active;
+    return E.queryRules(all, { ...q, turn: mine ? "yours" : "opponents" }).filter((r) => mine || r.turn === "opponents").map((r) => (mine ? r : { ...r, name: r.name + " (" + SIDE_SHORT[side] + ")" }));
+  });
+  showTips(E.PHASE_LABEL[phase] + " phase rules", hits.slice(0, 12), hits.length);
+}
 function showTips(title, rules, total) {
   let box = document.getElementById("ruleTips");
   if (!rules.length) { box?.remove(); return; }
@@ -2955,7 +2969,7 @@ function startBattle() {
     act({ type: "finish_deployment", firstSide: first, rolloff });
     lastDeployNext = undefined;
     await commit("turn", "Battle begins · " + SIDE_NAME[first] + " takes the first turn" + (rolloff?.p1 ? " (" + E.SIDES.map((x) => SIDE_SHORT[x] + " " + rolloff[x]).join(" vs ") + ")" : ""));
-    ruleEvent("command_phase", null, { side: first, armyOnly: true });
+    phaseRules("command", first);
   }
 }
 function openDeployment() {

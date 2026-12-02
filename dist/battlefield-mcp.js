@@ -765,7 +765,7 @@ function queryRules(rules, q = {}) {
     if (ev && !r.events.some((e) => ev.includes(e))) return false;
     if (co && !r.conditions.some((c) => co.includes(c))) return false;
     if (af && !r.affects.some((a) => af.includes(a))) return false;
-    if (q.phase && !(r.phases.includes(q.phase) || r.phases.includes("any"))) return false;
+    if (q.phase && !(r.phases.includes(q.phase) || !q.phaseOnly && r.phases.includes("any"))) return false;
     if (q.turn && r.turn !== "either" && r.turn !== q.turn) return false;
     if (words.length) {
       const hay = [r.name, r.summary, r.when_text, r.target_text, r.source].join(" ").toLowerCase();
@@ -893,6 +893,9 @@ var EFFECT_TEXT = {
 };
 var effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 var conditionStep = (e = {}) => e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
+var ABOUT_ATTACK = /\b(?:makes? an attack|attacks? (?:made|that targets?|against)|an attack is allocated|hit rolls?|wound rolls?|saving throws?|save rolls?|invulnerable save|damage characteristic|(?:would )?lose a wound|ballistic skill|weapon skill|critical (?:hit|wound)s?)\b/i;
+var REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/i, "hit"], [/wound rolls?|critical wounds?/i, "wound"], [/saving throws?|save rolls?|invulnerable save/i, "save"], [/damage|lose a wound|allocated/i, "damage"]];
+var reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";
 function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label2, source, on, effect, x = {}) => {
@@ -951,7 +954,14 @@ function attackConditions(ctx = {}) {
         continue;
       }
       const e = effectOf(a.name + ": " + text);
-      if (!conditionStep(e)) continue;
+      if (!conditionStep(e)) {
+        if (!ABOUT_ATTACK.test(text) || who === "attacker" === AGAINST_RE.test(text)) continue;
+        const c2 = check(text);
+        const step = reminderStep(text);
+        if (who === "attacker" && step === "save" && !/attacks? made by|by (?:this|that) (?:unit|model)/i.test(text)) continue;
+        if (c2.ok) add("text:" + a.name + ":reminder", a.name + (c2.when ? " \u2014 if " + c2.when : ""), a.name, false, {}, { kind, step, summary: text || null, when: c2.when });
+        continue;
+      }
       const c = check(text);
       if (!c.ok) continue;
       add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " \u2014 if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });
@@ -3082,7 +3092,7 @@ Deno.serve(async (req) => {
           stratagems: stratagemsUsedOn(g.state, group.map((x) => x.id), await allStrats()),
           turn: g.state.turn?.started ? g.state.turn : null
         });
-        const attack_rules = conds.map((c) => ({ rule: c.source, kind: c.kind, step: c.step, effect: c.label.replace(/^[^:]*:\s*/, "").replace(/ — if .*$/, ""), applies: c.on ? true : "if " + (c.when || "it applies"), text: c.summary || void 0 }));
+        const attack_rules = conds.map((c) => ({ rule: c.source, kind: c.kind, step: c.step, effect: Object.keys(c.effect || {}).length ? c.label.replace(/^[^:]*:\s*/, "").replace(/ — if .*$/, "") : "reminder: the engine can't apply this; read the text", applies: c.on ? true : "if " + (c.when || "it applies"), text: c.summary || void 0 }));
         return reply(result({
           unit: u.name,
           datasheet: ds?.name || null,

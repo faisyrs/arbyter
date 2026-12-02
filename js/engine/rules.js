@@ -452,7 +452,7 @@ export function rulesForUnit(lib, sheets, opts = {}) {
   return out;
 }
 
-/** Filter tagged rules. q: { event, phase, turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */
+/** Filter tagged rules. q: { event, phase (phaseOnly: leave out rules for any phase), turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */
 export function queryRules(rules, q = {}) {
   const list = (v) => (v == null ? null : [].concat(v).filter(Boolean));
   const list2 = (v) => list(v)?.map(canonicalTag) ?? null;
@@ -463,7 +463,7 @@ export function queryRules(rules, q = {}) {
     if (ev && !r.events.some((e) => ev.includes(e))) return false;
     if (co && !r.conditions.some((c) => co.includes(c))) return false;
     if (af && !r.affects.some((a) => af.includes(a))) return false;
-    if (q.phase && !(r.phases.includes(q.phase) || r.phases.includes("any"))) return false;
+    if (q.phase && !(r.phases.includes(q.phase) || (!q.phaseOnly && r.phases.includes("any")))) return false;
     if (q.turn && r.turn !== "either" && r.turn !== q.turn) return false;
     if (words.length) { const hay = [r.name, r.summary, r.when_text, r.target_text, r.source].join(" ").toLowerCase(); if (!words.every((w) => hay.includes(w))) return false; }
     return true;
@@ -591,6 +591,10 @@ export const conditionStep = (e = {}) => (e.autoHit || e.hit || e.hitOn || e.sna
    with `when`, the clause to check ("if ..."). Damaged N applies its penalty at N or fewer wounds remaining.
    ctx: {weapon, attacker, target, attackerSheet, targetSheet, melee, attackerRules (army rules), detachmentRules, groupSheets: [{sheet, leading}],
    stratagems: [{name, summary}], turn: {phase, active}, halfRange}. */
+// Wording that ties a rule to an attack, and the step each phrase belongs to (the first match wins; the hit step otherwise).
+const ABOUT_ATTACK = /\b(?:makes? an attack|attacks? (?:made|that targets?|against)|an attack is allocated|hit rolls?|wound rolls?|saving throws?|save rolls?|invulnerable save|damage characteristic|(?:would )?lose a wound|ballistic skill|weapon skill|critical (?:hit|wound)s?)\b/i;
+const REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/i, "hit"], [/wound rolls?|critical wounds?/i, "wound"], [/saving throws?|save rolls?|invulnerable save/i, "save"], [/damage|lose a wound|allocated/i, "damage"]];
+const reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";
 export function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label, source, on, effect, x = {}) => { if (!out.some((y) => y.id === id)) out.push({ id, label, source, on: !!on, effect, step: x.step ?? conditionStep(effect), summary: x.summary ?? null, kind: x.kind ?? null, when: x.when ?? null }); };
@@ -646,7 +650,15 @@ export function attackConditions(ctx = {}) {
       continue;
     }
     const e = effectOf(a.name + ": " + text);
-    if (!conditionStep(e)) continue;
+    if (!conditionStep(e)) {
+      // A rule about this attack whose effect the engine can't read: a reminder, on the step its wording names.
+      if (!ABOUT_ATTACK.test(text) || (who === "attacker") === AGAINST_RE.test(text)) continue;
+      const c = check(text);
+      const step = reminderStep(text);
+      if (who === "attacker" && step === "save" && !/attacks? made by|by (?:this|that) (?:unit|model)/i.test(text)) continue; // its own saves
+      if (c.ok) add("text:" + a.name + ":reminder", a.name + (c.when ? " — if " + c.when : ""), a.name, false, {}, { kind, step, summary: text || null, when: c.when });
+      continue;
+    }
     const c = check(text);
     if (!c.ok) continue;
     add("text:" + a.name + ":" + Object.keys(e).join(","), a.name + ": " + effectText(e) + (c.when ? " — if " + c.when : ""), a.name, !c.when, e, { kind, summary: text || null, when: c.when });

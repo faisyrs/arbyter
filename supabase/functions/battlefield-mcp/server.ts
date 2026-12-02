@@ -350,7 +350,7 @@ Deno.serve(async (req) => {
         const armyRules = RULES?.factions?.[faction]?.army || [], detachmentRules = E.detachmentList(det).map((dn: string) => RULES?.detachments?.[faction]?.[dn]).filter(Boolean);
         const conds = E.attackConditions({ weapon: {}, attacker: u, attackerLeading: E.isLeading(g.state, u), target: {}, attackerSheet: ds, melee: false, attackerRules: armyRules, detachmentRules, groupSheets,
           stratagems: E.stratagemsUsedOn(g.state, group.map((x: any) => x.id), await allStrats()), turn: g.state.turn?.started ? g.state.turn : null });
-        const attack_rules = conds.map((c: any) => ({ rule: c.source, kind: c.kind, step: c.step, effect: c.label.replace(/^[^:]*:\s*/, "").replace(/ — if .*$/, ""), applies: c.on ? true : "if " + (c.when || "it applies"), text: c.summary || undefined }));
+        const attack_rules = conds.map((c: any) => ({ rule: c.source, kind: c.kind, step: c.step, effect: Object.keys(c.effect || {}).length ? c.label.replace(/^[^:]*:\s*/, "").replace(/ — if .*$/, "") : "reminder: the engine can't apply this; read the text", applies: c.on ? true : "if " + (c.when || "it applies"), text: c.summary || undefined }));
         return reply(result({ unit: u.name, datasheet: ds?.name || null, weapons, melee: (ds?.melee || []).map((w: any) => w.name), targets: out, attack_rules,
           rules: "Per model: a model may fire at a unit if it sees any model of it (base to base; lines through a terrain area are blocked, into/out of one are fine). weapons = models that see the unit and have it in range. vsCover = firing models that only see target models in cover. Damage is allocated to the whole unit; models may split fire; all ranged weapons fire together, one profile per weapon." }));
       }

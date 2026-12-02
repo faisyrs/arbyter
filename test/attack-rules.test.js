@@ -283,3 +283,26 @@ test("rules on an attack fall into five sources, each drawn in its own style", (
   const src = Object.fromEntries(["core", "weapon", "effect", "army", "detachment", "ability", "leader", "damaged", "target", "stratagem", null].map((k) => [k, E.ruleSource(k)]));
   assert.deepEqual(src, { core: "core", weapon: "core", effect: "core", army: "army", detachment: "detachment", ability: "ability", leader: "ability", damaged: "ability", target: "ability", stratagem: "stratagem", null: "core" });
 });
+
+test("a rule about attacks that the engine can't read is offered as a reminder on the step it talks about", () => {
+  const rules = [
+    { name: "Odd Rule", summary: "Each time a model in this unit makes an attack that targets a MONSTER, the target cannot use the Fights First ability." },
+    { name: "Two Dice Saves", summary: "Each time a saving throw is made against an attack made by this unit, the defender rolls two D6 and keeps the highest." },
+    { name: "Movement Rule", summary: "This unit can advance and charge in the same turn." }];
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, detachmentRules: rules });
+  const odd = c.find((x) => x.source === "Odd Rule"), two = c.find((x) => x.source === "Two Dice Saves");
+  assert.deepEqual([odd?.step, odd?.on, odd?.kind, odd?.effect], ["hit", false, "detachment", {}]);
+  assert.equal(two?.step, "save");
+  assert.equal(c.find((x) => x.source === "Movement Rule"), undefined);
+});
+
+test("rules for one phase can be listed without the rules that apply in any phase", () => {
+  const rules = [{ name: "Shoot", summary: "In your Shooting phase, ..." , phases: ["shooting"] }, { name: "Always", summary: "x", phases: ["any"] }];
+  assert.deepEqual(E.queryRules(rules, { phase: "shooting", phaseOnly: true }).map((r) => r.name), ["Shoot"]);
+  assert.deepEqual(E.queryRules(rules, { phase: "shooting" }).map((r) => r.name), ["Shoot", "Always"]);
+});
+
+test("an attacker's rule about its own saves is not a reminder on its attacks", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [{ name: "Tough", summary: "While charged up, models in this unit have a 5+ invulnerable save." }] });
+  assert.equal(c.find((x) => x.source === "Tough"), undefined);
+});
