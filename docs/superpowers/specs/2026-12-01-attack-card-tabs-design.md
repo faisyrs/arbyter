@@ -32,7 +32,7 @@ The Fight phase works the same way with melee weapons, the targets being the ene
 ### Weapons tab
 ```text
 [ No target                                   ]
-  Rifle 2 2 2 2 2 2   Heavy rifle 3   Rokkit 1   Burna d6
+  Rifle 2 2 2 2 2 2   Heavy rifle 3   Launcher 1   Flamer d6
 [ Scouts                 ]  [ Tank           ]
                          [ Shoot ]
 ```
@@ -53,7 +53,7 @@ The Fight phase works the same way with melee weapons, the targets being the ene
 ### Correcting a datasheet
 - Datasheet values (BS or WS, A, S, AP, D, T, Sv, invulnerable save, W) show as plain values. A long press on one
   opens a small "Correct datasheet" dialog: the value, a field to correct it, and the datasheet and profile it belongs
-  to (the Mortar's S on the Gun truck datasheet; the Mek Gunz model's T).
+  to (the Mortar's S on the Gun truck datasheet; the Field Guns model's T).
 - Saving corrects that datasheet for the rest of this game: every unit using it, both players' cards and the AI see
   the corrected value. The corrections are listed with the game and can be undone there.
 - "Update database" also writes the correction to the shared datasheets, so later games get it. Only the content's
@@ -61,7 +61,7 @@ The Fight phase works the same way with melee weapons, the targets being the ene
 
 ### Header (Hit and Wound)
 ```text
-Gun truck ×2   vs.   Mek Gunz 1        <- unit large; target in its player's colour
+Gun truck ×2   vs.   Field Guns 1        <- unit large; target in its player's colour
 Mortar ×3                              <- weapons per model
 ```
 - "×N" after the unit is how many of its models fire this weapon at this target; after the weapon, how many each
@@ -125,7 +125,7 @@ Mortar ×3                              <- weapons per model
   re-rolls it once, as the rules allow; under snap shooting, which allows no re-rolls, it is refused with a note.
 
 ## My calls (correct any)
-- **Labels on the Weapons tab.** One label per weapon kind per model ("Rifle 2" six times for six Boyz), so a unit can
+- **Labels on the Weapons tab.** One label per weapon kind per model ("Rifle 2" six times for six troopers), so a unit can
   split its fire; a long press on a label sends all of that kind together.
 - **Where corrections live.** In the game's state, keyed by datasheet and profile, so a saved game replays with them.
   "Update database" changes the database row; the private content repository stays the source for a full content
