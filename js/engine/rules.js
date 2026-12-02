@@ -475,7 +475,7 @@ export function queryRules(rules, q = {}) {
    turn, ranged or melee, a leader leading its unit, half range, target keywords, a unit that remained stationary,
    advanced or charged (from its effects). ok is false when a checked clause fails; otherwise `when` is the first clause
    the engine can't check (null when there is none). */
-const UNCHECKED = /\b(if|while|unless|until|whilst|wholly within|within \d|within range|objective|shaken|below (?:its )?(?:starting|half)|destroyed|once per|selected|greater than|less than|more than|lower than|higher than|strength|toughness|characteristic|engagement range|visible)\b/i;
+const UNCHECKED = /\b(if|while|unless|until|whilst|wholly within|within \d|within (?:[\w-]+ )?range|objective|shaken|below (?:its )?(?:starting|half)|destroyed|once per|selected|greater than|less than|more than|lower than|higher than|strength|toughness|characteristic|engagement range|visible)\b/i;
 export const UNCHECKED_SOURCE = UNCHECKED.source;
 export function ruleCondition(text, ctx = {}) {
   let t = " " + String(text || "").replace(/\s+/g, " ") + " ";
@@ -570,7 +570,7 @@ export function ruleAttackEffect(text, side) {
   }
   if ((m = t.match(/critical hit on (?:an unmodified |a )?(?:hit roll of )?(\d)\+/i))) e.critHit = Number(m[1]);
   // Changes for attacks against the unit are not its own; a Toughness change counts only when it is the target's.
-  const ch = { ...(!AGAINST_RE.test(t) && charChanges(t)), ...(/\btarget\b[^.]*\btoughness\b|\btoughness of (?:the|that) target/i.test(t) && charChanges(t, ["T"])) };
+  const ch = { ...(!AGAINST_RE.test(t) && charChanges(t)), ...(/\b(?:target|enemy (?:units?|models?))\b[^.]*\btoughness\b|\btoughness\b[^.]*\b(?:target|that unit|enemy)\b/i.test(t) && charChanges(t, ["T"])) };
   if (Object.keys(ch).length) e.chars = ch;
   return e;
 }

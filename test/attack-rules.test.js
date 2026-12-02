@@ -334,3 +334,15 @@ test("a target's rule changing its own Toughness is read; an attacker's own Toug
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, targetSheet: { abilities: [{ name: "Thick Hide", summary: "Models in this unit have +1 Toughness." }] } });
   assert.deepEqual([c.find((x) => x.source === "Thick Hide")?.step, c.find((x) => x.source === "Thick Hide")?.kind], ["wound", "target"]);
 });
+
+test("an army aura that worsens enemy Toughness is offered off, to check the range", () => {
+  const rules = [
+    { name: "Blight Aura", summary: "Each enemy unit within Blight Range of one or more units from your army has -1 Toughness." },
+    { name: "Blight Aura B", summary: "While an enemy unit is within Blight Range of this unit, subtract 1 from the Toughness characteristic of models in that unit." }];
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: rules });
+  for (const name of ["Blight Aura", "Blight Aura B"]) {
+    const x = c.find((y) => y.source === name);
+    assert.deepEqual([x?.step, x?.on, JSON.stringify(x?.effect.chars)], ["wound", false, JSON.stringify({ T: [{ op: "sub", v: 1 }] })], name);
+    assert.match(x.when, /range/i, name);
+  }
+});
