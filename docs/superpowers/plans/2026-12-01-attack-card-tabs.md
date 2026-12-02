@@ -14,6 +14,7 @@
 
 - The engine (`js/engine/*.js`) stays pure: no DOM, no network.
 - No content names in the public repo (`test/names.test.js`); tests use neutral names.
+- New card code goes in `js/card/` modules (Task 0), not in `js/hud.js`.
 - New engine exports go in `js/engine.js` and `test/fixtures/engine-exports.json` (sorted as `Object.keys(E).sort()`).
 - Nothing on the card is typed over; no − / + buttons on the Hit and Wound tabs.
 - "+1 BS" makes BS one better (4+ → 3+); "+1 to hit" adds one to the roll; "+1 S" one stronger; "+1 T" one tougher.
@@ -31,6 +32,28 @@
 5. **A target destroyed before all its weapons have fired**: its unfired weapons go back to "No target" (Task 6 test on the engine helper).
 
 ---
+
+### Task 0: Move the attack card out of hud.js
+
+**Files:**
+- Create:
+  - `js/ui/dom.js`: the DOM helpers the card uses (`el`, `btn`, `toast`, `sheet`, `$`).
+  - `js/ui/bridge.js`: a getter or forwarder for each inline-script global and each hud state the card needs (`units`, `render`, `act`, `commit`, `snap`, `gs`, `sheetFor`, `membersOf`, `unitById`, `strats`, `rules` and the others found while moving). No module reads a global directly.
+  - `js/card/card.js`: `newAttack`, `openAttackCard`, `attackCalc`, `attackInput`, `attackRoll`, `attackLog`, `applyHits`, `applyAllocation`, `allocateAttack` and the card's styles.
+  - `js/card/pickers.js`: the picker bar's attack modes (alloc, order and model picking) and their board drawing.
+  - `js/card/popups.js`: `openRule` and the rule links.
+- Modify:
+  - `js/hud.js`: imports what it still calls from these.
+  - `package.json` `test`: syntax-check every `js/**/*.js` the page loads, not only `hud.js`.
+  - The source-check tests that read `hud.js`: read the file that now holds the code (a helper `appSource()` that concatenates the page's modules is fine).
+
+**Interfaces:**
+- Produces: the module layout later tasks add to. The Weapons tab goes in `js/card/weapons.js`, the dice area in `js/card/dice.js` and the definition popups in `js/card/popups.js`.
+
+- [ ] **Step 1: Move the code** with no behaviour change: same names, same output, same styles.
+- [ ] **Step 2: Run** `npm test`. Expected: every test passes, with source checks pointed at the new files.
+- [ ] **Step 3: Browser check** on the scratch site: open a shooting card and run hit, wound, save and damage through to Apply, including groups and Choose models. There are no console errors.
+- [ ] **Step 4: Commit** with "The attack card's code lives in its own modules; nothing changes for the player".
 
 ### Task 1: Datasheet corrections in the engine
 
