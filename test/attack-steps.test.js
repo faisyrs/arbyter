@@ -258,9 +258,8 @@ test("the wound step shows the Toughness as a sum when rules change it, and woun
   assert.deepEqual([none.T, none.charT], [4, null]);
 });
 
-test("the wound line shows Strength and Toughness, each as a sum when rules change it, and the log records both as changed", async () => {
+test("the log records Toughness as changed", async () => {
   const src = appSource();
-  assert.match(src, /charT \? charSum\(S\.wound\.charT, typedStat\("T"\)\)|st\.charT \? charSum\(st\.charT, typedStat\("T"\)\)/);
   assert.match(src, /T: c\.steps\.wound\.T \?\? A\.setup\.T/);
 });
 
@@ -369,14 +368,10 @@ test("the Damage value can be typed over on the Damage step, as a number or dice
   assert.match(src, /E\.parseDice\(v\)/);
 });
 
-test("the card shows S and T prominently, each typeable, and the weapon and target names in its title", async () => {
+test("the characteristics the card works from can be set on the attack", async () => {
   const src = appSource();
   for (const re of [/S: A\.stat\.S \?\? A\.w\.S/, /T: A\.stat\.T \?\? A\.setup\.T/, /A: A\.stat\.A \?\? A\.w\.A/, /instances: A\.stat\.N \?\? A\.setup\.instances/,
     /AP: A\.stat\.AP \?\? A\.w\.AP/, /Sv: A\.stat\.Sv \?\? A\.setup\.Sv/, /invuln: A\.stat\.Inv \?\? A\.setup\.invuln/]) assert.match(src, re);
-  // The title: the attacker above; the weapon with its S under it, the target with its T under it.
-  // Under the names, per tab: Hit — models with the weapon | A and total attacks; Wound — S | T; Save — Sv/Inv | AP.
-  assert.match(src, /el\("small", \{\}, A\.m\.name[\s\S]{0,200}class: "ac-vs"[\s\S]{0,200}class: "wpn" \}, A\.w\.name\), left[\s\S]{0,120}class: "tgt" \}, A\.v\.name\), right/);
-  assert.match(src, /const statsFor = \(step, S\) =>[\s\S]{0,200}step === "hit"[\s\S]{0,900}step === "save"/);
   assert.doesNotMatch(src, /class: "ac-st"/);
 });
 

@@ -1,9 +1,10 @@
 // The attack card: one attack's state (newAttack), its numbers from the engine (attackCalc), the card over the board
 // (openAttackCard), and applying the result (applyHits, allocateAttack, applyAllocation) with its log entry (attackLog).
 import * as E from "../engine.js";
-import { el, btn, toast, holdable } from "../ui/dom.js";
-import { units, render, snap, gs, act, commit, sheetFor, membersOf, unitById, visTo, factionOf, rules, strats, loadStrats, shooter, logDice, cinemaFinale, openShootCard, openFightCard } from "../ui/bridge.js";
-import { openRule, openCorrection } from "./popups.js";
+import { el, btn, toast } from "../ui/dom.js";
+import { units, render, snap, gs, act, commit, sheetFor, membersOf, unitById, visTo, factionOf, rules, strats, loadStrats, shooter, logDice, cinemaFinale, openShootCard, openFightCard, openSheet, SIDE_COLOR } from "../ui/bridge.js";
+import { openRule, openCorrection, openWeapon } from "./popups.js";
+import { headCounts } from "./counts.js";
 import { picking, setPicking, pickBar, endPick, startModelPick, startOrderPick } from "./pickers.js";
 import { backToWeapons } from "./weapons.js";
 
@@ -160,8 +161,8 @@ export const attackBack = (A) => (A.from ? backToWeapons(A) : A.opts.melee ? ope
    Every number can be corrected, every die changed, re-rolled or dropped; the card's height never changes. */
 document.head.append(el("style", {}, `#attackCard{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;z-index:9;width:min(96%,560px);height:min(560px,calc(100% - 16px));
 display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#12202af7;border:2px solid #3a4c57;color:#e8f1f6;font:14px system-ui;box-shadow:0 10px 40px #000a}
-#attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-title .wpn{font-size:18px}#attackCard .ac-title .tgt{font-size:18px;color:#ffd45c}
-#attackCard .ac-vs{display:flex;align-items:flex-start;gap:10px}#attackCard .ac-vs .col{display:flex;flex-direction:column;min-width:0;flex:1}#attackCard .ac-vs .arr{padding-top:2px;color:#9fb6c3}#attackCard .ac-vs .stat{font:800 18px system-ui;margin-top:2px}#attackCard .ac-vs .tot{font-size:14px;color:#9fb6c3}#attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
+#attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-l1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}#attackCard .ac-l1 .arr{color:#9fb6c3;font-weight:400;font-size:13px}#attackCard .ac-title .unit{font-size:22px}#attackCard .ac-title .tgt{font-size:18px}#attackCard .ac-l2{margin-top:2px}#attackCard .ac-title .wpn{font-size:16px;color:#ffd45c}#attackCard .ac-title .unit,#attackCard .ac-title .tgt,#attackCard .ac-title .wpn{cursor:pointer;text-decoration:underline dotted #9fd3ff;text-underline-offset:4px}
+#attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
 #attackCard .ac-d6{display:flex;align-items:center;gap:4px;border:1px solid #9fd3ff;border-radius:9px;padding:2px 3px;background:#1b2c36}#attackCard .ac-d6 button{border:none;background:none;color:#fff;font-weight:800;padding:2px 6px}
 #attackCard .ac-d6 .r{min-width:24px;height:24px;border-radius:5px;background:#ffd45c;color:#111;font:800 14px system-ui;display:grid;place-items:center}#attackCard .ac-d6 .r:empty{background:#2b3d48}
 #attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
@@ -232,11 +233,15 @@ export function openAttackCard(A) {
   const close = () => box.remove();
   const draw = () => {
     const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
-    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled), [left, right] = statsFor(step, S);
+    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled);
+    const { models, weapon } = headCounts(A.from ? A.from.labels.filter((l) => A.fired?.includes(l.id)) : null, A.q);
+    const times = (n) => (n > 1 ? " ×" + n : "");
     const head = el("div", { class: "ac-head" },
-      el("div", { class: "ac-title" }, el("small", {}, A.m.name + " · " + (A.setup.attacksExpr && A.attacks == null ? A.setup.attacksExpr + " attacks" : c.nAtk + " attacks")),
-        el("div", { class: "ac-vs" }, el("div", { class: "col" }, el("span", { class: "wpn" }, A.w.name), left), el("span", { class: "arr" }, "→"),
-          el("div", { class: "col" }, el("span", { class: "tgt" }, A.v.name), right))),
+      el("div", { class: "ac-title" },
+        el("div", { class: "ac-l1" }, el("span", { class: "unit", role: "button", tabindex: "0", onclick: () => openSheet(A.m, sheetFor(A.m)) }, A.m.name + times(models)),
+          el("span", { class: "arr" }, "vs."),
+          el("span", { class: "tgt", role: "button", tabindex: "0", style: "color:" + SIDE_COLOR[A.v.side], onclick: () => openSheet(A.v, sheetFor(A.v)) }, A.v.name)),
+        el("div", { class: "ac-l2" }, el("span", { class: "wpn", role: "button", tabindex: "0", onclick: () => openWeapon(A.w, sheetFor(A.m), { onDone: () => { refreshAttack(A); draw(); } }) }, A.w.name + times(weapon)))),
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
@@ -294,57 +299,6 @@ export function openAttackCard(A) {
       b.replaceWith(i); i.focus();
     };
     return b;
-  };
-  // A characteristic typed over the profile (empty restores it), as a big box: the weapon's S, A, AP and how many
-  // models fire it (N); the target's T, Sv and invulnerable save (Inv). Numbers only: a dice A stays as rolled.
-  const STAT = { S: ["the weapon's Strength", () => A.w.S], T: ["the target's Toughness", () => A.setup.T], N: ["how many models fire this weapon", () => A.setup.instances],
-    A: ["the weapon's Attacks per model", () => A.w.A], Sv: ["the target's save", () => A.setup.Sv], Inv: ["the target's invulnerable save", () => A.setup.invuln], AP: ["the weapon's AP", () => A.w.AP] };
-  // Where a characteristic shown on the card lives in the datasheets: the weapon's S, A and AP on the firing unit's
-  // datasheet, the target's T, Sv and invulnerable save on the profile E.attackSetup reads (the sheet's first). null for what no datasheet holds (N).
-  const datasheetValue = (key) => {
-    const weapon = ["S", "A", "AP"].includes(key), sh = sheetFor(weapon ? A.m : A.v), part = weapon ? (A.opts.melee ? "melee" : "ranged") : "profiles";
-    const row = weapon ? A.w : sh?.profiles?.[0];
-    if (!sh?.slug || !row?.name || !["S", "A", "AP", "T", "Sv", "Inv"].includes(key)) return null;
-    const dk = key === "Inv" ? "invuln" : key;
-    return { sheet: sh.slug, sheetName: sh.name, part, name: row.name, key: dk, value: row[dk] == null ? "" : String(row[dk]) };
-  };
-  const typedStat = (key) => {
-    const [what, ownOf] = STAT[key], own = ownOf(), cur = A.stat[key] ?? own;
-    const show = (v) => (v == null || v === "" ? "–" : (key === "Sv" || key === "Inv") && /^\d+$/.test(String(v)) ? v + "+" : String(v));
-    const b = el("span", { class: "ac-box big", title: "Tap to type " + what + " (empty restores " + show(own) + ")" }, show(cur));
-    const fix = datasheetValue(key);
-    if (fix) holdable(b, () => openCorrection(fix.sheet, fix.part, fix.name, fix.key, fix.value, { sheetName: fix.sheetName, onDone: () => { delete A.stat[key]; refreshAttack(A); draw(); } }));
-    b.onclick = () => {
-      const i = el("input", { type: "text", inputmode: "numeric", value: String(cur ?? "").replace(/\+$/, ""), class: "big" });
-      i.onchange = () => {
-        const t = i.value.trim().replace("−", "-"), n = parseInt(t, 10);
-        if (!t) delete A.stat[key];
-        else if (!Number.isFinite(n)) return toast("Type a number.");
-        else A.stat[key] = key === "AP" ? -Math.abs(n) : Math.max(key === "Sv" || key === "Inv" ? 2 : 1, n);
-        draw();
-      };
-      b.replaceWith(i); i.focus();
-    };
-    return b;
-  };
-  // Under the weapon its Strength, under the target its Toughness: each typeable, each a sum when rules change it.
-  const sPart = (st) => el("div", { class: "stat" }, st.char ? charSum(st.char, typedStat("S")) : ["S ", typedStat("S")]);
-  const tPart = (st) => el("div", { class: "stat" }, st.charT ? charSum(st.charT, typedStat("T")) : ["T ", typedStat("T")]);
-  // What sits under the weapon (left) and the target (right) on each tab: Hit — the models firing the weapon | A each
-  // and the total; Wound and Damage — S | T; Save — Sv and invulnerable save (by group when the unit has groups) | AP.
-  const statsFor = (step, S) => {
-    if (step === "hit") {
-      const h = S.hit, n = A.stat.N ?? A.setup.instances, total = A.setup.rules?.autoHit ? h.toRoll.n : h.count;
-      const known = !(A.setup.attacksExpr && A.attacks == null && A.over.attacks == null && A.stat.A == null);
-      return [el("div", { class: "stat" }, typedStat("N"), n === 1 ? " model" : " models"),
-        el("div", { class: "stat" }, h.char ? charSum(h.char, typedStat("A")) : ["A ", typedStat("A")], el("span", { class: "tot" }, " · " + (known ? total : "?") + " attacks"))];
-    }
-    if (step === "save") {
-      const sv = S.save;
-      return [el("div", { class: "stat" }, sv.groups ? "Sv by group" : ["Sv ", typedStat("Sv"), " / Inv ", typedStat("Inv")]),
-        el("div", { class: "stat" }, sv.char ? charSum(sv.char, typedStat("AP")) : ["AP ", typedStat("AP")])];
-    }
-    return [sPart(S.wound), tPart(S.wound)];
   };
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"

@@ -44,3 +44,5 @@ export const rules = () => hud.rules();
 export const strats = () => hud.strats();
 export const shooter = () => hud.shooter();
 export const replay = () => hud.replay();
+export const openSheet = (...a) => hud.openSheet(...a);
+export const SIDE_COLOR = new Proxy({}, { get: (_, k) => hud.sideColor()[k] });

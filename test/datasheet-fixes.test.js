@@ -119,9 +119,8 @@ test("a correction to the target's first profile changes the attack setup; one t
   assert.equal(T([{ sheet: "t", part: "profiles", name: "Leader", key: "T", value: "6" }]), 4);
 });
 
-test("the card corrects the profile the attack setup reads, and refreshing keeps a typed ignore-wounds", () => {
+test("refreshing the card keeps a typed ignore-wounds", () => {
   const src = appSource();
-  assert.match(src, /sh\?\.profiles\?\.\[0\]/, "the target's values are corrected on the first profile, as E.attackSetup reads them");
   assert.match(src, /typedIgnore = A\.ignoreOn !== A\.setup\.ignoreOn/);
   assert.match(src, /if \(!typedIgnore\) A\.ignoreOn = setup\.ignoreOn/);
 });

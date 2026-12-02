@@ -15,6 +15,7 @@ connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sh
   loadRules: () => loadRules(), loadStrats: () => loadStrats(), logDice: (...a) => logDice(...a), cinemaFinale: (...a) => cinemaFinale(...a),
   openShootCard: (u, o) => openShootCard(u, o), openFightCard: (u, o) => openFightCard(u, o),
   groupOf: (u) => groupOf(u), terrain: () => terrain(), finishUnit: (u, melee) => finishUnit(u, melee),
+  openSheet: (u, s, tab) => openSheet(u, s, tab), sideColor: () => SIDE_COLOR,
   rules: () => rules, strats: () => strats, shooter: () => shooter, replay: () => replay });
 
 const SIDE_SHORT = { p1: "P1", p2: "P2" }, SIDE_NAME = { p1: "Player 1", p2: "Player 2" }; // refreshed from the game (imported lists / names set in Deployment)

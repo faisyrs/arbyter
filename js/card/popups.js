@@ -1,6 +1,6 @@
 // Rule pop-ups: any rule name or keyword as a link that opens its rule over the current dialog.
 import * as E from "../engine.js";
-import { el, btn, toast, sheet } from "../ui/dom.js";
+import { el, btn, toast, sheet, holdable } from "../ui/dom.js";
 import { rules, loadRules, gs, act, commit, session, cloudRequest } from "../ui/bridge.js";
 
 /* Every dialog closes with the ✕ at its top right (it stays in view while the dialog scrolls). */
@@ -72,4 +72,26 @@ export function openCorrection(sheetSlug, part, name, key, value, opts = {}) {
       input, dbRow, el("div", { class: "btns", style: "margin-top:10px" }, btn("Save", save), btn("Cancel", () => d.close()), existing ? btn("Undo correction", undo) : null));
     setTimeout(() => input.focus(), 0);
   });
+}
+
+/* ---------- a weapon's definition ---------- */
+const WEAPON_COLS = { ranged: [["range", "Range"], ["A", "A"], ["BS", "BS"], ["S", "S"], ["AP", "AP"], ["D", "D"]], melee: [["A", "A"], ["WS", "WS"], ["S", "S"], ["AP", "AP"], ["D", "D"]] };
+/** The popup for one weapon: its profile as the datasheet gives it, and its keywords, each opening its rule. A long press
+    on a value corrects it (openCorrection); opts.onDone runs after a correction is saved or undone. */
+export function openWeapon(w, sheetData, opts = {}) {
+  const part = (sheetData?.melee || []).some((x) => x.name === w.name) && !(sheetData?.ranged || []).some((x) => x.name === w.name) ? "melee" : (sheetData?.ranged || []).some((x) => x.name === w.name) ? "ranged" : (w.WS != null ? "melee" : "ranged");
+  const cols = WEAPON_COLS[part], ctx = { sheet: sheetData };
+  const cell = (key) => {
+    const v = w[key], td = el("td", {}, v == null || v === "" ? "–" : String(v));
+    if (sheetData?.slug) holdable(td, () => openCorrection(sheetData.slug, part, w.name, key, v == null ? "" : String(v), { sheetName: sheetData.name, onDone: opts.onDone }));
+    return td;
+  };
+  const d = el("dialog", { class: "rulepop" });
+  d.append(el("div", { class: "dhead" }, el("h2", {}, w.name), el("button", { class: "dx", onclick: () => d.close(), title: "Close", "aria-label": "Close" }, "\u2715")),
+    el("div", { class: "kind" }, part === "melee" ? "Melee weapon" : "Ranged weapon"),
+    el("table", {}, el("tr", {}, cols.map(([, h]) => el("th", {}, h))), el("tr", {}, cols.map(([k]) => cell(k)))),
+    (w.kw || []).length ? el("p", {}, (w.kw || []).flatMap((k, i) => [i ? ", " : null, ruleLink(k, ctx)])) : el("p", { class: "muted" }, "No weapon keywords."),
+    el("p", { class: "muted", style: "font-size:11px" }, "Hold a value to correct the datasheet."));
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d); d.showModal();
 }
