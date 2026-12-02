@@ -77,3 +77,12 @@ test("a group dropped partly out of reach names each reason once", () => {
   const drop = src.slice(src.indexOf("function drop("));
   assert.match(drop, /refused\.length > 1 \? refused\.map\(\(r\) => r\.replace\(/);
 });
+
+test("choosing models shows each model's wounds and marks damaged ones", () => {
+  const src = readFileSync(new URL("../js/card/pickers.js", import.meta.url), "utf8");
+  const bar = src.slice(src.indexOf("export function pickBar("));
+  const model = bar.slice(bar.indexOf("if (picking.modelPick)"), bar.indexOf("if (picking.orderPick)"));
+  const order = bar.slice(bar.indexOf("if (picking.orderPick)"), bar.indexOf("if (picking.alloc)"));
+  for (const part of [model, order]) { assert.match(part, /woundsText\(v, m\)/); assert.match(part, /hurtCls\(v, m\)/); }
+  assert.match(src, /#pickBar \.list button\.hurt\{/);
+});

@@ -8,6 +8,9 @@ import { attackCalc, openAttackCard, applyHits, applyAllocation } from "./card.j
 /* ---------- choosing casualties ----------
    "−Model" opens a bar listing the unit's models by number, kind and gear; tap them there or on the board to mark
    them, then remove exactly those. The numbers (E.modelLabel) are the ones the AI uses in remove_models. */
+// A model's wounds in the lists (" · 2/3W", only for models with more than one), and the class marking a damaged one.
+const woundsText = (v, m) => { const W = E.maxWounds(v, m); return W > 1 ? " · " + (m.wounds ?? W) + "/" + W + "W" : ""; };
+const hurtCls = (v, m) => { const W = E.maxWounds(v, m); return W && (m.wounds ?? W) < W ? " hurt" : ""; };
 export let picking = null; // { id, mids: Set } removing casualties, or { id, order: [mids], alloc } allocating an attack's damage
 export function setPicking(p) { picking = p; }
 export const pickUnit = () => picking && units().find((v) => v.id === picking.id);
@@ -73,7 +76,6 @@ export function pickBar() {
   if (!bar) { bar = el("div", { id: "pickBar" }); document.getElementById("boardArea")?.append(bar); }
   const n = picking.mids.size;
   bar.classList.toggle("top", Number(u.y) > 30); // keep the unit's models in view
-  const W = (m) => (E.maxWounds(u, m) ? " · " + (m.wounds ?? E.maxWounds(u, m)) + "/" + E.maxWounds(u, m) + "W" : "");
   if (picking.modelPick) {
     const P = picking, { A } = P.modelPick, ms = pickUnits(), out = modelOutcome(), key = (x) => x.unit + ":" + x.mid;
     const lost = new Map(), slain = new Set(out.slain.map(key));
@@ -83,7 +85,7 @@ export function pickBar() {
       el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · tap models in the order you want them to take the damage (a wounded model always goes first) · ☠ slain")),
       el("div", { class: "list" }, ms.flatMap((v) => v.models.filter((m) => !m.slain).map((m) => {
         const k = pickKey(v, m), o = P.order.indexOf(k);
-        return btn((o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + fate(k), () => togglePick(k), { cls: o >= 0 ? "on" : "" });
+        return btn((o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + woundsText(v, m) + fate(k), () => togglePick(k), { cls: ((o >= 0 ? "on" : "") + hurtCls(v, m)).trim() });
       }))),
       el("div", { class: "btns" }, btn("First models", () => { P.order = []; A.alloc.prefer = []; pickBar(); render(); }, { title: "Clear the choice: the first models of each group take it" }),
         btn("◂ Attack", () => { endPick(); openAttackCard(A); }), btn("Apply", () => { endPick(); applyHits(A); }, { cls: "primary" })));
@@ -95,7 +97,7 @@ export function pickBar() {
       el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · tap models in the order their groups take attacks (a group with a wounded model first, characters last)")),
       el("div", { class: "list" }, ms.flatMap((v) => v.models.filter((m) => !m.slain).map((m) => {
         const k = pickKey(v, m), o = ordOf(v, m);
-        return btn((o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m), () => togglePick(k), { cls: o >= 0 ? "on" : "", disabled: o < 0 && !E.canAppend(groups, P.order, groupOfKey(k)) });
+        return btn((o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + woundsText(v, m), () => togglePick(k), { cls: ((o >= 0 ? "on" : "") + hurtCls(v, m)).trim(), disabled: o < 0 && !E.canAppend(groups, P.order, groupOfKey(k)) });
       }))),
       el("div", { class: "btns" }, btn("Auto", () => finish(null), { title: "A legal order that favours the target" }),
         btn("◂ Attack", () => finish(P.order.length ? [...P.order, ...E.autoOrder(groups.filter((g) => !P.order.includes(g.id)))] : A.alloc?.auto === false ? A.alloc.order : null), { cls: "primary" }),
@@ -103,16 +105,15 @@ export function pickBar() {
   }
   if (picking.alloc) {
     const P = picking, { chunks, A } = P.alloc, ord = (k) => P.order.indexOf(k), ms = pickUnits();
-    const Wv = (v, m) => (E.maxWounds(v, m) ? " · " + (m.wounds ?? E.maxWounds(v, m)) + "/" + E.maxWounds(v, m) + "W" : "");
     return bar.replaceChildren(
       el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · takes " + chunks.join(", ") + " damage · tap models in the order they take it (a wounded model goes first" + (ms.length > 1 ? (P.alloc.precision ? "; precision: characters may be picked" : "; the bodyguard before its characters") : "") + ")")),
-      el("div", { class: "list" }, ms.flatMap((v) => v.models.map((m) => { const k = pickKey(v, m), o = ord(k); return btn((m.slain ? "☠ " : o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + (m.slain ? " · slain" : Wv(v, m)), () => togglePick(k), { cls: o >= 0 ? "on" : "", disabled: !!m.slain || !mayTake(v) }); }))),
+      el("div", { class: "list" }, ms.flatMap((v) => v.models.map((m) => { const k = pickKey(v, m), o = ord(k); return btn((m.slain ? "☠ " : o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + (m.slain ? " · slain" : woundsText(v, m)), () => togglePick(k), { cls: ((o >= 0 ? "on" : "") + hurtCls(v, m)).trim(), disabled: !!m.slain || !mayTake(v) }); }))),
       el("div", { class: "btns" }, btn("◂ Attack", () => { endPick(); openAttackCard(A); }, { title: "Back to the dice" }),
         btn("Apply" + (P.order.length ? "" : " (default order)"), applyAllocation, { cls: "primary" }), btn("Cancel", endPick)));
   }
   bar.replaceChildren(
     el("div", { class: "head" }, el("b", {}, u.name), el("span", { class: "muted" }, " · tap models to remove")),
-    el("div", { class: "list" }, u.models.map((m) => btn(E.modelLabel(u, m) + (E.maxWounds(u, m) ? " · " + (m.wounds ?? E.maxWounds(u, m)) + "/" + E.maxWounds(u, m) + "W" : ""), () => togglePick(m.mid), { cls: picking.mids.has(m.mid) ? "on" : "" }))),
+    el("div", { class: "list" }, u.models.map((m) => btn(E.modelLabel(u, m) + woundsText(u, m), () => togglePick(m.mid), { cls: ((picking.mids.has(m.mid) ? "on" : "") + hurtCls(u, m)).trim() }))),
     el("div", { class: "btns" }, btn(n ? "Remove " + n : "Remove", () => {
       const v = pickUnit(); // the table may have been reloaded since the bar was drawn
       if (!v || !E.isOnTable(v)) return endPick();
@@ -125,7 +126,7 @@ export function pickBar() {
     }, { cls: "primary", disabled: !n }), btn("Cancel", endPick)));
 }
 document.head.append(el("style", {}, `#pickBar{position:absolute;left:50%;transform:translateX(-50%);bottom:44px;z-index:7;width:min(96%,520px);background:#152732f0;border:1px solid #ff8080;border-radius:12px;padding:6px 8px;color:#eaf1f6;font-size:12px}
-#pickBar .list{display:flex;flex-wrap:wrap;gap:4px;max-height:30vh;overflow:auto;margin:4px 0}#pickBar .list button{font-size:12px;padding:4px 7px}#pickBar .list button.on{background:#7a2a2a;border-color:#ff8080}
+#pickBar .list{display:flex;flex-wrap:wrap;gap:4px;max-height:30vh;overflow:auto;margin:4px 0}#pickBar .list button{font-size:12px;padding:4px 7px}#pickBar .list button.on{background:#7a2a2a;border-color:#ff8080}#pickBar .list button.hurt{border-color:#ff9f40;box-shadow:inset 3px 0 0 #ff9f40}
 #pickBar .btns{display:flex;gap:6px;justify-content:flex-end}#pickBar.top{bottom:auto;top:8px}`));
 // While choosing, a tap on the board marks the model under it (of that unit) instead of moving anything.
 export function listenForPicks() {
