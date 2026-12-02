@@ -372,8 +372,9 @@ test("the card shows S and T prominently, each typeable, and the weapon and targ
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.match(src, /S: A\.statS \?\? A\.w\.S/);
   assert.match(src, /T: A\.statT \?\? A\.setup\.T/);
-  assert.match(src, /class: "ac-st"/);
-  assert.match(src, /class: "wpn" }, A\.w\.name\), " → ", el\("span", \{ class: "tgt" \}, A\.v\.name\)/);
+  // The title: the attacker above; the weapon with its S under it, the target with its T under it.
+  assert.match(src, /el\("small", \{\}, A\.m\.name[\s\S]{0,200}class: "ac-vs"[\s\S]{0,200}class: "wpn" \}, A\.w\.name\), sPart\(ws\)[\s\S]{0,120}class: "tgt" \}, A\.v\.name\), tPart\(ws\)/);
+  assert.doesNotMatch(src, /class: "ac-st"/);
 });
 
 test("a typed Strength or Toughness sets the wound target", () => {

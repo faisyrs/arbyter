@@ -1791,7 +1791,7 @@ const attackBack = (A) => (A.opts.melee ? openFightCard(A.attacker) : openShootC
 document.head.append(el("style", {}, `#attackCard{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;z-index:9;width:min(96%,560px);height:min(560px,calc(100% - 16px));
 display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#12202af7;border:2px solid #3a4c57;color:#e8f1f6;font:14px system-ui;box-shadow:0 10px 40px #000a}
 #attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-title .wpn{font-size:18px}#attackCard .ac-title .tgt{font-size:18px;color:#ffd45c}
-#attackCard .ac-st{display:flex;align-items:center;justify-content:center;gap:10px;font:800 20px system-ui;padding:4px 0}#attackCard .ac-st .vs{font-size:13px;color:#9fb6c3}#attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
+#attackCard .ac-vs{display:flex;align-items:flex-start;gap:10px}#attackCard .ac-vs .col{display:flex;flex-direction:column;min-width:0;flex:1}#attackCard .ac-vs .arr{padding-top:2px;color:#9fb6c3}#attackCard .ac-vs .stat{font:800 18px system-ui;margin-top:2px}#attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
 #attackCard .ac-d6{display:flex;align-items:center;gap:4px;border:1px solid #9fd3ff;border-radius:9px;padding:2px 3px;background:#1b2c36}#attackCard .ac-d6 button{border:none;background:none;color:#fff;font-weight:800;padding:2px 6px}
 #attackCard .ac-d6 .r{min-width:24px;height:24px;border-radius:5px;background:#ffd45c;color:#111;font:800 14px system-ui;display:grid;place-items:center}#attackCard .ac-d6 .r:empty{background:#2b3d48}
 #attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
@@ -1862,10 +1862,11 @@ function openAttackCard(A) {
   const close = () => box.remove();
   const draw = () => {
     const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
-    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled);
+    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled), ws = S.wound;
     const head = el("div", { class: "ac-head" },
-      el("div", { class: "ac-title" }, el("span", { class: "wpn" }, A.w.name), " → ", el("span", { class: "tgt" }, A.v.name),
-        el("small", {}, A.m.name + " · " + (A.setup.attacksExpr && A.attacks == null ? A.setup.attacksExpr + " attacks" : c.nAtk + " attacks"))),
+      el("div", { class: "ac-title" }, el("small", {}, A.m.name + " · " + (A.setup.attacksExpr && A.attacks == null ? A.setup.attacksExpr + " attacks" : c.nAtk + " attacks")),
+        el("div", { class: "ac-vs" }, el("div", { class: "col" }, el("span", { class: "wpn" }, A.w.name), sPart(ws)), el("span", { class: "arr" }, "→"),
+          el("div", { class: "col" }, el("span", { class: "tgt" }, A.v.name), tPart(ws)))),
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
@@ -1935,10 +1936,9 @@ function openAttackCard(A) {
     };
     return b;
   };
-  // Strength against Toughness, large, each typeable, each a sum when rules change it.
-  const stLine = (st) => el("div", { class: "ac-st" },
-    st.char ? charSum(st.char, typedStat("S")) : el("span", {}, "S ", typedStat("S")), el("span", { class: "vs" }, "vs"),
-    st.charT ? charSum(st.charT, typedStat("T")) : el("span", {}, "T ", typedStat("T")));
+  // Under the weapon its Strength, under the target its Toughness: each typeable, each a sum when rules change it.
+  const sPart = (st) => el("div", { class: "stat" }, st.char ? charSum(st.char, typedStat("S")) : ["S ", typedStat("S")]);
+  const tPart = (st) => el("div", { class: "stat" }, st.charT ? charSum(st.charT, typedStat("T")) : ["T ", typedStat("T")]);
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? "Wound on"
@@ -2019,7 +2019,6 @@ function openAttackCard(A) {
     if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
     out.push(targetLine(c, key, st, after));
     if (key === "save" && st.groups) out.push(groupList(st));
-    if (key === "wound") out.splice(out.length - 1, 0, stLine(st)); // above the wound target
     const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
     if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
