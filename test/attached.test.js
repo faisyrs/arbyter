@@ -150,3 +150,12 @@ test("characters may be chosen for the damage left once the bodyguard falls", ()
   assert.equal(r.state.units[2].models[0].wounds, 2, "the chosen character took the 4th");
   assert.equal(r.state.units[1].models[0].wounds, 3);
 });
+
+test("an attack with exact hits damages exactly those models, in order", () => {
+  const s = team(), leadMid = s.units[1].models[0].mid, gunMid = s.units[0].models[1].mid;
+  const r = E.apply(s, { type: "attack", unit: 1, hits: [{ unit: 2, mid: leadMid, damage: 3 }, { unit: 1, mid: gunMid, damage: 1 }, { unit: 1, mid: gunMid, damage: 1 }, { unit: 1, mid: 999, damage: 1 }] });
+  const [guns, lead, support] = r.state.units;
+  assert.deepEqual([lead.models[0].slain, guns.models[1].slain, !!guns.models[0].slain, support.models[0].wounds], [true, true, false, 3]);
+  assert.deepEqual(r.applied[0].slainModels, [{ unit: 1, mid: gunMid }, { unit: 2, mid: leadMid }]);
+  assert.equal(r.state.log.at(-1).allocation.length, 4);
+});

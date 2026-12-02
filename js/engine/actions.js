@@ -228,7 +228,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         // A resolved attack on unit (any member of it): chunks are the damage of each allocation (failed saves, then mortal
         // wounds). The bodyguard takes damage before the characters attached to it, unless precision lets the attacker
         // pick a character. Among the models that may take it, a wounded one takes it first, else the next in order
-        // ({unit, mid}, or a bare model id of unit), else the engine's default. Slain models stay marked.
+        // ({unit, mid}, or a bare model id of unit), else the engine's default. Slain models stay marked. hits: [{unit, mid,
+        // damage}] instead applies each to exactly that model (the card resolved the saves per allocation group).
         // entry: the attack's log fields (dice, steps); the result (slain, wiped, slainMids, slainModels) is added to it.
         if (!u) fail("unit required");
         const chunks = (c.chunks || []).map(Number).filter((x) => x > 0);
@@ -237,7 +238,13 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const alive = (v) => v.models.some((mm) => !mm.slain);
         const was = new Set(members.flatMap((v) => v.models.filter((mm) => mm.slain).map((mm) => v.id + ":" + mm.mid)));
         let slain = 0;
-        for (const dmg of chunks) {
+        // Exact hits (the card resolved the saves per allocation group): each goes to its model; the excess is lost.
+        const hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
+        for (const h of hits || []) {
+          const v = members.find((x) => String(x.id) === h.unit), k = v ? v.models.findIndex((mm) => mm.mid === h.mid && !mm.slain) : -1;
+          if (k >= 0) slain += E.applyWounds(state, v, 1, { damage: h.damage, defer: true, model: k }).slain;
+        }
+        for (const dmg of hits ? [] : chunks) {
           const guard = members.filter((v) => String(v.id) === root && alive(v));
           const open = (c.precision || !guard.length ? members : guard).filter(alive);
           if (!open.length) break;
@@ -249,8 +256,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         }
         const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
         const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
-        const wiped = chunks.length > 0 && !members.some(alive);
-        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(chunks.length ? { wiped, slainMids, slainModels } : {}) });
+        const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive);
+        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(hits ? { allocation: hits } : {}), ...(struck ? { wiped, slainMids, slainModels } : {}) });
         applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels });
         break;
       }
