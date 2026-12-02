@@ -178,19 +178,16 @@ export function attackSteps(a = {}) {
 }
 
 /** The main button under a step of the attack card. A step with dice to roll and none rolled rolls them ("roll");
- * once rolled it moves on to the next step ("next"), naming the dice that step will roll. A weapon that hits
- * automatically has no hit roll: its hit step carries the hits on. `has`/`nextHas`: dice are already rolled for this
- * step / the next one. */
-const STEP_NAME = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
+ * once rolled it names what it carries to the next step ("5 hits", "4 wounds", "2 unsaved") and moves there without
+ * rolling ("next"), so the button always acts on the step in view. A weapon that hits automatically has no hit roll:
+ * its hit step carries the hits on. `has`: dice are already rolled for this step. */
 const ROLL_WORD = { hit: " to hit", wound: " to wound", save: " saves" };
-export function stepButton(S, key, { has = false, nextHas = false, autoHit = false } = {}) {
-  const st = S[key], nk = S.order[S.order.indexOf(key) + 1], ns = S[nk];
-  const rollable = (k, s) => !!s.count && !(k === "save" && s.need >= 7);
-  if (key === "hit" && autoHit) {
-    const n = st.toRoll.n;
-    return { label: (st.rolled ? n + " hit" + (n === 1 ? "" : "s") : "Hits") + " ▸", act: "next", disabled: !st.rolled };
-  }
-  if (!has && rollable(key, st)) return { label: "Roll " + st.count + ROLL_WORD[key] + " ▸", act: "roll", disabled: false };
-  const label = nk === "damage" ? "Damage ▸" : rollable(nk, ns) && !nextHas ? "Roll " + ns.count + ROLL_WORD[nk] + " ▸" : STEP_NAME[nk] + " ▸";
-  return { label, act: "next", disabled: !st.rolled };
+export function stepButton(S, key, { has = false, autoHit = false } = {}) {
+  const st = S[key];
+  const rollable = !!st.count && !(key === "save" && st.need >= 7);
+  if (key === "hit" && autoHit && !st.rolled) return { label: "Hits ▸", act: "next", disabled: true };
+  if (!(key === "hit" && autoHit) && !has && rollable) return { label: "Roll " + st.count + ROLL_WORD[key] + " ▸", act: "roll", disabled: false };
+  const n = key === "save" ? st.decided.n : st.toRoll.n + st.decided.n;
+  const word = key === "save" ? "unsaved" : key === "hit" ? (n === 1 ? "hit" : "hits") : n === 1 ? "wound" : "wounds";
+  return { label: n + " " + word + " ▸", act: "next", disabled: !st.rolled };
 }

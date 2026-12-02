@@ -209,7 +209,7 @@ test("AP written as 1 or with a true minus sign is still AP -1", () => {
 test("the app hides hit-roll rules for a weapon that hits automatically, and its next button carries the hits on", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.match(src, /weaponOptions\(\{ melee: !!opts\.melee, autoHit: /);
-  assert.match(src, /E\.stepButton\(c\.steps, key, \{ has, nextHas: .*autoHit: auto \}\)/);
+  assert.match(src, /E\.stepButton\(c\.steps, key, \{ has, autoHit: auto \}\)/);
 });
 
 test("a step with dice to roll and none rolled offers to roll them on its main button", () => {
@@ -219,12 +219,15 @@ test("a step with dice to roll and none rolled offers to roll them on its main b
   const auto = E.attackSteps(base({ autoHit: true, attacks: 6 }));
   assert.deepEqual(E.stepButton(auto, "hit", { autoHit: true }), { label: "6 hits ▸", act: "next", disabled: false });
   assert.deepEqual(E.stepButton(auto, "wound"), { label: "Roll 6 to wound ▸", act: "roll", disabled: false });
-  // Once rolled, the button moves on and rolls the next step.
-  const rolled = E.attackSteps(base({ dice: { hit: [1, 4, 4, 5, 6, 6] } }));
-  assert.deepEqual(E.stepButton(rolled, "hit", { has: true }), { label: "Roll 5 to wound ▸", act: "next", disabled: false });
-  // No save possible: nothing to roll, the button moves on.
+  // Once rolled, the button names what it carries to the next step and moves there without rolling.
+  const rolled = E.attackSteps(base({ dice: { hit: [1, 4, 4, 5, 6, 6], wound: [1, 4, 4, 5, 6] } }));
+  assert.deepEqual(E.stepButton(rolled, "hit", { has: true }), { label: "5 hits ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(rolled, "wound", { has: true }), { label: "4 wounds ▸", act: "next", disabled: false });
+  // No save possible: nothing to roll, the button carries the wounds on as unsaved.
   const noSave = E.attackSteps(base({ saveOn: 7, dice: { hit: [6, 6], wound: [6, 6] } }));
-  assert.deepEqual(E.stepButton(noSave, "save"), { label: "Damage ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(noSave, "save"), { label: "2 unsaved ▸", act: "next", disabled: false });
+  const one = E.attackSteps(base({ dice: { hit: [6], wound: [6], save: [1] } }));
+  assert.deepEqual(E.stepButton(one, "save", { has: true }), { label: "1 unsaved ▸", act: "next", disabled: false });
   // Attack count not known yet: nothing to roll, and the button waits.
   const unknown = E.attackSteps(base({ attacks: null }));
   assert.equal(E.stepButton(unknown, "hit").disabled, true);
@@ -258,4 +261,9 @@ test("the wound line shows Strength and Toughness, each as a sum when rules chan
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.match(src, /st\.charT \? charSum\(st\.charT\)/);
   assert.match(src, /T: c\.steps\.wound\.T \?\? A\.setup\.T/);
+});
+
+test("moving to the next step never rolls its dice: the player rolls them there", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /attackRoll\(A, nk\)/);
 });
