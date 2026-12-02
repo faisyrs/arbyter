@@ -700,6 +700,15 @@ export function attackConditions(ctx = {}) {
     profile, the target's) and stratagems. */
 const SOURCE_OF_KIND = { army: "army", detachment: "detachment", ability: "ability", leader: "ability", damaged: "ability", target: "ability", stratagem: "stratagem" };
 export const ruleSource = (kind) => SOURCE_OF_KIND[kind] || "core";
+/** What snap shooting forbids that this attack does (core rules 15.09, paraphrased: one visible enemy unit within 24"),
+ * as warnings: the app shows them and lets the player go on. distance: inches to the target; targets: how many units
+ * the shooting unit has picked. */
+export function snapShotWarnings({ distance, targets = 1 } = {}) {
+  const out = [];
+  if (distance != null && distance > 24) out.push("Snap shooting: the target must be within 24″ (it is " + Math.round(distance * 10) / 10 + "″ away).");
+  if (targets > 1) out.push("Snap shooting: only one target (this unit has " + targets + ").");
+  return out;
+}
 /* Weapon rules the player can switch on for one attack (a stratagem or an ability may grant them): `likely` are the
    common ones for this kind of attack, `others` the rest the engine can apply, including a critical-wounds rule for each
    of the target's keywords. Each is a condition, off, like those from attackConditions; rules in `have` are left out. */

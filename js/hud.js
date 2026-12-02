@@ -1787,7 +1787,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
 #attackCard .ac-lbl{font:700 10.5px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8fb0c2}
 #attackCard .ac-rules{height:170px;flex:none;overflow-y:auto;border:1px solid #ffffff1a;border-radius:8px;padding:3px}
-#attackCard .ac-groups{border:1px solid #ffffff1a;border-radius:8px;padding:3px 6px;margin:2px 0}#attackCard .ac-gh{display:flex;gap:6px;align-items:center;font:700 11px system-ui;color:#8fb0c2}#attackCard .ac-gh span{flex:1}
+#attackCard .ac-warn{color:#ffd45c;font-size:12px;padding:2px 6px;border:1px solid #ffd45c55;border-radius:6px;margin:2px 0}#attackCard .ac-groups{border:1px solid #ffffff1a;border-radius:8px;padding:3px 6px;margin:2px 0}#attackCard .ac-gh{display:flex;gap:6px;align-items:center;font:700 11px system-ui;color:#8fb0c2}#attackCard .ac-gh span{flex:1}
 #attackCard .ac-grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:2px 0;font-size:12px}#attackCard .ac-gd{display:inline-flex;flex-direction:column;align-items:center;margin:0 2px}#attackCard .ac-gd small{font:700 10px system-ui}#attackCard .ac-gd.miss small{color:#ff8080}#attackCard .ac-gd.hit small{color:#5cff8a}#attackCard .ac-gd.spare{opacity:.5}
 #attackCard .ac-rule{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:7px;margin:2px 0;border:1px solid var(--src);border-left-width:4px}#attackCard .ac-rule.src-core{--src:#8a99a6aa}#attackCard .ac-rule.src-army{--src:#e3b341}#attackCard .ac-rule.src-detachment{--src:#b48cff;border-style:dashed;border-left-style:solid}#attackCard .ac-rule.src-ability{--src:#4fb6e0}#attackCard .ac-rule.src-stratagem{--src:#ff7a59}#attackCard .ac-rule.on{background:#1f3a2c}#attackCard .ac-rule.hint{opacity:.6}
 #attackCard .ac-sw{width:28px;height:15px;border-radius:9px;background:#4a5a64;position:relative;flex:none;border:none;padding:0}#attackCard .ac-sw::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#12202a}
@@ -1971,6 +1971,9 @@ function openAttackCard(A) {
     const after = has && ui.folded;
     if (!after) out.push(el("div", { class: "ac-lbl" }, "Rules for the " + STEP_LABEL[key].toLowerCase() + " roll"), rulesBox(key));
     else out.push(foldedLine(key));
+    // Snap shooting's limits, as warnings: the table doesn't stop the attack.
+    if (key === "hit" && c.eff.snapShot && !A.opts.melee) for (const w of E.snapShotWarnings({ distance: E.unitDistance(A.attacker, A.v), targets: shooter?.id === A.attacker.id ? shooter.targets.length : 1 }))
+      out.push(el("div", { class: "ac-warn" }, "⚠ " + w));
     if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
     out.push(targetLine(c, key, st, after));
     if (key === "save" && st.groups) out.push(groupList(st));

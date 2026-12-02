@@ -346,3 +346,19 @@ test("an army aura that worsens enemy Toughness is offered off, to check the ran
     assert.match(x.when, /range/i, name);
   }
 });
+
+test("snap shooting warns when the target is beyond 24 inches or the unit has more than one target", () => {
+  assert.deepEqual(E.snapShotWarnings({ distance: 18, targets: 1 }), []);
+  const far = E.snapShotWarnings({ distance: 30.46, targets: 1 });
+  assert.equal(far.length, 1);
+  assert.match(far[0], /24″/);
+  assert.match(far[0], /30\.5″/);
+  const two = E.snapShotWarnings({ distance: 10, targets: 2 });
+  assert.equal(two.length, 1);
+  assert.match(two[0], /one target/);
+});
+
+test("the attack card shows the snap shooting warnings on the Hit step", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /E\.snapShotWarnings\(/);
+});
