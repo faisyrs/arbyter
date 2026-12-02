@@ -109,3 +109,19 @@ test("datasheet values on the card open the correction dialog on a long press", 
   assert.match(src, /is_content_editor/);
   assert.match(src, /datasheet_correct/);
 });
+
+test("a correction to the target's first profile changes the attack setup; one to another profile does not", () => {
+  const two = { ...sheet("t"), profiles: [{ name: "Body", T: "4", Sv: "3+", W: "2" }, { name: "Leader", T: "5", Sv: "2+", W: "4" }] };
+  const w = { name: "Gun", A: "2", BS: "3+", S: "5", AP: "-1", D: "1", kw: [] };
+  const T = (fixes) => E.attackSetup(w, E.correctSheets([two], fixes)[0], { models: [] }).T;
+  assert.equal(T([]), 4);
+  assert.equal(T([{ sheet: "t", part: "profiles", name: "Body", key: "T", value: "6" }]), 6);
+  assert.equal(T([{ sheet: "t", part: "profiles", name: "Leader", key: "T", value: "6" }]), 4);
+});
+
+test("the card corrects the profile the attack setup reads, and refreshing keeps a typed ignore-wounds", () => {
+  const src = appSource();
+  assert.match(src, /sh\?\.profiles\?\.\[0\]/, "the target's values are corrected on the first profile, as E.attackSetup reads them");
+  assert.match(src, /typedIgnore = A\.ignoreOn !== A\.setup\.ignoreOn/);
+  assert.match(src, /if \(!typedIgnore\) A\.ignoreOn = setup\.ignoreOn/);
+});

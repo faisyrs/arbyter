@@ -55,9 +55,9 @@ export function refreshAttack(A) {
   const w = (A.opts.melee ? ms?.melee : ms?.ranged)?.find((x) => x.name === A.w.name);
   if (w) A.w = w;
   A.vs = vs;
-  const setup = setupFor(A.w, vs, A.v, A.q), typedDamage = A.damage !== A.setup.damage;
+  const setup = setupFor(A.w, vs, A.v, A.q), typedDamage = A.damage !== A.setup.damage, typedIgnore = A.ignoreOn !== A.setup.ignoreOn;
   A.setup = setup;
-  A.hitOn = setup.bs; A.woundOn = setup.woundOn; A.critWoundOn = setup.critWoundOn; A.saveOn = setup.saveOn; if (!typedDamage) A.damage = setup.damage; A.ignoreOn = setup.ignoreOn;
+  A.hitOn = setup.bs; A.woundOn = setup.woundOn; A.critWoundOn = setup.critWoundOn; A.saveOn = setup.saveOn; if (!typedDamage) A.damage = setup.damage; if (!typedIgnore) A.ignoreOn = setup.ignoreOn; // typed by the player: kept; the other numbers are recomputed (the player's changes to them are in A.set and A.adj)
   if (!A.atkRoll) A.attacks = setup.attacks;
   return A;
 }
@@ -298,7 +298,7 @@ export function openAttackCard(A) {
   const STAT = { S: ["the weapon's Strength", () => A.w.S], T: ["the target's Toughness", () => A.setup.T], N: ["how many models fire this weapon", () => A.setup.instances],
     A: ["the weapon's Attacks per model", () => A.w.A], Sv: ["the target's save", () => A.setup.Sv], Inv: ["the target's invulnerable save", () => A.setup.invuln], AP: ["the weapon's AP", () => A.w.AP] };
   // Where a characteristic shown on the card lives in the datasheets: the weapon's S, A and AP on the firing unit's
-  // datasheet, the target's T, Sv and invulnerable save on its first profile. null for what no datasheet holds (N).
+  // datasheet, the target's T, Sv and invulnerable save on the profile E.attackSetup reads (the sheet's first). null for what no datasheet holds (N).
   const datasheetValue = (key) => {
     const weapon = ["S", "A", "AP"].includes(key), sh = sheetFor(weapon ? A.m : A.v), part = weapon ? (A.opts.melee ? "melee" : "ranged") : "profiles";
     const row = weapon ? A.w : sh?.profiles?.[0];
