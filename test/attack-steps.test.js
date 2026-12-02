@@ -259,7 +259,7 @@ test("the wound step shows the Toughness as a sum when rules change it, and woun
 
 test("the wound line shows Strength and Toughness, each as a sum when rules change it, and the log records both as changed", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
-  assert.match(src, /st\.charT \? charSum\(st\.charT\)/);
+  assert.match(src, /st\.charT \? charSum\(st\.charT, typedStat\("T"\)\)/);
   assert.match(src, /T: c\.steps\.wound\.T \?\? A\.setup\.T/);
 });
 
@@ -366,4 +366,17 @@ test("the Damage value can be typed over on the Damage step, as a number or dice
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.equal((src.match(/"Damage ", typedDamage\(\)/g) || []).length, 2); // both damage views
   assert.match(src, /E\.parseDice\(v\)/);
+});
+
+test("the card shows S and T prominently, each typeable, and the weapon and target names in its title", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /S: A\.statS \?\? A\.w\.S/);
+  assert.match(src, /T: A\.statT \?\? A\.setup\.T/);
+  assert.match(src, /class: "ac-st"/);
+  assert.match(src, /class: "wpn" }, A\.w\.name\), " → ", el\("span", \{ class: "tgt" \}, A\.v\.name\)/);
+});
+
+test("a typed Strength or Toughness sets the wound target", () => {
+  const s = E.attackSteps(base({ weapon: { A: 2, S: 8, AP: 0, D: 1 }, target: { T: 4, Sv: 3 } })).wound;
+  assert.equal(s.need, 2); // the typed numbers reach the engine as the weapon's S and the target's T
 });
