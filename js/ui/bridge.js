@@ -38,6 +38,8 @@ export const groupOf = (...a) => hud.groupOf(...a);
 export const terrain = (...a) => hud.terrain(...a);
 // The attacking unit has finished: it is marked as having shot (or fought) and its targets are cleared.
 export const finishUnit = (...a) => hud.finishUnit(...a);
+// Pick new targets on the board for a unit.
+export const enterTargeting = (...a) => hud.enterTargeting(...a);
 // The HUD's state, as it is now: the rules and stratagem content (null until loaded), the unit firing ({ id, targets }
 // or null) and the replay (null unless one is open).
 export const rules = () => hud.rules();

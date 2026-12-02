@@ -168,8 +168,8 @@ export function openAttack(shooterUnit, m, w, v, q, opts = {}) {
   const A = newAttack(shooterUnit, m, w, v, q, opts);
   return openAttackCard(A);
 }
-// Back from an attack: to the Weapons tab it was fired from (A.from), or else to the unit's shooting or fight sheet.
-export const attackBack = (A) => (A.from ? backToWeapons(A) : A.opts.melee ? openFightCard(A.attacker) : openShootCard(A.attacker));
+// Back from an attack: to the Targets or Shoot tab it was fired from (A.from; the Shoot tab unless `tab` says), or else to the unit's shooting or fight sheet.
+export const attackBack = (A, tab) => (A.from ? backToWeapons(A, tab) : A.opts.melee ? openFightCard(A.attacker) : openShootCard(A.attacker));
 /* ---------- the attack card: one fixed-height card over the bottom of the board ----------
    One step at a time (hit, wound, save, damage, as the engine lists them). Before a step's roll: the rules for that
    step, each with a switch and a description that opens in place; the target as a sum; the dice count; Roll. After
@@ -292,7 +292,8 @@ export function openAttackCard(A) {
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
-    const strip = el("div", { class: "ac-steps" }, A.from ? el("button", { onclick: () => { close(); attackBack(A); } }, "Weapons") : null, S.order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: firstOpen >= 0 && i > firstOpen,
+    const strip = el("div", { class: "ac-steps" }, A.from ? [el("button", { onclick: () => { close(); attackBack(A, "targets"); } }, "Targets"),
+      el("button", { onclick: () => { close(); attackBack(A, "attack"); } }, A.opts.melee ? "Fight" : "Shoot")] : null, S.order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: firstOpen >= 0 && i > firstOpen,
       onclick: () => { ui.step = k; ui.folded = true; draw(); } }, STEP_LABEL[k] || k)));
     box.replaceChildren(head, strip, ...(step === "damage" ? damageParts(c) : stepParts(c, step)));
   };

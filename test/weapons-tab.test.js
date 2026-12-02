@@ -11,7 +11,7 @@ test("targeting opens the card on the Weapons tab, and an attack returns to it",
   assert.match(src, /E\.weaponLabels\(/);
   assert.match(src, /E\.unplaceDestroyed\(/);
   assert.match(src, /function finishTargeting\([\s\S]{0,400}openWeapons\(/);
-  assert.match(src, /attackBack = \(A\) => [\s\S]{0,120}A\.from/);
+  assert.match(src, /attackBack = \(A, tab\) => [\s\S]{0,120}A\.from/);
   assert.match(src, /A\.from = W/);
 });
 
@@ -85,4 +85,25 @@ test("choosing models shows each model's wounds and marks damaged ones", () => {
   const order = bar.slice(bar.indexOf("if (picking.orderPick)"), bar.indexOf("if (picking.alloc)"));
   for (const part of [model, order]) { assert.match(part, /woundsText\(v, m\)/); assert.match(part, /hurtCls\(v, m\)/); }
   assert.match(src, /#pickBar \.list button\.hurt\{/);
+});
+
+test("the Weapons tab is two tabs: Targets to place weapons and Shoot (or Fight) to fire them with one tap", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  const tab = src.slice(src.indexOf("export function weaponsTab("), src.indexOf("function dragLabel("));
+  assert.match(tab, /"Targets"/);
+  assert.doesNotMatch(src, /Move weapons|W\.shooting|Which weapon\?/);
+  assert.doesNotMatch(tab, /btn\(verb, \(\) => \{ W\.pick/);
+  assert.match(tab, /E\.labelGroups\([^)]*split: new Set\(\)/, "the Shoot tab combines a weapon's labels on a target");
+  assert.match(tab, /fire\(W, t, /);
+  assert.match(tab, /verb \+ " ▸"/);
+  assert.match(tab, /"Done ✓"/);
+  assert.match(tab, /"Retarget"[\s\S]{0,40}|enterTargeting\(/);
+  assert.match(src, /enterTargeting\(W\.attacker\)/);
+  const fire = src.slice(src.indexOf("function fire("), src.indexOf("\n}\n", src.indexOf("function fire(")));
+  assert.match(fire, /openAttackCard\(/, "a tap opens the attack");
+  assert.match(src, /function combine\([\s\S]*\.animate\([\s\S]*prefers-reduced-motion|function combine\([\s\S]*prefers-reduced-motion[\s\S]*\.animate\(/);
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /attackBack\(A, "targets"\)/);
+  assert.match(card, /attackBack\(A, "attack"\)/);
+  assert.match(src, /export function backToWeapons\(A, tab = "attack"\)/);
 });

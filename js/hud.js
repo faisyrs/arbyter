@@ -14,7 +14,7 @@ connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sh
   unitById: (id) => unitById(id), unitTitle: (u) => unitTitle(u), visTo: (u, v) => visTo(u, v), factionOf: (u, s) => factionOf(u, s),
   loadRules: () => loadRules(), loadStrats: () => loadStrats(), logDice: (...a) => logDice(...a), cinemaFinale: (...a) => cinemaFinale(...a),
   openShootCard: (u, o) => openShootCard(u, o), openFightCard: (u, o) => openFightCard(u, o),
-  groupOf: (u) => groupOf(u), terrain: () => terrain(), finishUnit: (u, melee) => finishUnit(u, melee),
+  groupOf: (u) => groupOf(u), terrain: () => terrain(), finishUnit: (u, melee) => finishUnit(u, melee), enterTargeting: (u) => enterTargeting(u),
   openSheet: (u, s, tab) => openSheet(u, s, tab), sideColor: () => SIDE_COLOR,
   rules: () => rules, strats: () => strats, shooter: () => shooter, replay: () => replay });
 

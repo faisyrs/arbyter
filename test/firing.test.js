@@ -117,3 +117,9 @@ test("a split label is its own group; fired labels and Precision picks group apa
     [["r1", null, null, false, true], ["r2", null, null, false, true], ["r3", "9", null, true, false], ["r4", "9", null, false, false],
       ["r5", "9", "c:1", false, false], ["r6", null, null, false, false], ["f1", null, null, false, false], ["f2", null, null, false, false]]);
 });
+
+test("the Shoot tab's groups ignore splits but not targets", () => {
+  const ls = ["r1", "r2", "r3", "r4"].map((id) => lbl(id, 1, "Rifle"));
+  const gs = E.labelGroups(ls, { placed: { r1: 9, r2: 9, r3: 8, r4: 9 }, split: new Set() });
+  assert.deepEqual(gs.map((g) => [g.area, g.labels.length]), [["9", 3], ["8", 1]]);
+});
