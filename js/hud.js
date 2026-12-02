@@ -1691,7 +1691,7 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
     attacks: setup.attacks, atkRoll: null, hitOn: setup.bs, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
     hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
-    over: {}, fresh: null };
+    over: {}, stat: {}, fresh: null };
 }
 // The engine's input for this attack: the base numbers, the rules, typed numbers, corrections, and every die rolled
 // or dropped.
@@ -1704,8 +1704,8 @@ function attackInput(A) {
     dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll, ignoreDice: A.ignoreDice }, drop: A.drop, alloc: allocFor(A),
     // The characteristics the rules change: A per model (rolled totals for dice A), S against T, AP against the armour
     // save (not the invulnerable one), and D (with any half-range bonus already in it).
-    weapon: { A: A.w.A, S: A.statS ?? A.w.S, AP: A.w.AP, D: A.damage, instances: A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
-    target: { T: A.statT ?? A.setup.T, Sv: A.setup.Sv, invuln: A.setup.invuln } };
+    weapon: { A: A.stat.A ?? A.w.A, S: A.stat.S ?? A.w.S, AP: A.stat.AP ?? A.w.AP, D: A.damage, instances: A.stat.N ?? A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
+    target: { T: A.stat.T ?? A.setup.T, Sv: A.stat.Sv ?? A.setup.Sv, invuln: A.stat.Inv ?? A.setup.invuln } };
 }
 // The target's allocation groups (core rules 05.03) from the table as it is now, and their order: Auto unless the
 // player set one. undefined when a member has no datasheet or Sv: the card then keeps one save target.
@@ -1750,7 +1750,7 @@ function rollStep(A, key, st, mode) {
 }
 function attackRoll(A, step) {
   const c = attackCalc(A), S = c.steps;
-  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
+  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.stat.N ?? A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
   if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.woundRolls; delete A.over.autoWounds; }
   if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.saveRolls; delete A.over.dev; }
   if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.unsaved; }
@@ -1791,7 +1791,7 @@ const attackBack = (A) => (A.opts.melee ? openFightCard(A.attacker) : openShootC
 document.head.append(el("style", {}, `#attackCard{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;z-index:9;width:min(96%,560px);height:min(560px,calc(100% - 16px));
 display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#12202af7;border:2px solid #3a4c57;color:#e8f1f6;font:14px system-ui;box-shadow:0 10px 40px #000a}
 #attackCard .ac-head{display:flex;align-items:center;gap:6px}#attackCard .ac-title{font:800 15px system-ui;flex:1;min-width:0}#attackCard .ac-title .wpn{font-size:18px}#attackCard .ac-title .tgt{font-size:18px;color:#ffd45c}
-#attackCard .ac-vs{display:flex;align-items:flex-start;gap:10px}#attackCard .ac-vs .col{display:flex;flex-direction:column;min-width:0;flex:1}#attackCard .ac-vs .arr{padding-top:2px;color:#9fb6c3}#attackCard .ac-vs .stat{font:800 18px system-ui;margin-top:2px}#attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
+#attackCard .ac-vs{display:flex;align-items:flex-start;gap:10px}#attackCard .ac-vs .col{display:flex;flex-direction:column;min-width:0;flex:1}#attackCard .ac-vs .arr{padding-top:2px;color:#9fb6c3}#attackCard .ac-vs .stat{font:800 18px system-ui;margin-top:2px}#attackCard .ac-vs .tot{font-size:14px;color:#9fb6c3}#attackCard .ac-box.big,#attackCard input.big{font-size:20px;min-width:1.6em;text-align:center}#attackCard input.big{width:3em}#attackCard .ac-title small{display:block;font-weight:400;color:#9fb6c3;font-size:12px}
 #attackCard .ac-d6{display:flex;align-items:center;gap:4px;border:1px solid #9fd3ff;border-radius:9px;padding:2px 3px;background:#1b2c36}#attackCard .ac-d6 button{border:none;background:none;color:#fff;font-weight:800;padding:2px 6px}
 #attackCard .ac-d6 .r{min-width:24px;height:24px;border-radius:5px;background:#ffd45c;color:#111;font:800 14px system-ui;display:grid;place-items:center}#attackCard .ac-d6 .r:empty{background:#2b3d48}
 #attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
@@ -1862,11 +1862,11 @@ function openAttackCard(A) {
   const close = () => box.remove();
   const draw = () => {
     const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
-    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled), ws = S.wound;
+    const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled), [left, right] = statsFor(step, S);
     const head = el("div", { class: "ac-head" },
       el("div", { class: "ac-title" }, el("small", {}, A.m.name + " · " + (A.setup.attacksExpr && A.attacks == null ? A.setup.attacksExpr + " attacks" : c.nAtk + " attacks")),
-        el("div", { class: "ac-vs" }, el("div", { class: "col" }, el("span", { class: "wpn" }, A.w.name), sPart(ws)), el("span", { class: "arr" }, "→"),
-          el("div", { class: "col" }, el("span", { class: "tgt" }, A.v.name), tPart(ws)))),
+        el("div", { class: "ac-vs" }, el("div", { class: "col" }, el("span", { class: "wpn" }, A.w.name), left), el("span", { class: "arr" }, "→"),
+          el("div", { class: "col" }, el("span", { class: "tgt" }, A.v.name), right))),
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
@@ -1925,13 +1925,23 @@ function openAttackCard(A) {
     };
     return b;
   };
-  // The weapon's Strength or the target's Toughness, typed over (empty restores the profile's), as a big box.
+  // A characteristic typed over the profile (empty restores it), as a big box: the weapon's S, A, AP and how many
+  // models fire it (N); the target's T, Sv and invulnerable save (Inv). Numbers only: a dice A stays as rolled.
+  const STAT = { S: ["the weapon's Strength", () => A.w.S], T: ["the target's Toughness", () => A.setup.T], N: ["how many models fire this weapon", () => A.setup.instances],
+    A: ["the weapon's Attacks per model", () => A.w.A], Sv: ["the target's save", () => A.setup.Sv], Inv: ["the target's invulnerable save", () => A.setup.invuln], AP: ["the weapon's AP", () => A.w.AP] };
   const typedStat = (key) => {
-    const own = key === "S" ? A.w.S : A.setup.T, cur = (key === "S" ? A.statS : A.statT) ?? own ?? "?";
-    const b = el("span", { class: "ac-box big", title: "Tap to type " + (key === "S" ? "the weapon's Strength" : "the target's Toughness") + " (empty restores " + (own ?? "it") + ")" }, cur);
+    const [what, ownOf] = STAT[key], own = ownOf(), cur = A.stat[key] ?? own;
+    const show = (v) => (v == null || v === "" ? "–" : (key === "Sv" || key === "Inv") && /^\d+$/.test(String(v)) ? v + "+" : String(v));
+    const b = el("span", { class: "ac-box big", title: "Tap to type " + what + " (empty restores " + show(own) + ")" }, show(cur));
     b.onclick = () => {
-      const i = el("input", { type: "number", min: 1, max: 30, value: String(cur).replace(/\D/g, ""), class: "big" });
-      i.onchange = () => { const v = i.value === "" ? null : Math.max(1, Number(i.value)); if (key === "S") A.statS = v ?? undefined; else A.statT = v ?? undefined; draw(); };
+      const i = el("input", { type: "text", inputmode: "numeric", value: String(cur ?? "").replace(/\+$/, ""), class: "big" });
+      i.onchange = () => {
+        const t = i.value.trim().replace("−", "-"), n = parseInt(t, 10);
+        if (!t) delete A.stat[key];
+        else if (!Number.isFinite(n)) return toast("Type a number.");
+        else A.stat[key] = key === "AP" ? -Math.abs(n) : Math.max(key === "Sv" || key === "Inv" ? 2 : 1, n);
+        draw();
+      };
       b.replaceWith(i); i.focus();
     };
     return b;
@@ -1939,12 +1949,27 @@ function openAttackCard(A) {
   // Under the weapon its Strength, under the target its Toughness: each typeable, each a sum when rules change it.
   const sPart = (st) => el("div", { class: "stat" }, st.char ? charSum(st.char, typedStat("S")) : ["S ", typedStat("S")]);
   const tPart = (st) => el("div", { class: "stat" }, st.charT ? charSum(st.charT, typedStat("T")) : ["T ", typedStat("T")]);
+  // What sits under the weapon (left) and the target (right) on each tab: Hit — the models firing the weapon | A each
+  // and the total; Wound and Damage — S | T; Save — Sv and invulnerable save (by group when the unit has groups) | AP.
+  const statsFor = (step, S) => {
+    if (step === "hit") {
+      const h = S.hit, n = A.stat.N ?? A.setup.instances, total = A.setup.rules?.autoHit ? h.toRoll.n : h.count;
+      const known = !(A.setup.attacksExpr && A.attacks == null && A.over.attacks == null && A.stat.A == null);
+      return [el("div", { class: "stat" }, typedStat("N"), n === 1 ? " model" : " models"),
+        el("div", { class: "stat" }, h.char ? charSum(h.char, typedStat("A")) : ["A ", typedStat("A")], el("span", { class: "tot" }, " · " + (known ? total : "?") + " attacks"))];
+    }
+    if (step === "save") {
+      const sv = S.save;
+      return [el("div", { class: "stat" }, sv.groups ? "Sv by group" : ["Sv ", typedStat("Sv"), " / Inv ", typedStat("Inv")]),
+        el("div", { class: "stat" }, sv.char ? charSum(sv.char, typedStat("AP")) : ["AP ", typedStat("AP")])];
+    }
+    return [sPart(S.wound), tPart(S.wound)];
+  };
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? "Wound on"
       : st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number change every group's armour save
-      : st.invuln ? "InSv " + A.setup.invuln + "+ (ignores AP)"
-      : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
+      : st.invuln ? "Save on (invulnerable, ignores AP)" : "Save on"; // Sv, Inv and AP are in the title
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
     if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically" + (st.rolled ? " · " + st.toRoll.n + " hits" : ""));
     const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";
@@ -2019,7 +2044,7 @@ function openAttackCard(A) {
     if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
     out.push(targetLine(c, key, st, after));
     if (key === "save" && st.groups) out.push(groupList(st));
-    const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
+    const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null && A.stat.A == null;
     if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
     if (!(key === "hit" && A.setup.rules?.autoHit)) {
