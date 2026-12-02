@@ -7,6 +7,7 @@ import { openRule, openCorrection, openWeapon } from "./popups.js";
 import { headCounts } from "./counts.js";
 import { picking, setPicking, pickBar, endPick, startModelPick, startOrderPick } from "./pickers.js";
 import { backToWeapons } from "./weapons.js";
+import { diceArea, animated } from "./dice.js";
 
 /* ---------- attack sequence: Fire → hit → wound → save → damage → ignored wounds; every number can be edited ---------- */
 export function diceRow(rolls, okFn, { critFn, onEdit, fresh } = {}) {
@@ -105,18 +106,21 @@ export function attackCalc(A) {
     hitNeed: sh.need, woundNeed: sw.need ?? 4, saveNeed: ss.need };
 }
 const d6s = (n) => E.rollDice(n);
-// Roll a step; re-rolls in force are made straight away (the first roll is kept to show what changed). A step that
-// already has dice and is short of the count keeps them and rolls only the rest.
+/* Roll a step; re-rolls in force are made straight away (the first roll is kept to show what changed). A step that
+   already has dice and has dice still to roll (a die sent back, now null, or fewer dice than its count) keeps the
+   rolled ones and rolls only the rest: a die sent back is rolled in its own place as a re-roll (its first value stays,
+   for the log), and is not re-rolled again by a rule. Otherwise every die is rolled afresh. */
 export function rollStep(A, key, st, mode) {
-  const more = Array.isArray(A[key]) && A[key].length && st.short > 0;
-  const d = more ? A[key].slice() : [], start = d.length;
-  d.push(...d6s(more ? st.short : st.count));
-  const first = more ? (A[key + "First"] || A[key]).concat(d.slice(start)) : d.slice();
+  const old = Array.isArray(A[key]) ? A[key] : [], fill = old.length > 0 && (st.short > 0 || old.includes(null));
+  const d = fill ? old.slice() : [], first = fill ? (A[key + "First"] || old).slice() : [];
+  const back = (fill && A.reroll?.[key]) || new Set(), fresh = [], again = [];
+  d.forEach((x, i) => { if (x == null) { d[i] = d6s(1)[0]; if (back.has(i)) again.push(i); else { first[i] = d[i]; fresh.push(i); } } });
+  for (const x of d6s(fill ? st.short : st.count)) { fresh.push(d.length); d.push(x); first.push(x); }
   const good = (x) => x !== 1 && ((st.critOn != null && x >= st.critOn) || (st.need != null && x >= st.need));
-  const re = mode && st.rerollAllowed ? d.map((x, i) => i).filter((i) => i >= start && (mode === "ones" ? d[i] === 1 : !good(d[i]))) : [];
+  const re = mode && st.rerollAllowed ? fresh.filter((i) => (mode === "ones" ? d[i] === 1 : !good(d[i]))) : [];
   for (const i of re) d[i] = d6s(1)[0];
-  A[key] = d; A[key + "First"] = first; A[key + "Re"] = (more ? A[key + "Re"] || [] : []).concat(re);
-  if (!more) delete A.drop[key];
+  A[key] = d; A[key + "First"] = first; A[key + "Re"] = [...(fill ? A[key + "Re"] || [] : []), ...again, ...re];
+  if (!fill) { delete A.drop[key]; if (A.reroll) delete A.reroll[key]; }
 }
 export function attackRoll(A, step) {
   const c = attackCalc(A), S = c.steps;
@@ -365,12 +369,11 @@ export function openAttackCard(A) {
     return el("div", { class: "ac-line" }, plain("S", st.char), el("span", { class: "ac-src" }, "vs"), plain("T", st.charT), "→ " + (st.base == null ? "?" : st.base + "+"));
   };
   // The final target after the rules switched on, with the caps the rules set; the crit number only when it isn't 6.
-  const resultLine = (c, key, st, after) => {
+  const resultLine = (c, key, st) => {
     if (key === "hit" && A.setup.rules?.autoHit) return null;
     return el("div", { class: "ac-line" }, "= " + (st.need == null ? "?" : st.need + "+"),
       st.fixed ? el("span", { class: "ac-src" }, key === "hit" && c.eff.snapShot ? "(snap shooting: 6s only)" : "(fixed)") : st.capped ? el("span", { class: "ac-src", title: "Modifiers to the roll count at most +1 or −1 in total" }, "(max ±1)") : null,
-      st.critOn != null && st.critOn !== 6 ? el("span", { class: "ac-src" }, "crit on " + st.critOn + "+") : null,
-      after ? diceTools(key, st) : null);
+      st.critOn != null && st.critOn !== 6 ? el("span", { class: "ac-src" }, "crit on " + st.critOn + "+") : null);
   };
   const tapOne = (key, i, v) => {
     if (A.ui.pickDrop === key) {
@@ -434,25 +437,30 @@ export function openAttackCard(A) {
     if (key === "hit" && c.eff.snapShot && !A.opts.melee) for (const w of E.snapShotWarnings({ distance: E.unitDistance(A.attacker, A.v), targets: shooter()?.id === A.attacker.id ? shooter().targets.length : 1 }))
       out.push(el("div", { class: "ac-warn" }, "⚠ " + w));
     if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
-    out.push(key === "save" ? targetLine(c, key, st, after) : resultLine(c, key, st, after));
+    out.push(key === "save" ? targetLine(c, key, st, after) : resultLine(c, key, st));
     if (key === "save" && st.groups) out.push(groupList(st));
     const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
     if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
-    if (!(key === "hit" && A.setup.rules?.autoHit)) {
+    // A weapon with a dice number of attacks rolls them first.
+    if (key === "hit" && !A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
+      el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
+    // The Save tab: the dice count with − / +, the dice in rows and the counters. The Hit and Wound tabs: the d6 area.
+    if (key === "save") {
       const ov = COUNT_OVER[key];
       out.push(el("div", { class: "ac-line" }, "Dice", btn("−", () => { A.over[ov] = Math.max(0, st.count - 1); draw(); }), el("b", {}, st.count), btn("+", () => { A.over[ov] = st.count + 1; draw(); }),
-        needAtk ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")
-          : key === "save" && st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")
+        st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")
           : has ? el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
             st.short ? "Roll " + st.short + " more" : "Roll again") : null));
-    }
-    out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? (key === "save" && st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
+      out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? (st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
+    } else if (key === "hit" && A.setup.rules?.autoHit) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "No hit roll: every attack hits.")));
+    else out.push(el("div", { class: "ac-zone" }, diceArea(A, key, st, { draw, box, onTap: (i, v) => tapDie(A, key, i, v, draw) }),
+      st.critRules.length ? el("div", { class: "ac-crits" }, "Crits: ", st.critRules.flatMap((n, k) => [k ? " · " : "", el("u", { onclick: () => openRule(n.split(":")[0]) }, n.split(" — ")[0])])) : null));
     const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1];
     const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
     const go = () => { ui.step = nk; ui.folded = true; ui.more = false; draw(); }; // the next step's dice are rolled there
     const b = E.stepButton(c.steps, key, { has, autoHit: auto });
-    const roll = () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); };
+    const roll = () => animated(box, () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); });
     out.push(el("button", { class: "ac-next", disabled: b.disabled, onclick: b.act === "roll" ? roll : go }, b.label));
     return out;
   };

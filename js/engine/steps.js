@@ -13,29 +13,35 @@ import { resolveSaves } from "./allocation.js";
  * a: { attacks, autoHit, bs, woundOn, critWoundOn, saveOn (7 = none), damage, ignoreOn, conds,
  *      set: {hit, wound, save, critHit, critWound}, adj: {hit, wound, save}, over: {attacks, autoWounds, woundRolls,
  *      dev, saveRolls, unsaved}, dice: {hit, wound, save, damage, ignore}, drop: {hit, wound, save},
+ *      (a null in the hit, wound or save dice is a die not rolled yet: it takes a place in the count, is never surplus,
+ *      and the step waits for it)
  *      weapon?: {A, S, AP, D, instances, bonus, rolledA?: number[]}, target?: {T, Sv, invuln} }
  * With `weapon`, the attack count, wound target, save target and damage come from the weapon's characteristics as
  * the rules switched on change them (each step's `char` shows the sum); without it, attacks, woundOn, saveOn and
  * damage are taken as given.
- * Each step: { count, need, fixed, parts, capped, critOn, rerollAllowed, rolled, short, dropped, suggested, rows,
+ * Each step: { count, need, fixed, parts, capped, critOn, rerollAllowed, rolled, short, unrolled, dropped, suggested, rows,
  *              extra, critRules, decided: {key, n}, toRoll: {key, n} }. */
 const clamp = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 
-/** The dice a step keeps: all it has, less those dropped. */
+/** The dice a step keeps: all it has, less those dropped. A null is a die not rolled yet: it takes its place in the
+    count (`unrolled`, by index) but is never dropped and has no result. */
 function keep(dice, count, drop) {
-  const all = Array.isArray(dice) ? dice : [];
+  const all = Array.isArray(dice) ? dice : [], rolledAt = (i) => all[i] != null;
   let dropped = [], suggested = false;
-  if (Array.isArray(drop)) dropped = drop.filter((i) => i >= 0 && i < all.length);
+  if (Array.isArray(drop)) dropped = drop.filter((i) => i >= 0 && i < all.length && rolledAt(i));
   const left = all.length - dropped.length;
-  if (left > count) { // the surplus, most in the roller's favour first, from the dice not already dropped
+  if (left > count) { // the surplus, most in the roller's favour first, from the rolled dice not already dropped
     suggested = true;
     const picked = new Set(dropped);
-    dropped = [...dropped, ...all.map((d, i) => [d, i]).filter(([, i]) => !picked.has(i)).sort((x, y) => y[0] - x[0] || y[1] - x[1]).slice(0, left - count).map((x) => x[1])].sort((x, y) => x - y);
+    dropped = [...dropped, ...all.map((d, i) => [d, i]).filter(([, i]) => rolledAt(i) && !picked.has(i)).sort((x, y) => y[0] - x[0] || y[1] - x[1]).slice(0, left - count).map((x) => x[1])].sort((x, y) => x - y);
   }
-  const gone = new Set(dropped), idx = all.map((_, i) => i).filter((i) => !gone.has(i));
-  return { all, idx, kept: idx.map((i) => all[i]), dropped, suggested, short: Math.max(0, count - idx.length) };
+  const gone = new Set(dropped), unrolled = all.map((_, i) => i).filter((i) => !rolledAt(i));
+  const idx = all.map((_, i) => i).filter((i) => rolledAt(i) && !gone.has(i));
+  return { all, idx, kept: idx.map((i) => all[i]), dropped, suggested, unrolled, short: Math.max(0, count - idx.length - unrolled.length) };
 }
+/** Every place in the count has a rolled die. */
+const complete = (k) => k.short === 0 && k.unrolled.length === 0;
 /** Sorts kept dice into miss / hit / crit by their original index. */
 function sortRows(k, ok, critOn) {
   const rows = { miss: [], hit: [], crit: [] };
@@ -56,7 +62,7 @@ function charSum(key, base, changes, limit) {
   const n = key === "AP" ? penOf(base) : charNum(base);
   return { key, base: n ?? String(base), parts: changes.map((c) => ({ label: c.label, op: c.op, v: c.v })), value: n == null ? null : modifyCharacteristic(n, changes, limit) };
 }
-const blank = (k) => ({ rows: { miss: [], hit: [], crit: [] }, dropped: k?.dropped || [], suggested: !!k?.suggested, short: k?.short || 0 });
+const blank = (k) => ({ rows: { miss: [], hit: [], crit: [] }, dropped: k?.dropped || [], suggested: !!k?.suggested, short: k?.short || 0, unrolled: k?.unrolled?.length || 0 });
 
 export function attackSteps(a = {}) {
   // A switched-on rule that denies cover cancels the cover condition.
@@ -103,7 +109,7 @@ export function attackSteps(a = {}) {
     if (hit.count > 0 && k.kept.length && hit.need != null) {
       const r = hitStep(k.kept, { hitOn: hit.need, mod: 0, critOn: hit.critOn ?? 7, critExtraHits: forced.critExtraHits, critAutoWound: !!forced.critAutoWound });
       hit.rows = sortRows(k, r.ok, hit.critOn);
-      if (k.short === 0) { Object.assign(hit, { rolled: true, extra: r.extra }); autoWounds = r.autoWounds; woundRolls = r.toWound; }
+      if (complete(k)) { Object.assign(hit, { rolled: true, extra: r.extra }); autoWounds = r.autoWounds; woundRolls = r.toWound; }
     }
     hit.critRules = labelsWith(snap ? conds.filter((c) => c.force) : conds, ["critExtraHits", "critAutoWound", "critHit"]);
   }
@@ -129,7 +135,7 @@ export function attackSteps(a = {}) {
   else if (kw.kept.length && wound.need != null) {
     const r = woundStep(kw.kept, { woundOn: wound.need, mod: 0, critOn: wound.critOn, critMortals: eff.critMortals });
     wound.rows = sortRows(kw, r.ok, wound.critOn);
-    if (kw.short === 0) { wound.rolled = true; dev = r.critMortals; wounds = r.wounds; }
+    if (complete(kw)) { wound.rolled = true; dev = r.critMortals; wounds = r.wounds; }
   }
   wound.decided = { key: "unsaved", n: over.dev ?? dev };
   wound.toRoll = { key: "saveRolls", n: over.saveRolls ?? (wound.rolled ? wounds + hit.decided.n : 0) };
@@ -162,7 +168,7 @@ export function attackSteps(a = {}) {
   const rArgs = grouped && { groups: al.groups, order: al.order || [], precision: al.precision ?? null, prefer: al.prefer || [], saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
     saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dLimit: lim.D, dev: wound.decided.n,
     damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] };
-  const res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : ks.short === 0) ? resolveSaves(rArgs) : null;
+  const res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : complete(ks)) ? resolveSaves(rArgs) : null;
   if (grouped) { // each group's save target, known before any die is rolled
     const probe = res || resolveSaves({ ...rArgs, saves: [], dev: 0 });
     save.groups = probe.order.map((id) => al.groups.find((g) => g.id === id)).map((g) => ({ ...g, need: probe.needs[g.id] }));
@@ -182,7 +188,7 @@ export function attackSteps(a = {}) {
   else if (ks.kept.length) {
     const r = saveStep(ks.kept, { saveOn: save.need, mod: 0 });
     save.rows = sortRows(ks, r.ok, null);
-    if (ks.short === 0) { save.rolled = true; failed = r.failed; }
+    if (complete(ks)) { save.rolled = true; failed = r.failed; }
   }
   save.decided = { key: "unsaved", n: over.unsaved ?? (save.rolled ? failed + wound.decided.n : 0) };
   save.toRoll = { key: "damageRolls", n: diceFixed(w ? w.D : a.damage) != null ? 0 : save.decided.n };
@@ -215,17 +221,29 @@ export function attackSteps(a = {}) {
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };
 }
 
-/** The main button under a step of the attack card. A step with dice to roll and none rolled rolls them ("roll");
- * once rolled it names what it carries to the next step ("5 hits", "4 wounds", "2 unsaved") and moves there without
- * rolling ("next"), so the button always acts on the step in view. A weapon that hits automatically has no hit roll:
- * its hit step carries the hits on. `has`: dice are already rolled for this step. */
+/** The main button under a step of the attack card. A step with dice still to roll (none rolled yet, a die sent back,
+ * or more dice than it has) rolls them ("roll"); once every die is rolled it names what it carries to the next step,
+ * automatic results included ("3 wound rolls + 1 auto-wound", "2 saves + 1 mortal", "2 unsaved"), and moves there
+ * without rolling ("next"), so the button always acts on the step in view. A weapon that hits automatically has no hit
+ * roll: its hit step carries its wound rolls on. `has`: dice are already rolled for this step. */
 const ROLL_WORD = { hit: " to hit", wound: " to wound", save: " saves" };
+const CARRY = { hit: [["wound roll", "wound rolls"], ["auto-wound", "auto-wounds"]], wound: [["save", "saves"], ["mortal", "mortals"]] };
 export function stepButton(S, key, { has = false, autoHit = false } = {}) {
   const st = S[key];
   const rollable = !!st.count && !(key === "save" && st.need >= 7);
-  if (key === "hit" && autoHit && !st.rolled) return { label: "Hits ▸", act: "next", disabled: true };
-  if (!(key === "hit" && autoHit) && !has && rollable) return { label: "Roll " + st.count + ROLL_WORD[key] + " ▸", act: "roll", disabled: false };
-  const n = key === "save" ? st.decided.n : st.toRoll.n + st.decided.n;
-  const word = key === "save" ? "unsaved" : key === "hit" ? (n === 1 ? "hit" : "hits") : n === 1 ? "wound" : "wounds";
-  return { label: n + " " + word + " ▸", act: "next", disabled: !st.rolled };
+  const toRoll = has ? (st.short || 0) + (st.unrolled || 0) : st.count;
+  if (key === "hit" && autoHit && !st.rolled) return { label: "Wound rolls ▸", act: "next", disabled: true };
+  if (!(key === "hit" && autoHit) && rollable && toRoll > 0) return { label: "Roll " + toRoll + ROLL_WORD[key] + " ▸", act: "roll", disabled: false };
+  if (key === "save") return { label: st.decided.n + " unsaved ▸", act: "next", disabled: !st.rolled };
+  const word = (n, [one, many]) => n + " " + (n === 1 ? one : many);
+  const [rolls, auto] = CARRY[key], parts = [st.toRoll.n ? word(st.toRoll.n, rolls) : null, st.decided.n ? word(st.decided.n, auto) : null].filter(Boolean);
+  return { label: (parts.join(" + ") || word(0, rolls)) + " ▸", act: "next", disabled: !st.rolled };
+}
+
+/** Whether a rolled die may go back to be rolled again: each die once (a rule's re-roll counts), and never where the
+ * step allows no re-rolls (snap shooting). `rerolled`: the indexes already re-rolled. */
+export function canSendBack({ rerolled, index, rerollAllowed }) {
+  if (!rerollAllowed) return { ok: false, reason: "No re-rolls here: snap shooting allows none." };
+  if (rerolled?.has(index)) return { ok: false, reason: "That die has already been re-rolled." };
+  return { ok: true, reason: null };
 }

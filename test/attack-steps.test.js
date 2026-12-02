@@ -218,12 +218,12 @@ test("a step with dice to roll and none rolled offers to roll them on its main b
   assert.deepEqual(E.stepButton(s, "hit"), { label: "Roll 6 to hit ▸", act: "roll", disabled: false });
   // A weapon that hits automatically: the hit step carries the hits on, and the wound step then rolls them.
   const auto = E.attackSteps(base({ autoHit: true, attacks: 6 }));
-  assert.deepEqual(E.stepButton(auto, "hit", { autoHit: true }), { label: "6 hits ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(auto, "hit", { autoHit: true }), { label: "6 wound rolls ▸", act: "next", disabled: false });
   assert.deepEqual(E.stepButton(auto, "wound"), { label: "Roll 6 to wound ▸", act: "roll", disabled: false });
   // Once rolled, the button names what it carries to the next step and moves there without rolling.
   const rolled = E.attackSteps(base({ dice: { hit: [1, 4, 4, 5, 6, 6], wound: [1, 4, 4, 5, 6] } }));
-  assert.deepEqual(E.stepButton(rolled, "hit", { has: true }), { label: "5 hits ▸", act: "next", disabled: false });
-  assert.deepEqual(E.stepButton(rolled, "wound", { has: true }), { label: "4 wounds ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(rolled, "hit", { has: true }), { label: "5 wound rolls ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(rolled, "wound", { has: true }), { label: "4 saves ▸", act: "next", disabled: false });
   // No save possible: nothing to roll, the button carries the wounds on as unsaved.
   const noSave = E.attackSteps(base({ saveOn: 7, dice: { hit: [6, 6], wound: [6, 6] } }));
   assert.deepEqual(E.stepButton(noSave, "save"), { label: "2 unsaved ▸", act: "next", disabled: false });
@@ -436,4 +436,74 @@ test("in melee the generic modifiers and the rule rows speak of WS, not BS", () 
   assert.match(src, /E\.genericModifiers\(key, \{ melee: !!A\.opts\.melee \}\)/);
   assert.match(src, /const ruleFx = \(c, skill = "BS"\)/);
   assert.doesNotMatch(src, /player's changes to them are in A\.set and A\.adj/, "the stale comment is gone");
+});
+
+/* ---------- the d6 dice area on the Hit and Wound tabs ---------- */
+test("an unrolled die counts toward the step's dice but not its results", () => {
+  const s = E.attackSteps(base({ attacks: 3, dice: { hit: [6, null, 2] } }));
+  assert.deepEqual([s.hit.unrolled, s.hit.short, s.hit.dropped], [1, 0, []], "the null fills a place in the count");
+  assert.deepEqual(s.hit.rows, { miss: [2], hit: [], crit: [0] }, "only rolled dice are sorted");
+  assert.equal(s.hit.rolled, false, "the step waits for its unrolled die");
+  assert.deepEqual([s.hit.toRoll.n, s.wound.count], [0, 0], "nothing carries on until it is rolled");
+  // More places than dice: the step is short as well; an unrolled die is never taken as surplus.
+  const short = E.attackSteps(base({ attacks: 4, dice: { hit: [6, null] } })).hit;
+  assert.deepEqual([short.unrolled, short.short], [1, 2]);
+  const over = E.attackSteps(base({ attacks: 2, dice: { hit: [6, null, 3] } })).hit;
+  assert.deepEqual([over.unrolled, over.dropped], [1, [0]]);
+  // Once every die is rolled the step counts as before.
+  const done = E.attackSteps(base({ attacks: 3, dice: { hit: [6, 5, 2] } })).hit;
+  assert.deepEqual([done.unrolled, done.rolled, done.toRoll.n], [0, true, 2]);
+  // On the wound step too.
+  const w = E.attackSteps(base({ dice: { hit: [6, 6], wound: [null, 5] } })).wound;
+  assert.deepEqual([w.unrolled, w.rolled, w.rows.hit], [1, false, [1]]);
+  // The main button rolls the unrolled dice, even once some are rolled.
+  assert.deepEqual(E.stepButton(E.attackSteps(base({ attacks: 3, dice: { hit: [6, null, 2] } })), "hit", { has: true }), { label: "Roll 1 to hit ▸", act: "roll", disabled: false });
+  assert.deepEqual(E.stepButton(E.attackSteps(base({ attacks: 4, dice: { hit: [6, null] } })), "hit", { has: true }).label, "Roll 3 to hit ▸");
+});
+test("the next button carries automatic wounds and mortal wounds", () => {
+  const s = E.attackSteps(base({ conds: [on("y", { critAutoWound: true }), on("m", { critMortals: true })], dice: { hit: [4, 4, 4, 6], wound: [2, 6, 4] } }));
+  assert.deepEqual(E.stepButton(s, "hit", { has: true }), { label: "3 wound rolls + 1 auto-wound ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(s, "wound", { has: true }), { label: "2 saves + 1 mortal ▸", act: "next", disabled: false });
+  const one = E.attackSteps(base({ dice: { hit: [1, 4], wound: [4] } }));
+  assert.equal(E.stepButton(one, "hit", { has: true }).label, "1 wound roll ▸");
+  assert.equal(E.stepButton(one, "wound", { has: true }).label, "1 save ▸");
+  const many = E.attackSteps(base({ conds: [on("y", { critAutoWound: true })], dice: { hit: [4, 6, 6], wound: [4] } }));
+  assert.equal(E.stepButton(many, "hit", { has: true }).label, "1 wound roll + 2 auto-wounds ▸");
+  assert.equal(E.stepButton(many, "wound", { has: true }).label, "3 saves ▸", "auto-wounds join the saves");
+  const mortals = E.attackSteps(base({ conds: [on("m", { critMortals: true })], dice: { hit: [4, 4, 4], wound: [6, 6, 6] } }));
+  assert.equal(E.stepButton(mortals, "wound", { has: true }).label, "3 mortals ▸");
+});
+test("a die can be sent back once, and never under snap shooting", () => {
+  assert.deepEqual(E.canSendBack({ rerolled: new Set(), index: 2, rerollAllowed: true }), { ok: true, reason: null });
+  const twice = E.canSendBack({ rerolled: new Set([2]), index: 2, rerollAllowed: true });
+  assert.equal(twice.ok, false);
+  assert.match(twice.reason, /already been re-rolled/);
+  assert.equal(E.canSendBack({ rerolled: new Set([2]), index: 1, rerollAllowed: true }).ok, true, "another die still can");
+  // Snap shooting allows no hit re-rolls: the engine's step says so and the die is refused with a note.
+  const snapStep = E.attackSteps(base({ conds: [on("snap", { snapShot: true })], dice: { hit: [1, 6] } })).hit;
+  const snapped = E.canSendBack({ rerolled: new Set(), index: 0, rerollAllowed: snapStep.rerollAllowed });
+  assert.equal(snapped.ok, false);
+  assert.match(snapped.reason, /snap shooting/);
+});
+test("the Hit and Wound tabs show the d6 area: no counters, no Re-roll dice… or Drop dice…, no − / + count", () => {
+  const src = appSource();
+  const from = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const parts = from("const stepParts = ", "const groupedDamage = ");
+  assert.ok(parts.length > 500, "the step's parts are found");
+  // The counters, the dice count's − / + and the dice rows stay on the Save tab only.
+  const save = from('if (key === "save") {', '} else if (key === "hit" && A.setup.rules?.autoHit)');
+  assert.ok(save.length > 100, "the Save tab's controls are found");
+  const rest = parts.replace(save, "");
+  assert.doesNotMatch(rest, /tally\(|rowsFor\(|btn\("[−+]"|rerollHint\(/);
+  assert.match(rest, /diceArea\(A, key, st,/);
+  assert.doesNotMatch(from("const resultLine = ", "const tapOne = "), /diceTools/, "no Re-roll dice… or Drop dice… on Hit and Wound");
+  // The dice area: d6s with a [+], a tap removes one; dragging or holding a die sends it back when the engine allows.
+  assert.match(src, /E\.canSendBack\(\{ rerolled, index: i, rerollAllowed: st\.rerollAllowed \}\)/);
+  assert.match(src, /holdable\(n, back\)/);
+  assert.match(src, /draggable\(n, zone, back\)/);
+  assert.match(src, /A\.reroll\[key\] \?\?= new Set\(\)/);
+  // A roll fills the d6s in place: a die sent back keeps its first value and is logged as a re-roll.
+  assert.match(src, /if \(x == null\) \{ d\[i\] = d6s\(1\)\[0\]; if \(back\.has\(i\)\) again\.push\(i\)/);
+  // The roll is drawn before it is animated, so skipping the animation loses nothing.
+  assert.match(src, /animated\(box, \(\) => \{ attackRoll\(A, key\);[^}]*draw\(\); \}\)/);
 });
