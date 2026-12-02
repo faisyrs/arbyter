@@ -66,3 +66,36 @@ test("a destroyed target's labels go back to No target", () => {
   t2.locationState = "destroyed";
   assert.equal(E.unplaceDestroyed(out, labels, [t, t2])[labels[1].id], null);
 });
+
+// A leader attached to a bodyguard is one target unit: reach to any of its members counts.
+const members = (map) => (t) => map[t.id] || [t];
+
+test("a model engaged only with the attached leader may fight the unit", () => {
+  const guard = foe(5, 30, 10), leader = foe(6, 11.2, 10); // the leader stands next to model 1 only
+  const labels = E.weaponLabels({ group: [shooter()], targets: [guard], melee: true, ctx, sheetOf, membersOf: members({ 5: [guard, leader] }) });
+  const blades = labels.filter((l) => l.weapon === "Blade");
+  assert.equal(blades.find((l) => l.mid === 1).reach[5].ok, true);
+  assert.equal(E.weaponLabels({ group: [shooter()], targets: [guard], melee: true, ctx, sheetOf }).find((l) => l.weapon === "Blade").reach[5].ok, false);
+});
+
+test("a model that sees only the attached leader may shoot the unit", () => {
+  // A wall hides the bodyguard (beyond x 24); the leader stands in the open.
+  const wall = E.terrainContext([], [{ kind: "solid", polygon: [[22, 0], [23, 0], [23, 60], [22, 60]] }]);
+  const guard = foe(5, 30, 10), leader = foe(6, 14, 20);
+  const labels = E.weaponLabels({ group: [shooter()], targets: [guard], melee: false, ctx: wall, sheetOf, membersOf: members({ 5: [guard, leader] }) });
+  const r = labels.find((l) => l.weapon === "Mortar").reach[5];
+  assert.equal(r.ok, true);
+  assert.equal(r.half, true); // the leader is within half of 24"
+  assert.equal(E.weaponLabels({ group: [shooter()], targets: [guard], melee: false, ctx: wall, sheetOf }).find((l) => l.weapon === "Mortar").reach[5].ok, false);
+});
+
+test("a target unit is destroyed only when none of its members has a model left", () => {
+  const guard = foe(5, 20, 10), leader = foe(6, 22, 10);
+  const of = members({ 5: [guard, leader] });
+  const labels = E.weaponLabels({ group: [shooter()], targets: [guard], melee: false, ctx, sheetOf, membersOf: of });
+  const placed = { [labels[0].id]: 5 };
+  guard.models = [];
+  assert.equal(E.unplaceDestroyed(placed, labels, [guard], of)[labels[0].id], 5);
+  leader.locationState = "destroyed";
+  assert.equal(E.unplaceDestroyed(placed, labels, [guard], of)[labels[0].id], null);
+});

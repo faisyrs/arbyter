@@ -3,8 +3,8 @@
 // the labels it fired ticked.
 import * as E from "../engine.js";
 import { el, btn, toast } from "../ui/dom.js";
-import { units, gs, sheetFor, membersOf, groupOf, terrain, openShootCard, openFightCard, finishUnit } from "../ui/bridge.js";
-import { newAttack, openAttackCard, attackCalc, attackRoll } from "./card.js";
+import { units, gs, sheetFor, membersOf, groupOf, terrain, logDice, openShootCard, openFightCard, finishUnit } from "../ui/bridge.js";
+import { newAttack, openAttackCard, attackCalc } from "./card.js";
 
 document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
 #attackCard .wa{border:1px dashed #9fb6c366;border-radius:10px;padding:6px;min-height:40px}#attackCard .wa.tgt{border-style:solid;border-color:#ffd45c88}#attackCard .wa.chr{margin:6px 0 0 14px;border-color:#ff9f6b88}
@@ -19,13 +19,15 @@ let current = null; // the Weapons tab last opened: reopening it for the same un
 const turnKey = () => { const t = gs().turn || {}; return [t.round, t.active, t.phase].join("|"); };
 const liveUnit = (u) => units().find((x) => x.id === u.id) || u;
 const kindOf = (l) => l.unit.id + "|" + l.weapon;
+// A target is its whole unit: every member on the table (a leader and its bodyguard).
+const membersOn = (t) => membersOf(t).filter((v) => E.isOnTable(v));
 
 /** Open the Weapons tab for a unit and its targets (melee: the enemies it is engaged with). The labels are worked out
     again on every open (the table may have changed); placements and ticks carry over for the same unit and phase. */
 export function weaponsFor(attacker, targets, melee = false) {
-  const labels = E.weaponLabels({ group: groupOf(attacker), targets, melee, ctx: terrain(), sheetOf: sheetFor });
+  const labels = E.weaponLabels({ group: groupOf(attacker), targets, melee, ctx: terrain(), sheetOf: sheetFor, membersOf: membersOn });
   const same = current && current.attacker.id === attacker.id && current.melee === melee && current.turn === turnKey();
-  const W = same ? current : { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), rolled: {} };
+  const W = same ? current : { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), rolled: {}, pending: new Map(), opened: new Set() };
   const ids = new Set(targets.map((t) => String(t.id))), have = new Set(labels.map((l) => l.id));
   for (const id of Object.keys(W.placed)) if (!have.has(id) || (W.placed[id] != null && !ids.has(String(W.placed[id])))) { delete W.placed[id]; delete W.precise[id]; }
   Object.assign(W, { attacker, targets, labels, shooting: false, pick: null, profiles: new Map() });
@@ -60,21 +62,31 @@ function kindsOn(W, t) {
   return [...out.values()];
 }
 
-/** Fire one kind at a target: the attack from the engine's count of its labels, any dice for the number of attacks
-    rolled once per label, then "N attacks ▸" opens it on the Hit tab. */
+/** Fire one kind at a target: the attack from the engine's count of its labels, then "N attacks ▸" opens it on the Hit
+    tab. Dice for the number of attacks are rolled once per label and logged; a label keeps its roll (wherever it is
+    moved) until its attack is applied, and firing the same labels again reopens the attack not yet applied. */
 function fire(W, t, kind) {
+  const key = t.id + "|" + kind.key, ids = kind.labels.map((l) => l.id);
+  const P = W.pending.get(key);
+  if (P && P.fired.length === ids.length && ids.every((id) => P.fired.includes(id))) { W.pick = { target: t.id, kind: kind.key, A: P }; return W.draw(); }
   const w = profileOf(W, kind.labels[0]);
   if (!w) return toast("No profile for " + kind.weapon + " on the datasheet.");
   const q = E.fireQuery(kind.labels, W.placed, t.id, kind.weapon);
   const A = newAttack(W.attacker, liveUnit(kind.unit), w, t, q, W.melee ? { melee: true } : {});
   A.from = W;
-  A.fired = kind.labels.map((l) => l.id);
+  A.fired = ids;
+  A.pendingKey = key;
   if (kind.precision) A.alloc = { order: null, auto: true, precision: kind.precision };
-  if (A.setup.attacksExpr) {
-    attackRoll(A, "attacks");
-    A.fresh = null;
-    kind.labels.forEach((l, i) => (W.rolled[l.id] = A.atkTotals[i]));
+  const expr = A.setup.attacksExpr;
+  if (expr) {
+    const fresh = [];
+    for (const l of kind.labels) if (!W.rolled[l.id]) { const r = E.rollExpr(expr); W.rolled[l.id] = { total: r.total, dice: r.dice }; fresh.push(...r.dice); }
+    if (fresh.length) logDice(fresh); // the dice as rolled (a D3 is already 1 to 3)
+    const rs = kind.labels.map((l) => W.rolled[l.id]);
+    A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total);
+    A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0);
   }
+  W.pending.set(key, A);
   W.pick = { target: t.id, kind: kind.key, A };
   W.draw();
 }
@@ -83,9 +95,14 @@ function fire(W, t, kind) {
     No target. */
 export function backToWeapons(A) {
   const W = A.from;
-  if (A.applied) { for (const id of A.fired || []) W.done.add(id); W.pick = null; }
-  const live = W.targets.map((t) => { const v = liveUnit(t); return { ...v, models: (v.models || []).filter((m) => !m.slain) }; });
-  W.placed = E.unplaceDestroyed(W.placed, W.labels, live);
+  if (A.applied) { for (const id of A.fired || []) W.done.add(id); W.pending.delete(A.pendingKey); W.pick = null; }
+  // Slain models are only marked until the activation ends: a member counts as gone once none of its models lives.
+  const alive = (v) => ({ ...v, models: (v.models || []).filter((m) => !m.slain) });
+  const before = { ...W.placed };
+  W.placed = E.unplaceDestroyed(W.placed, W.labels, W.targets.map(liveUnit), (t) => membersOn(t).map(alive));
+  // Labels back from a destroyed target: a roll whose attack was never opened is dropped; one that was opened is kept.
+  for (const id of Object.keys(before)) if (before[id] != null && W.placed[id] == null && !W.opened.has(id)) delete W.rolled[id];
+  for (const [k, P] of W.pending) if (P.fired.some((id) => W.placed[id] == null)) W.pending.delete(k);
   for (const id of Object.keys(W.precise)) if (W.placed[id] == null) delete W.precise[id];
   if (W.pick && (!W.pick.A || W.placed[W.pick.A.fired?.[0]] == null)) W.pick = null;
   return weaponsTab(W);
@@ -103,7 +120,7 @@ export function weaponsTab(W) {
     const order = new Map(); W.labels.forEach((l) => order.has(kindOf(l)) || order.set(kindOf(l), order.size));
     const sorted = [...W.labels].sort((a, b) => order.get(kindOf(a)) - order.get(kindOf(b)));
     const label = (l) => {
-      const done = W.done.has(l.id), a = String(l.attacks).replace(/D/g, "d"), r = W.rolled[l.id];
+      const done = W.done.has(l.id), a = String(l.attacks).replace(/D/g, "d"), r = W.rolled[l.id]?.total;
       const n = el("span", { class: "wl" + (done ? " done" : ""), "data-id": l.id, title: l.unit.name + " · model " + l.mid + (done ? " · fired" : "") }, (done ? "✓ " : "") + l.weapon, el("b", {}, r != null ? a + "=" + r : a));
       if (!done) n.addEventListener("pointerdown", (e) => dragLabel(W, e, l));
       return n;
@@ -122,7 +139,7 @@ export function weaponsTab(W) {
         const row = el("div", { class: "wa-pick" });
         if (pick.A) {
           const c = attackCalc(pick.A), dice = pick.A.atkTotals?.length ? " (" + pick.A.atkTotals.join(" + ") + ")" : "";
-          row.append(el("span", {}, pick.A.w.name + dice), el("button", { class: "ac-next", onclick: () => openAttackCard(pick.A) }, c.nAtk + " attacks ▸"));
+          row.append(el("span", {}, pick.A.w.name + dice), el("button", { class: "ac-next", onclick: () => { for (const id of pick.A.fired) W.opened.add(id); openAttackCard(pick.A); } }, c.nAtk + " attacks ▸"));
         } else {
           const name = (k) => k.weapon + " ×" + k.labels.length + (k.precision ? " → " + (chars.find((g) => g.id === k.precision)?.label || "character") : "") + (new Set(kinds.map((x) => x.unit.id)).size > 1 ? " (" + k.unit.name + ")" : "");
           row.append(el("span", { class: "muted" }, "Which weapon?"), ...kinds.map((k) => btn(name(k), () => fire(W, t, k))));
@@ -191,11 +208,11 @@ function drop(W, moving, a) {
   if (!a) return;
   const tid = a.dataset.area, gid = a.dataset.char || null, refused = [];
   for (const l of moving) {
-    if (tid === "none") { W.placed[l.id] = null; delete W.precise[l.id]; delete W.rolled[l.id]; continue; }
+    if (tid === "none") { W.placed[l.id] = null; delete W.precise[l.id]; continue; }
     const t = W.targets.find((x) => String(x.id) === tid), r = t && l.reach[t.id];
     if (!r?.ok) { refused.push(r?.reason || "can't reach that target"); continue; }
     if (gid && !hasPrecision(W, l)) { refused.push("no Precision: it can't pick out a character"); continue; }
-    W.placed[l.id] = t.id; delete W.rolled[l.id];
+    W.placed[l.id] = t.id;
     if (gid) W.precise[l.id] = gid; else delete W.precise[l.id];
   }
   if (refused.length) {
