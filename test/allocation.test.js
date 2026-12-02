@@ -166,3 +166,11 @@ test("a wounded model still takes the damage first, whatever the preference", ()
   const r = E.resolveSaves({ ...base05(), groups: [g], order: ["A"], saves: [1, 2], pen: 0, prefer: [{ unit: "A", mid: 3 }] });
   assert.deepEqual(r.hits.map((h) => h.mid), [2, 3]);
 });
+
+test("with no save possible, every wound still goes through the allocation groups", () => {
+  const s = E.attackSteps({ attacks: 2, autoHit: false, bs: 2, woundOn: 2, critWoundOn: 6, saveOn: 7, damage: "1", ignoreOn: null, conds: [], set: {}, adj: {}, over: {},
+    dice: { hit: [6, 6], wound: [6, 6] }, drop: {}, alloc: { groups: [grp("A", 3, 1, 6)], order: ["A"], precision: null, prefer: [] },
+    weapon: { A: 2, S: 4, AP: -4, D: 1, instances: 1 }, target: { T: 4, Sv: 6, invuln: null } });
+  assert.ok(s.save.resolution, "resolved against the groups");
+  assert.deepEqual([s.save.resolution.slain.length, s.damage.hits.length], [2, 2]);
+});

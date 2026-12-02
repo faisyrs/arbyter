@@ -114,7 +114,7 @@ test("the number of attacks has its own step before Hit, where the attack dice a
   assert.match(card, /\["attacks", \.\.\.S\.order\]/, "it comes before the engine's steps");
   assert.match(card, /step: "attacks"/, "a new attack opens on it");
   assert.match(card, /plusOthers\(A, key, draw\)/);
-  assert.match(card, /key === "attacks" \|\| key === "hit" \|\| key === "wound" \? plusOthers/);
+  assert.match(card, /key === "attacks" \|\| key === "hit" \|\| key === "wound" \|\| key === "damage" \? plusOthers/);
   assert.match(card, /" attacks ▸"/);
   assert.doesNotMatch(card, /"Roll attacks \(" \+ A\.setup\.attacksExpr/, "the Hit tab no longer rolls them");
   const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");

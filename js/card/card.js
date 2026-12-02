@@ -326,7 +326,7 @@ export function openAttackCard(A) {
     }
     if (!cs.length) rows.push(el("div", { class: "ac-src", style: "padding:6px" }, "No rules found for this step."));
     rows.push(el("div", { class: "ac-more" }, rest > 0 ? btn("More… (" + rest + ")", () => { ui.more = true; draw(); }) : ui.more && cs.length > 5 ? btn("Fewer", () => { ui.more = false; draw(); }) : null,
-      key === "attacks" || key === "hit" || key === "wound" ? plusOthers(A, key, draw) : null));
+      key === "attacks" || key === "hit" || key === "wound" || key === "damage" ? plusOthers(A, key, draw) : null));
     return el("div", { class: "ac-rules" }, rows);
   };
   const foldedLine = (key) => {
@@ -469,7 +469,7 @@ export function openAttackCard(A) {
   const groupedDamage = (c) => {
     const d = c.steps.damage, res = c.steps.save.resolution, gs = c.steps.save.groups, out = [], fixed = E.diceFixed(A.damage) != null;
     const num = Object.fromEntries(gs.map((g, i) => [g.id, i + 1])), slain = res.slain.length;
-    if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
+    out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
     out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per injury",
       !fixed && A.dmg?.length ? el("button", { class: "ac-roll", onclick: () => { A.dmg = null; A.ignoreDice = null; draw(); } }, "Roll again") : null));
     if (A.ignoreOn) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreDice = null; })));
@@ -479,7 +479,7 @@ export function openAttackCard(A) {
     const who = (x) => { const v = unitById(x.unit), m = v?.models.find((mm) => mm.mid === x.mid); return (v?.name || "") + " " + (v && m ? E.modelLabel(v, m) : ""); };
     const line = (x, what) => el("div", { class: "ac-bk " + (x.lost ? "miss" : "hit") }, el("span", { class: "n" }, what + " · group " + num[x.group]),
       x.waiting ? el("span", { class: "ac-src" }, "waits for its damage roll") : el("span", {}, who(x) + " takes " + x.lost + (x.ignored ? " (" + x.ignored + " ignored)" : "") + (res.slain.some((y) => y.unit === x.unit && y.mid === x.mid) && x.lost ? " → slain" : "")));
-    const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, "Save " + x.die)), ...res.mortal.map((x) => line(x, "Mortal"))];
+    const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, c.steps.save.sorted ? "Save " + x.die : "No save")), ...res.mortal.map((x) => line(x, "Mortal"))];
     out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through.")),
       summary(c.failed + c.devN, d.dealt, slain, A.ignoreOn ? d.ignored : null));
     if (d.hits.length) out.push(el("div", { class: "ac-line" }, el("span", { class: "ac-src" }, A.alloc?.prefer?.length ? "Models chosen by the target player" : "First models of each group take it"),
@@ -494,7 +494,7 @@ export function openAttackCard(A) {
   const damageParts = (c) => {
     if (c.steps.save.resolution) return groupedDamage(c);
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
-    if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
+    out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
     out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per injury", d.count ? el("span", { class: "ac-src" }, "· " + d.count + (d.count === 1 ? " injury" : " injuries") + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
       !fixed && d.count ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "damage"); draw(); } }, A.dmg ? "Roll again" : "Roll damage") : null));
     if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),

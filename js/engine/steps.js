@@ -172,9 +172,13 @@ export function attackSteps(a = {}) {
   const rArgs = grouped && { groups: al.groups, order: al.order || [], precision: al.precision ?? null, prefer: al.prefer || [], saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
     saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dLimit: lim.D, dev: wound.decided.n,
     damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] };
-  const res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : complete(ks)) ? resolveSaves(rArgs) : null;
+  let res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : complete(ks)) ? resolveSaves(rArgs) : null;
+  let noSave = false;
   if (grouped) { // each group's save target, known before any die is rolled
     const probe = res || resolveSaves({ ...rArgs, saves: [], dev: 0 });
+    // No group can save (AP beyond every Sv, no invulnerable save): every wound fails, still allocated group by group.
+    noSave = probe.order.every((id) => probe.needs[id] >= 7 && (al.groups.find((g) => g.id === id)?.invuln ?? 7) >= 7);
+    if (noSave && !res && over.unsaved == null && (wound.rolled || over.saveRolls != null)) res = resolveSaves({ ...rArgs, saves: Array(save.count).fill(1) });
     save.groups = probe.order.map((id) => al.groups.find((g) => g.id === id)).map((g) => ({ ...g, need: probe.needs[g.id] }));
     // The step's number is the best target any group has, so a group that can save (a character's invulnerable
     // save behind a bodyguard with none) still gets its dice; each die is then judged against its own group.
@@ -183,8 +187,9 @@ export function attackSteps(a = {}) {
   if (res) {
     save.resolution = res;
     const at = (rw) => ks.idx[rw.index];
-    save.sorted = res.rows.map((x) => ({ ...x, at: at(x) })); // lowest first, each with its place in the roll
-    save.rows = { miss: res.rows.filter((x) => x.saved === false).map(at), hit: res.rows.filter((x) => x.saved).map(at), crit: [], spare: res.rows.filter((x) => x.group == null).map(at) };
+    if (noSave) save.count = 0; // nothing to roll: the wounds went through unsaved
+    save.sorted = noSave ? null : res.rows.map((x) => ({ ...x, at: at(x) })); // lowest first, each with its place in the roll
+    save.rows = noSave ? { miss: [], hit: [], crit: [], spare: [] } : { miss: res.rows.filter((x) => x.saved === false).map(at), hit: res.rows.filter((x) => x.saved).map(at), crit: [], spare: res.rows.filter((x) => x.group == null).map(at) };
     save.rolled = true;
   }
   if (res) failed = res.unsaved - wound.decided.n;

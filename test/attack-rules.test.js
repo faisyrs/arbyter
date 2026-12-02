@@ -411,3 +411,8 @@ test("a target's \"-1 to their Damage characteristic\" changes the attacker's Da
   const r = c.find((x) => x.source === "Hard");
   assert.deepEqual([r.on, r.step, r.effect.chars?.D], [true, "damage", [{ op: "sub", v: 1 }]]);
 });
+
+test("the Damage step offers +1 D and −1 D as generic modifiers", () => {
+  assert.deepEqual(E.genericModifiers("damage").map((g) => [g.id, g.label, g.effect]), [
+    ["gen:d+1", "+1 D", { chars: { D: [{ op: "add", v: 1 }] } }], ["gen:d-1", "−1 D", { chars: { D: [{ op: "sub", v: 1 }] } }]]);
+});

@@ -1055,7 +1055,8 @@ var GENERIC = {
     ["gen:t-1", "\u22121 T", charStep("T", "sub")],
     ["gen:wound+1", "+1 to wound", { wound: 1 }],
     ["gen:wound-1", "\u22121 to wound", { wound: -1 }]
-  ]
+  ],
+  damage: [["gen:d+1", "+1 D", charStep("D", "add")], ["gen:d-1", "\u22121 D", charStep("D", "sub")]]
 };
 
 // js/engine/state.js

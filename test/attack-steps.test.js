@@ -574,3 +574,10 @@ test("the Damage tab sums up injuries, damage and casualties in one line outside
   assert.match(card, /n === 1 \? "1 injury" : n \+ " injuries"/);
   assert.match(card, /d\.count && !c\.split \? "Roll the damage first"/, "the greyed button says what it waits for");
 });
+
+test("the Damage tab always has its rules box with + others", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.doesNotMatch(card, /if \(A\.conds\.some\(\(x\) => onStep\(x, "damage"\)\)\)/, "shown even with no damage rule");
+  assert.match(card, /key === "attacks" \|\| key === "hit" \|\| key === "wound" \|\| key === "damage" \? plusOthers/);
+  assert.match(card, /c\.steps\.save\.sorted \? "Save " \+ x\.die : "No save"/, "a wound no save could stop says so");
+});

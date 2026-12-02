@@ -744,7 +744,8 @@ const GENERIC = {
   attacks: [["gen:a+1", "+1 A", charStep("A", "add")], ["gen:a-1", "−1 A", charStep("A", "sub")], ["gen:atk+1", "+1 attack", { extraAttacks: 1 }], ["gen:atk-1", "−1 attack", { extraAttacks: -1 }]],
   hit: [["gen:bs+1", "+1 BS", { hitOn: -1 }], ["gen:bs-1", "−1 BS", { hitOn: 1 }], ["gen:hit+1", "+1 to hit", { hit: 1 }], ["gen:hit-1", "−1 to hit", { hit: -1 }]],
   wound: [["gen:s+1", "+1 S", charStep("S", "add")], ["gen:s-1", "−1 S", charStep("S", "sub")], ["gen:t+1", "+1 T", charStep("T", "add")], ["gen:t-1", "−1 T", charStep("T", "sub")],
-    ["gen:wound+1", "+1 to wound", { wound: 1 }], ["gen:wound-1", "−1 to wound", { wound: -1 }]] };
+    ["gen:wound+1", "+1 to wound", { wound: 1 }], ["gen:wound-1", "−1 to wound", { wound: -1 }]],
+  damage: [["gen:d+1", "+1 D", charStep("D", "add")], ["gen:d-1", "−1 D", charStep("D", "sub")]] };
 // In melee the hit roll uses WS, so the skill modifiers say WS.
 export const genericModifiers = (step, { melee = false } = {}) => (GENERIC[step] || []).map(([id, label, effect]) => ({ id, label: melee ? label.replace(/\bBS\b/, "WS") : label, effect: structuredClone(effect) }));
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
