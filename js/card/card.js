@@ -206,8 +206,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .crit{background:#3a3214;border:1px solid #ffd45c}#attackCard .crit .die{background:#ffd45c;color:#111}#attackCard .die.extra{background:#1f5a3a;color:#fff;box-shadow:inset 0 0 0 2px #ffd45c;cursor:default}
 #attackCard .drop .die{opacity:.5;text-decoration:line-through}#attackCard .die.re{outline:2px solid #9fd3ff}#attackCard .die.pick{outline:2px dashed #ffd45c}
 #attackCard .ac-crits{font:700 12px system-ui;color:#ffd45c}#attackCard .ac-crits u{text-decoration:underline dotted;cursor:pointer}
-#attackCard .ac-tally{display:flex;gap:8px;border-top:1px solid #ffffff1a;padding-top:6px}#attackCard .ac-t{flex:1;display:flex;flex-direction:column;align-items:center;background:#1b2c36;border-radius:8px;padding:4px}
-#attackCard .ac-t .adj{display:flex;align-items:center;gap:6px}#attackCard .ac-t b{font:800 22px system-ui;color:#5cff8a}#attackCard .ac-t span{font:700 12px system-ui}#attackCard .ac-t button{padding:0 8px}
+#attackCard .ac-sum{font:600 14px system-ui;justify-content:center}
 #attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
 #attackCard.ro .ac-body .die,#attackCard.ro .ac-body .ac-bk,#attackCard.ro .ac-body .ac-sw,#attackCard.ro .ac-body .val{pointer-events:none}#attackCard .ac-ro{font:700 12px system-ui;color:#ffd45c;padding:3px 8px;border:1px solid #ffd45c55;border-radius:6px}
 #attackCard .ac-undo{border:1px solid #9fd3ff;background:#1b2c36;color:#fff;border-radius:9px;font:800 18px system-ui;padding:0 9px;height:32px}#attackCard .ac-undo:disabled{opacity:.35}
@@ -481,8 +480,8 @@ export function openAttackCard(A) {
     const line = (x, what) => el("div", { class: "ac-bk " + (x.lost ? "miss" : "hit") }, el("span", { class: "n" }, what + " · group " + num[x.group]),
       x.waiting ? el("span", { class: "ac-src" }, "waits for its damage roll") : el("span", {}, who(x) + " takes " + x.lost + (x.ignored ? " (" + x.ignored + " ignored)" : "") + (res.slain.some((y) => y.unit === x.unit && y.mid === x.mid) && x.lost ? " → slain" : "")));
     const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, "Save " + x.die)), ...res.mortal.map((x) => line(x, "Mortal"))];
-    out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through."),
-      el("div", { class: "ac-tally" }, tallyBox(c.failed + c.devN, "Injuries"), tallyBox(d.dealt, "Damage dealt"), tallyBox(slain, "Casualties"), A.ignoreOn ? tallyBox(d.ignored, "Ignored") : null)));
+    out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through.")),
+      summary(c.failed + c.devN, d.dealt, slain, A.ignoreOn ? d.ignored : null));
     if (d.hits.length) out.push(el("div", { class: "ac-line" }, el("span", { class: "ac-src" }, A.alloc?.prefer?.length ? "Models chosen by the target player" : "First models of each group take it"),
       btn("Choose models ▸", () => { close(); startModelPick(A); }, { title: "Show the board and tap which of a group's models take the damage, in order (a wounded model always goes first)" })));
     out.push(el("button", { class: "ac-next", disabled: !!p, onclick: () => { close(); applyHits(A); } },
@@ -490,7 +489,8 @@ export function openAttackCard(A) {
     return out;
   };
   // An injury is a hit that got through (a failed save or a mortal wound); a casualty is a model reduced to 0 wounds.
-  const tallyBox = (n, label) => el("div", { class: "ac-t" }, el("b", {}, n), el("span", {}, label));
+  const summary = (n, dealt, slain, ignored) => el("div", { class: "ac-line ac-sum" }, el("b", {}, n === 1 ? "1 injury" : n + " injuries"), " · ", el("b", {}, dealt + " damage"),
+    slain != null ? [" · ", el("b", {}, slain === 1 ? "1 casualty" : slain + " casualties")] : null, ignored ? el("span", { class: "ac-src" }, " (" + ignored + " ignored)") : null);
   const damageParts = (c) => {
     if (c.steps.save.resolution) return groupedDamage(c);
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
@@ -500,10 +500,10 @@ export function openAttackCard(A) {
     if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "ignoreOn"); draw(); } }, A.ignoreRoll ? "Roll again" : "Roll ignore-wounds")));
     const rows = (c.split ? [...c.split.saves, ...c.split.dev] : []).map((n, k) => el("div", { class: "ac-bk hit" }, el("span", { class: "n" }, "Wound " + (k + 1)), el("div", { class: "dice" }, el("span", { class: "die" }, n))));
-    out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, d.count ? "Roll the damage." : "Nothing got through."),
-      el("div", { class: "ac-tally" }, tallyBox(d.count || 0, "Injuries"), tallyBox(c.total + c.mortal, "Damage dealt"), A.ignoreOn ? tallyBox(d.ignored, "Ignored") : null)));
+    out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, d.count ? "Roll the damage." : "Nothing got through.")),
+      summary(d.count || 0, c.total + c.mortal, null, A.ignoreOn ? d.ignored : null));
     out.push(el("button", { class: "ac-next", disabled: !!d.count && !c.split, onclick: () => { close(); allocateAttack(A); } },
-      !c.total && !c.mortal ? "Log the attack (no damage) ▸" : "Choose who takes " + c.total + (c.mortal ? " + " + c.mortal + " mortal" : "") + " ▸"));
+      d.count && !c.split ? "Roll the damage first" : !c.total && !c.mortal ? "Log the attack (no damage) ▸" : "Choose who takes " + c.total + (c.mortal ? " + " + c.mortal + " mortal" : "") + " ▸"));
     return out;
   };
   draw();

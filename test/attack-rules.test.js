@@ -402,3 +402,12 @@ test("changes to the number of attacks belong to the Attacks step", () => {
   assert.equal(E.conditionEffects([{ on: true, effect: { extraAttacks: 2 } }, { on: true, effect: { extraAttacks: 4 } }, { on: false, effect: { extraAttacks: 9 } }]).extraAttacks, 6);
   assert.deepEqual(E.genericModifiers("attacks").map((g) => g.id), ["gen:a+1", "gen:a-1", "gen:atk+1", "gen:atk-1"]);
 });
+
+test("a target's \"-1 to their Damage characteristic\" changes the attacker's Damage, switched on", () => {
+  const t = "Attacks that target this unit get -1 to their Damage characteristic.";
+  assert.deepEqual(E.ruleAttackEffect(t, "target").chars, { D: [{ op: "sub", v: 1 }] });
+  assert.deepEqual(E.ruleAttackEffect("Its weapons get +1 to their Strength characteristic.").chars, { S: [{ op: "add", v: 1 }] });
+  const c = E.attackConditions({ weapon: { name: "W", D: "D6" }, attacker: {}, target: {}, targetSheet: { abilities: [{ name: "Hard", summary: t }] } });
+  const r = c.find((x) => x.source === "Hard");
+  assert.deepEqual([r.on, r.step, r.effect.chars?.D], [true, "damage", [{ op: "sub", v: 1 }]]);
+});

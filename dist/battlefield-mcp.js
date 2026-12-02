@@ -879,6 +879,7 @@ var CHAR_NAME = "(Attacks|Strength|Toughness|Armour Penetration|AP|Damage)";
 var ADD_RE = new RegExp("\\badd (\\d+) to the " + CHAR_NAME + " characteristic", "gi");
 var SUB_RE = new RegExp("\\bsubtract (\\d+) from the " + CHAR_NAME + " characteristic", "gi");
 var AP_BY_RE = /\b(improve|worsen) the (?:Armour Penetration|AP)\b[^.]*? by (\d+)/gi;
+var TO_RE = new RegExp("(?:^|[\\s(])([+\\-\u2212\u2013])\\s?(\\d+) to (?:their|its|the|that|those|this) (?:weapons?'?s? )?" + CHAR_NAME + " characteristic", "gi");
 function charChanges(t, keys = ["A", "S", "AP", "D"]) {
   const out = {};
   const push = (k, c) => {
@@ -887,12 +888,13 @@ function charChanges(t, keys = ["A", "S", "AP", "D"]) {
   for (const m of String(t).matchAll(CHAR_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
   for (const m of String(t).matchAll(ADD_RE)) push(CHAR_KEY[m[2].toLowerCase()], { op: "add", v: Number(m[1]) });
   for (const m of String(t).matchAll(SUB_RE)) push(CHAR_KEY[m[2].toLowerCase()], { op: "sub", v: Number(m[1]) });
+  for (const m of String(t).matchAll(TO_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
   for (const m of String(t).matchAll(AP_BY_RE)) push("AP", { op: /^improve$/i.test(m[1]) ? "add" : "sub", v: Number(m[2]) });
   if (HALVE_RE.test(t)) push("D", { op: "div", v: 2 });
   return Object.keys(out).length ? out : null;
 }
 var AGAINST_RE = /\b(?:against (?:it|this|that)|allocated to (?:it|this|that)|(?:that )?targets? (?:it|this unit|this model))\b/i;
-var withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(ADD_RE, " ").replace(SUB_RE, " ").replace(AP_BY_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
+var withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(ADD_RE, " ").replace(SUB_RE, " ").replace(TO_RE, " ").replace(AP_BY_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
 function ruleAttackEffect(text, side) {
   const t = String(text || ""), e = {};
   if (side === "target") {

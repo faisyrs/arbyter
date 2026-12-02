@@ -526,8 +526,8 @@ test("the Damage tab counts injuries, damage and casualties", () => {
   const src = appSource();
   assert.match(src, / per injury"/);
   assert.doesNotMatch(src, /per unsaved wound/);
-  assert.match(src, /"Injuries"/);
-  assert.match(src, /"Casualties"/);
+  assert.match(src, /" injuries"/);
+  assert.match(src, /" casualties"/);
   assert.doesNotMatch(src, /el\("span", \{\}, "Slain"\)/);
   assert.match(src, / casualties ▸"/);
 });
@@ -564,4 +564,13 @@ test("the Save tab rolls with the same dice area as Hit and Wound", () => {
   assert.doesNotMatch(parts, /"Dice", btn\("−"/, "no − / + dice counter");
   assert.match(parts, /diceArea\(A, key, st, \{ draw, box \}\)/);
   assert.match(parts, /key === "save" && st\.sorted && st\.groups\.length > 1 \? sortedRows\(st\)/, "several groups: which group each die reached");
+});
+
+test("the Damage tab sums up injuries, damage and casualties in one line outside the scrolling list", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  const dmg = card.slice(card.indexOf("const groupedDamage = "), card.indexOf("/* Applying an attack"));
+  assert.doesNotMatch(dmg, /ac-tally/);
+  assert.match(dmg, /const summary = \(/);
+  assert.match(card, /n === 1 \? "1 injury" : n \+ " injuries"/);
+  assert.match(card, /d\.count && !c\.split \? "Roll the damage first"/, "the greyed button says what it waits for");
 });

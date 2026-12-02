@@ -530,6 +530,8 @@ const CHAR_NAME = "(Attacks|Strength|Toughness|Armour Penetration|AP|Damage)";
 const ADD_RE = new RegExp("\\badd (\\d+) to the " + CHAR_NAME + " characteristic", "gi");
 const SUB_RE = new RegExp("\\bsubtract (\\d+) from the " + CHAR_NAME + " characteristic", "gi");
 const AP_BY_RE = /\b(improve|worsen) the (?:Armour Penetration|AP)\b[^.]*? by (\d+)/gi;
+// "get -1 to their Damage characteristic", "+1 to its Strength characteristic".
+const TO_RE = new RegExp("(?:^|[\\s(])([+\\-\u2212\u2013])\\s?(\\d+) to (?:their|its|the|that|those|this) (?:weapons?'?s? )?" + CHAR_NAME + " characteristic", "gi");
 /** The characteristic changes a text gives: { A?, S?, AP?, D?: [{op, v}] }, or null for none. */
 function charChanges(t, keys = ["A", "S", "AP", "D"]) {
   const out = {};
@@ -537,6 +539,7 @@ function charChanges(t, keys = ["A", "S", "AP", "D"]) {
   for (const m of String(t).matchAll(CHAR_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
   for (const m of String(t).matchAll(ADD_RE)) push(CHAR_KEY[m[2].toLowerCase()], { op: "add", v: Number(m[1]) });
   for (const m of String(t).matchAll(SUB_RE)) push(CHAR_KEY[m[2].toLowerCase()], { op: "sub", v: Number(m[1]) });
+  for (const m of String(t).matchAll(TO_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
   for (const m of String(t).matchAll(AP_BY_RE)) push("AP", { op: /^improve$/i.test(m[1]) ? "add" : "sub", v: Number(m[2]) });
   if (HALVE_RE.test(t)) push("D", { op: "div", v: 2 });
   return Object.keys(out).length ? out : null;
@@ -545,7 +548,7 @@ function charChanges(t, keys = ["A", "S", "AP", "D"]) {
  * Damage changes are for the attacker's weapon, not the unit's own. */
 const AGAINST_RE = /\b(?:against (?:it|this|that)|allocated to (?:it|this|that)|(?:that )?targets? (?:it|this unit|this model))\b/i;
 /** Rule text with its characteristic changes taken out, so "+1 Strength" isn't read as a Strength condition. */
-const withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(ADD_RE, " ").replace(SUB_RE, " ").replace(AP_BY_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
+const withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(ADD_RE, " ").replace(SUB_RE, " ").replace(TO_RE, " ").replace(AP_BY_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
 /** What a rule does to an attack, read from its text: {hit, wound, rerollHit, rerollWound, critExtraHits, critAutoWound, critMortals, critHit, chars}. */
 export function ruleAttackEffect(text, side) {
   const t = String(text || ""), e = {};
