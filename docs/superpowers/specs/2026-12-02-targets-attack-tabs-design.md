@@ -30,6 +30,14 @@ seen, not engaged, a character area without Precision, or a second profile of th
 model uses one profile at a time), the label turns orange and a toast says "Invalid target: out of range" (or the
 other reason). It still fires: the rules data or the positions may be wrong, or the player may be copying a real game.
 
+### The Attacks step
+The number of attacks gets its own step before Hit, so it can be changed like the others: the weapon's A and how many
+fire, the rules that change it (Blast and half range as fixed rows), "+ others" with +1 A, −1 A, +1 attack and −1 attack
+(adding "+1 attack" again raises the same row: "+6 attacks"), the attack dice for a random A (rolled there; a die can
+be sent back to roll again), and "= N attacks". Tapping a weapon on the Shoot tab opens the card here. The
+weapon-picking tab takes the phase's verb, so the strip reads `Targets | Shoot | Attacks | Hit | Wound | Save | Damage`
+(`Fight` in the Fight phase).
+
 ### Reopening what has been fired
 - **A unit that has shot this phase**: double-tapping it opens its card on the Attack tab, with its placements and
   fired (✓) groups as they were. The card is kept per unit for the phase (today only the last unit's is kept).

@@ -15,7 +15,7 @@
 - No content names (army, unit, weapon or rule names from the game) in code, tests or docs; `test/names.test.js` enforces it. Use Rifle, Flamer, Scouts, Tank, Gunners.
 - Wording: "injury" / "injuries" for a failed save or mortal wound; "casualty" / "casualties" for a model reduced to 0 wounds. "Damaged" is not used for either.
 - Messages, exactly: "No hits, so no wound rolls.", "No wounds, so no saves.", "Applied: use Undo to change it."
-- Tab names, exactly: `Targets`, `Attack`, `Hit`, `Wound`, `Save`, `Damage`. Targets' bottom button "Attack ▸"; Attack's "Done ✓".
+- Tab names, exactly: `Targets`, `Shoot` (`Fight` in melee), `Attacks`, `Hit`, `Wound`, `Save`, `Damage`. Targets' bottom button "Shoot ▸" ("Fight ▸"); the Shoot tab's "Done ✓". Where Tasks 5 and 6 say "Attack tab", read the Shoot (or Fight) tab.
 - The undo button shows "↶" with title "Undo the last change to this attack"; it never shows on an applied attack.
 - Animations under half a second, skipped under `prefers-reduced-motion`.
 - Durable prose states the present; no ticket references in code.
@@ -110,18 +110,44 @@
   - Source (`weapons-tab.test.js`):
     - the strip in `weaponsTab` has buttons `"Targets"` and `"Attack"`; no `"Move weapons"` text, no `W.shooting`, no per-target `btn(verb` Shoot button;
     - the Attack tab calls `E.labelGroups(` with `split: new Set()`;
-    - tapping a group in the Attack tab calls `fire(W, t, ` and `fire` opens the card directly (`openAttackCard(A)`) when `!A.setup.attacksExpr`;
-    - `card.js`'s strip has `attackBack(A, "targets")` and `attackBack(A, "attack")`;
+    - tapping a group in the Attack tab calls `fire(W, t, ` and `fire` opens the card (`openAttackCard(A)`); Task 5b makes it open on the Attacks step;
+    - `card.js`'s strip has `attackBack(A, "targets")` and `attackBack(A, "attack")` (the second labelled with the verb);
     - an animation helper `combine(` uses `animate(` and checks `prefers-reduced-motion`;
     - Targets footer text `"Attack ▸"`, Attack footer `"Done ✓"`, a `"Retarget"` link calling `enterTargeting(`.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement.
   - Targets tab: today's drawing with `W.split`; footer "Attack ▸" (enabled when a weapon is placed and unfired) sets `W.tab = "attack"`.
-  - Attack tab: labels from `labelGroups(..., split: new Set())`, not draggable. A tap on an unfired group in a target or character area finds the matching entry of `kindsOn(W, t)` (same unit, weapon, precision) and calls `fire`. Fixed attacks: `fire` marks the labels opened and calls `openAttackCard(A)`. Random attacks: the roll row "Flamer (3 + 5) 8 attacks ▸" as now. Labels in No target are greyed and do nothing. Footer: "Done ✓" (enabled when nothing placed is left unfired and something has fired), with the hint "Tap a weapon to attack with it."
+  - Attack tab: labels from `labelGroups(..., split: new Set())`, not draggable. A tap on an unfired group in a target or character area finds the matching entry of `kindsOn(W, t)` (same unit, weapon, precision) and calls `fire`. `fire` marks the labels opened and calls `openAttackCard(A)` (Task 5b moves the attack roll onto the card). Labels in No target are greyed and do nothing. Footer: "Done ✓" (enabled when nothing placed is left unfired and something has fired), with the hint "Tap a weapon to attack with it."
   - `combine(box, before)`: before redrawing into the Attack tab, record each label's rect by its `data-ids` (every label id in the group, comma-joined); after, for every old node whose ids all fall in one new node with more ids, a fixed-position clone slides from the old rect to the new one and fades out (≤ 350 ms); the new node fades in.
   - Card strip: `Targets` and `Attack` buttons (when `A.from`) call `close(); attackBack(A, "targets" | "attack")`. The ✕ goes back to the Attack tab.
 - [ ] **Step 4:** `npm test` → all pass.
 - [ ] **Step 5:** Commit "The Weapons tab is now two: Targets, where weapons are dragged onto targets, and Attack, where a tap on a weapon fires it (its labels on that target combine into one attack)".
+
+### Task 5b: The Attacks step, before Hit
+
+The number of attacks gets its own step, like Hit and Wound: the start line, the rules that change it, "+ others",
+the attack dice, and the result. The strip becomes `Targets | Shoot | Attacks | Hit | Wound | Save | Damage` (the
+weapon-picking tab is named after the phase's verb, `Shoot` or `Fight`, so it doesn't read as "Attack" beside
+"Attacks"). Tapping a weapon on the Shoot tab always opens the card on the Attacks step; the "(3 + 5) 8 attacks ▸" row
+on that tab goes.
+
+**Files:**
+- Modify: `js/engine/rules.js` (`conditionStep`/`conditionSteps`: `chars.A` and the new `extraAttacks` effect belong to `"attacks"`; `conditionEffects` sums `extraAttacks`; `GENERIC.attacks`), `js/engine/steps.js` (attack count adds `eff.extraAttacks`; an `attacks` entry on the result: `{ count, char, bonus, extra, rolled, need: null }`, not in `S.order`), `js/card/card.js` (Attacks step view; the Hit tab's "Roll attacks" button goes), `js/card/weapons.js` (`fire` no longer rolls; the card's roll writes the kept per-label totals `W.rolled`), `js/card/dice.js` (attack dice view)
+- Test: `test/attack-rules.test.js`, `test/attack-steps.test.js`, `test/weapons-tab.test.js`
+
+**Interfaces:**
+- Effect `extraAttacks: number` (total attacks added to the weapon's, after per-model changes).
+- `genericModifiers("attacks")`: `["gen:a+1", "+1 A", charStep("A", "add")]`, `["gen:a-1", "−1 A", charStep("A", "sub")]`, `["gen:atk+1", "+1 attack", { extraAttacks: 1 }]`, `["gen:atk-1", "−1 attack", { extraAttacks: -1 }]`. Adding the same "+1 attack" / "−1 attack" again raises the count on its existing row ("+6 attacks") rather than adding a row.
+- `S.attacks`: `{ count: number | null, char, bonus: number, extra: number, rolled: boolean }`; `count` null until a random A is rolled.
+
+- [ ] **Step 1: Tests:**
+  - `attack-rules.test.js`: `conditionStep({ chars: { A: [{ op: "add", v: 1 }] } }) === "attacks"`; `conditionStep({ extraAttacks: 6 }) === "attacks"`; `conditionEffects([{ on: true, effect: { extraAttacks: 2 } }, { on: true, effect: { extraAttacks: 4 } }]).extraAttacks === 6`; `genericModifiers("attacks").map((g) => g.id)` equals the four ids above.
+  - `attack-steps.test.js` "extra attacks add to the total after per-model changes": weapon A 2, 3 instances, a condition `chars.A +1` and one `extraAttacks: 6` → `S.attacks.count === 15` and `S.hit.count === 15`; random A without `rolledA` → `S.attacks.count === null`, `S.attacks.rolled === false`.
+  - Source: `card.js` has a step `"attacks"` in the strip before the engine's order, the label `"Attacks"`, the result line `" attacks"`, and `plusOthers(A, "attacks"`; the Hit tab no longer contains `"Roll attacks ("`; `weapons.js`'s `fire` has no `E.rollExpr(` and sets `A.ui = { step: "attacks"`; the tab named by `verb` (`"Shoot"` / `"Fight"`).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Attacks view: start line "A <weapon A> × <n weapons>" (A is a datasheet value, holdable for correction); the Blast and half-range bonus as fixed rows ("Blast +2", "Rapid fire +3") from `A.setup.bonus` parts; the rules box and "+ others" for `"attacks"`; for a random A, one die area per weapon showing its dice (rolled by Roll, each die held or dragged back to roll again, as on Hit); the result line "= N attacks"; the next button "N attacks ▸" (disabled until rolled) goes to Hit. A fixed A needs no roll. Rolling writes `A.atkRoll`, `A.atkTotals` and, when fired from the Shoot tab, `W.rolled[labelId]` for each fired label in order, so a label keeps its roll if the attack is left pending.
+- [ ] **Step 4:** `npm test` → all pass (update MCP harness expectations if a condition's `step` for an A change appears there).
+- [ ] **Step 5:** Commit "The number of attacks has its own step before Hit: its rules, +1 A or extra attacks from + others, and the attack dice rolled there".
 
 ### Task 6: Reopening a unit's card and its fired attacks
 
