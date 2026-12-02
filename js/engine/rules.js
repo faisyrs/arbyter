@@ -608,11 +608,12 @@ export const conditionStep = (e = {}) => (e.chars?.A || e.extraAttacks ? "attack
    engine can check everything their wording asks for, left out when a checked clause fails, and otherwise listed off
    with `when`, the clause to check ("if ..."). Damaged N applies its penalty at N or fewer wounds remaining.
    ctx: {weapon, attacker, target, attackerSheet, targetSheet, melee, attackerRules (army rules), detachmentRules, groupSheets: [{sheet, leading}],
-   stratagems: [{name, summary}], turn: {phase, active}, halfRange}. */
+   stratagems: [{name, summary}], targetStratagems (used on the target this phase), turn: {phase, active}, halfRange}. */
 // Wording that ties a rule to an attack, and the step each phrase belongs to (the first match wins; the hit step otherwise).
 const ABOUT_ATTACK = /\b(?:makes? an attack|attacks? (?:made|that targets?|against)|an attack is allocated|hit rolls?|wound rolls?|saving throws?|save rolls?|invulnerable save|damage characteristic|(?:would )?lose a wound|ballistic skill|weapon skill|critical (?:hit|wound)s?)\b/i;
 const REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/i, "hit"], [/wound rolls?|critical wounds?/i, "wound"], [/saving throws?|save rolls?|invulnerable save/i, "save"], [/damage|lose a wound|allocated/i, "damage"]];
 const reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";
+const GIVES_COVER = /\b(?:has|have|gains?|gets?|receives?) (?:the )?benefit of cover\b/i;
 export function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label, source, on, effect, x = {}) => { if (!out.some((y) => y.id === id)) out.push({ id, label, source, on: !!on, effect, step: x.step ?? conditionStep(effect), steps: x.step ? [x.step] : conditionSteps(effect), summary: x.summary ?? null, kind: x.kind ?? null, when: x.when ?? null }); };
@@ -654,6 +655,17 @@ export function attackConditions(ctx = {}) {
       return e;
     };
     const check = (t) => ruleCondition(withoutChars(t), { turn: ctx.turn, side: who === "target" ? target.side ?? side : side, melee: !!melee, attacker, halfRange: ctx.halfRange, targetKeywords: tkw, ...extra });
+    // A target rule giving the Benefit of Cover feeds the one Cover condition, so cover counts once however many
+    // sources give it: on when its condition is met, else listed off with the condition to check.
+    if (who === "target" && GIVES_COVER.test(text) && !/\b(?:no|not|cannot|can't|never)\b[^.]{0,20}benefit of cover|\blos(?:e|es) (?:the benefit of )?cover|\bignor/i.test(text)) {
+      if (melee || r.ignoreCover) continue;
+      const c = check(text);
+      if (!c.ok) continue;
+      const have = out.find((y) => y.id === "cover");
+      if (have && !have.on && !c.when) Object.assign(have, { on: true, when: null, source: a.name, summary: text });
+      if (!have) add("cover", label("cover") + (c.when ? " — if " + c.when : ""), a.name, !c.when, { hitOn: 1 }, { kind: "target", summary: text, when: c.when });
+      continue;
+    }
     // A D6 table: one condition per row the engine can apply, each off until the roll gives it.
     const table = d6Table(text);
     if (table) {
@@ -695,6 +707,7 @@ export function attackConditions(ctx = {}) {
   fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
+  fromText(ctx.targetStratagems, "target", "stratagem", { used: true });
   // A weapon that hits automatically makes no hit roll: only its own rule and changes to the attack count stay on the hit step.
   if (r.autoHit) return out.filter((c) => c.step !== "hit" || c.effect?.autoHit || (c.effect?.chars?.A && !Object.keys(c.effect).some((k) => k !== "chars")));
   return out;

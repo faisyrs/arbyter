@@ -957,6 +957,7 @@ var conditionStep = (e = {}) => e.chars?.A || e.extraAttacks ? "attacks" : e.aut
 var ABOUT_ATTACK = /\b(?:makes? an attack|attacks? (?:made|that targets?|against)|an attack is allocated|hit rolls?|wound rolls?|saving throws?|save rolls?|invulnerable save|damage characteristic|(?:would )?lose a wound|ballistic skill|weapon skill|critical (?:hit|wound)s?)\b/i;
 var REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/i, "hit"], [/wound rolls?|critical wounds?/i, "wound"], [/saving throws?|save rolls?|invulnerable save/i, "save"], [/damage|lose a wound|allocated/i, "damage"]];
 var reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";
+var GIVES_COVER = /\b(?:has|have|gains?|gets?|receives?) (?:the )?benefit of cover\b/i;
 function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
   const add = (id, label2, source, on, effect, x = {}) => {
@@ -1002,6 +1003,15 @@ function attackConditions(ctx = {}) {
         return e2;
       };
       const check = (t) => ruleCondition(withoutChars(t), { turn: ctx.turn, side: who === "target" ? target.side ?? side : side, melee: !!melee, attacker, halfRange: ctx.halfRange, targetKeywords: tkw, ...extra });
+      if (who === "target" && GIVES_COVER.test(text) && !/\b(?:no|not|cannot|can't|never)\b[^.]{0,20}benefit of cover|\blos(?:e|es) (?:the benefit of )?cover|\bignor/i.test(text)) {
+        if (melee || r.ignoreCover) continue;
+        const c2 = check(text);
+        if (!c2.ok) continue;
+        const have = out.find((y) => y.id === "cover");
+        if (have && !have.on && !c2.when) Object.assign(have, { on: true, when: null, source: a.name, summary: text });
+        if (!have) add("cover", label("cover") + (c2.when ? " \u2014 if " + c2.when : ""), a.name, !c2.when, { hitOn: 1 }, { kind: "target", summary: text, when: c2.when });
+        continue;
+      }
       const table = d6Table(text);
       if (table) {
         const c2 = check(table.lead);
@@ -1041,6 +1051,7 @@ function attackConditions(ctx = {}) {
   fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
+  fromText(ctx.targetStratagems, "target", "stratagem", { used: true });
   if (r.autoHit) return out.filter((c) => c.step !== "hit" || c.effect?.autoHit || c.effect?.chars?.A && !Object.keys(c.effect).some((k) => k !== "chars"));
   return out;
 }

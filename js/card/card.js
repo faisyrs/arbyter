@@ -40,7 +40,7 @@ export function newAttack(attacker, m, w, v, q, opts = {}) {
   if (!strats()) loadStrats();
   const used = E.stratagemsUsedOn(st, E.attachedGroup(st, m).map((x) => x.id), strats() || []);
   const halfRange = opts.melee ? undefined : (q.halfShots || 0) >= (q.shots || 1) ? true : !q.halfShots ? false : undefined;
-  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, detachmentRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange, cover: setup.cover });
+  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, detachmentRules, groupSheets: group, stratagems: used, targetStratagems: E.stratagemsUsedOn(st, E.attachedGroup(st, v).map((x) => x.id), strats() || []), turn: st.turn?.started ? st.turn : null, halfRange, cover: setup.cover });
   // Weapon rules the player can switch on: the common ones listed (off) on their steps, the rest under "Other rules".
   const tk = [...(vs?.keywords || v.keywords || []), ...(vs?.faction_keywords || [])];
   const options = E.weaponOptions({ melee: !!opts.melee, autoHit: !!setup.rules?.autoHit, targetKeywords: tk, have: conds });

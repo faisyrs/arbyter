@@ -416,3 +416,43 @@ test("the Damage step offers +1 D and −1 D as generic modifiers", () => {
   assert.deepEqual(E.genericModifiers("damage").map((g) => [g.id, g.label, g.effect]), [
     ["gen:d+1", "+1 D", { chars: { D: [{ op: "add", v: 1 }] } }], ["gen:d-1", "−1 D", { chars: { D: [{ op: "sub", v: 1 }] } }]]);
 });
+
+/* ---------- a target rule that gives the Benefit of Cover feeds the one Cover condition ---------- */
+const coverSheet = (summary) => ({ abilities: [{ kind: "datasheet", name: "Smoke Screen", summary }] });
+const gun = { name: "Gun", BS: "4+", kw: [] };
+test("a target rule that always gives the Benefit of Cover switches Cover on, once", () => {
+  const c = E.attackConditions({ weapon: gun, attacker: {}, target: {}, targetSheet: coverSheet("Each time a ranged attack targets this unit, this unit has the Benefit of Cover against that attack.") });
+  const covers = c.filter((x) => x.id === "cover" || /cover/i.test(x.label));
+  assert.equal(covers.length, 1);
+  assert.deepEqual([covers[0].id, covers[0].on, covers[0].effect], ["cover", true, { hitOn: 1 }]);
+});
+test("terrain cover and a rule giving cover still make one Cover condition", () => {
+  const c = E.attackConditions({ weapon: gun, attacker: {}, target: {}, cover: true, targetSheet: coverSheet("Each time a ranged attack targets this unit, this unit has the Benefit of Cover against that attack.") });
+  assert.equal(c.filter((x) => (x.effect?.hitOn || 0) > 0).length, 1);
+});
+test("a rule giving cover under a condition the engine can't check lists Cover off with that condition", () => {
+  const c = E.attackConditions({ weapon: gun, attacker: {}, target: {}, targetSheet: coverSheet("While this unit is within 3\" of a smoke marker, it has the Benefit of Cover.") });
+  const cover = c.find((x) => x.id === "cover");
+  assert.ok(cover, "listed");
+  assert.equal(cover.on, false);
+  assert.ok(cover.when);
+});
+// A rule that denies cover switches off the condition with the id "cover" (attack-steps tests), whatever gave it.
+test("a rule giving cover does nothing against a melee attack, and doesn't read rules that take cover away as giving it", () => {
+  const ts = coverSheet("Each time a ranged attack targets this unit, this unit has the Benefit of Cover against that attack.");
+  assert.ok(!E.attackConditions({ weapon: gun, attacker: {}, target: {}, targetSheet: ts, melee: true }).some((x) => x.id === "cover"));
+  const lose = E.attackConditions({ weapon: gun, attacker: {}, target: {}, targetSheet: coverSheet("Enemy units within 6\" of this unit cannot have the Benefit of Cover.") });
+  assert.ok(!lose.some((x) => x.id === "cover"));
+});
+test("a rule giving cover is read without \"the\" too", () => {
+  const c = E.attackConditions({ weapon: gun, attacker: {}, target: {}, targetSheet: coverSheet("It (and units it hides) gets Benefit of Cover this phase.") });
+  assert.ok(c.some((x) => x.id === "cover"));
+});
+test("a stratagem used on the target this phase that gives it cover switches Cover on", () => {
+  const c = E.attackConditions({ weapon: gun, attacker: {}, target: {}, targetStratagems: [{ name: "Veil", summary: "It (and units it hides) gets Benefit of Cover this phase." }] });
+  assert.ok(c.find((x) => x.id === "cover")?.on);
+});
+test("the attack card passes the stratagems used on the target's unit", () => {
+  const src = appSource();
+  assert.match(src, /targetStratagems: E\.stratagemsUsedOn\(st, E\.attachedGroup\(st, v\)\.map\(\(x\) => x\.id\), strats\(\) \|\| \[\]\)/);
+});
