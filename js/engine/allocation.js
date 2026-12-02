@@ -70,7 +70,7 @@ export function canAppend(groups, chosen, id) {
  * mortal wounds (dev) follow, one model each. Damage and ignore-wounds dice are used in order from their queues; when
  * a queue runs out the resolution stops there and `pending` says how many more dice it needs.
  * Also returns the full `order` (groups left out of r.order come last) and each group's armour `needs`.
- * r: { groups, order, precision, saves, dLimit (the Damage limit, RULESET.limits.D), pen, saveMod, set, adj, damage, dChanges, dev, damageDice, ignoreDice, ignoreOn } */
+ * r: { groups, order, precision, prefer ([{unit, mid}], the target player's choice among a group's models), saves, dLimit (the Damage limit, RULESET.limits.D), pen, saveMod, set, adj, damage, dChanges, dev, damageDice, ignoreDice, ignoreOn } */
 export function resolveSaves(r) {
   const groups = (r.groups || []).map((g) => ({ ...g, models: g.models.map((m) => ({ ...m })) }));
   const order = [...(r.order || []).map((id) => groups.find((g) => g.id === id)).filter(Boolean), ...groups.filter((g) => !(r.order || []).includes(g.id))];
@@ -81,6 +81,7 @@ export function resolveSaves(r) {
   // change the armour save only.
   const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || (g.invuln != null && die >= g.invuln));
   const fixed = diceFixed(r.damage), dmgQ = r.damageDice || [], igQ = r.ignoreDice || [];
+  const prefer = r.prefer || []; // [{unit, mid}]: the order the target player wants identical models to take damage
   let usedDamage = 0, usedIgnore = 0, pending = null, stalled = null, stuckPoints = 0;
   const rows = [], mortal = [], hits = [], slain = [];
   // One allocation of damage to the current group: null when a dice queue ran out (pending is set).
@@ -93,7 +94,10 @@ export function resolveSaves(r) {
       if (usedIgnore >= igQ.length) { stalled = "ignore"; stuckPoints = damage - k; return null; }
       if (Number(igQ[usedIgnore++]) >= r.ignoreOn) ignored++;
     }
-    const m = g.models.find((x) => x.wounds > 0 && x.wounds < x.max) || g.models.find((x) => x.wounds > 0);
+    // A wounded model first (the rules ask it); then the target player's choice (prefer), else the first living model.
+    const rank = (x) => { const k = prefer.findIndex((p) => String(p.unit) === String(x.unit) && Number(p.mid) === x.mid); return k < 0 ? Infinity : k; };
+    const living = g.models.filter((x) => x.wounds > 0);
+    const m = living.find((x) => x.wounds < x.max) || [...living].sort((a, b) => rank(a) - rank(b))[0];
     const lost = Math.min(m.wounds, damage - ignored);
     m.wounds -= lost;
     if (lost > 0) hits.push({ unit: m.unit, mid: m.mid, damage: lost });

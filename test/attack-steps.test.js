@@ -383,3 +383,10 @@ test("a typed Strength or Toughness sets the wound target", () => {
   const s = E.attackSteps(base({ weapon: { A: 2, S: 8, AP: 0, D: 1 }, target: { T: 4, Sv: 3 } })).wound;
   assert.equal(s.need, 2); // the typed numbers reach the engine as the weapon's S and the target's T
 });
+
+test("the allocation order is declared before the save rolls, and models are chosen on the board after them", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /const declared = Array\.isArray\(A\.save\) && A\.save\.length > 0/);
+  assert.match(src, /picking\.modelPick/);
+  assert.match(src, /prefer: A\.alloc\.prefer \|\| \[\]/);
+});

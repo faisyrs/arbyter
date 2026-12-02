@@ -129,7 +129,9 @@ it legal (`E.canAppend`, `E.orderProblem`). `E.resolveSaves` takes the save dice
 group (the first with a model left, or the precision group): saved when it isn't a 1 and, modified by AP, reaches Sv, or
 unmodified reaches InSv. Save modifiers and the player's one easier / harder change the armour save only; an
 invulnerable save is never modified. A failed save's Damage goes to one model of that group, a wounded one first, and the excess is
-lost; critical-wound mortal wounds follow, one model each. Damage and ignore-wounds dice are used in order, and the card
+lost; critical-wound mortal wounds follow, one model each. The order is declared before the save rolls and fixed once
+they are rolled; afterwards the target player may choose which of a group's identical models take the damage, in order
+(`prefer`), with a wounded model still first. Damage and ignore-wounds dice are used in order, and the card
 asks for more only when they run out. The result is applied with the `attack` action's `hits` (`[{unit, mid, damage}]`),
 logged as `allocation`, with each save die's group in `saveGroups`. A target without that data keeps one save target and
 the casualty picker.

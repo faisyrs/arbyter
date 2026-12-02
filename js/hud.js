@@ -1716,7 +1716,7 @@ function allocFor(A) {
   A.alloc ??= { order: null, auto: true, precision: null };
   const auto = E.autoOrder(groups), chosen = A.alloc.auto ? [] : (A.alloc.order || []).filter((id) => groups.some((g) => g.id === id));
   const precision = A.setup.rules?.precision && groups.some((g) => g.id === A.alloc.precision) ? A.alloc.precision : null;
-  return { groups, order: [...chosen, ...auto.filter((id) => !chosen.includes(id))], precision };
+  return { groups, order: [...chosen, ...auto.filter((id) => !chosen.includes(id))], precision, prefer: A.alloc.prefer || [] };
 }
 // Every step of the attack, from the engine, in the shape the views and the log read.
 function attackCalc(A) {
@@ -2013,17 +2013,18 @@ function openAttackCard(A) {
   // The Save step's allocation groups, in order, with Auto, the order picker and (for a precision weapon) the switch.
   const needText = (g) => (g.invuln != null && g.invuln <= g.need ? "InSv " + g.invuln + "+ (ignores AP)"
     : (g.need >= 7 ? "no armour save" : "Sv " + g.Sv + "+ → " + g.need + "+") + (g.invuln != null ? " · InSv " + g.invuln + "+" : ""));
-  const groupList = (st) => el("div", { class: "ac-groups" },
-    el("div", { class: "ac-gh" }, el("span", {}, "Allocation order"),
-      btn(A.alloc?.auto !== false ? "Auto ✓" : "Auto", () => { A.alloc.auto = true; draw(); }, { title: "A legal order that favours the target" }),
-      btn("Change order", () => { close(); startOrderPick(A, st.groups); }, { title: "Tap models on the board in the order their groups take attacks" })),
+  // The order (and a precision choice) is declared before the save rolls: once the dice are rolled it is fixed.
+  const groupList = (st) => { const declared = Array.isArray(A.save) && A.save.length > 0, fixedT = "The order was declared before the save rolls"; return el("div", { class: "ac-groups" },
+    el("div", { class: "ac-gh" }, el("span", {}, "Allocation order" + (declared ? " (declared)" : "")),
+      btn(A.alloc?.auto !== false ? "Auto ✓" : "Auto", () => { A.alloc.auto = true; draw(); }, { title: declared ? fixedT : "A legal order that favours the target", disabled: declared }),
+      btn("Change order", () => { close(); startOrderPick(A, st.groups); }, { title: declared ? fixedT : "Tap models on the board in the order their groups take attacks", disabled: declared })),
     st.groups.map((g, i) => {
       const lost = g.models.reduce((n, m) => n + (m.max - m.wounds), 0);
       return el("div", { class: "ac-grp" }, el("b", {}, (i + 1) + "."), el("span", {}, g.label + (g.character ? " (character)" : "") + " ×" + g.models.length + " · W" + g.W),
         el("span", { class: "ac-src" }, needText(g) + (lost ? " · " + lost + " lost" : "")),
-        A.setup.rules?.precision && g.character ? el("button", { class: "ac-sw" + (A.alloc.precision === g.id ? " on" : ""), title: "Precision: this character's group takes the attacks first",
-          onclick: () => { A.alloc.precision = A.alloc.precision === g.id ? null : g.id; draw(); } }) : null);
-    }));
+        A.setup.rules?.precision && g.character ? el("button", { class: "ac-sw" + (A.alloc.precision === g.id ? " on" : ""), title: declared ? fixedT : "Precision: this character's group takes the attacks first",
+          disabled: declared, onclick: () => { A.alloc.precision = A.alloc.precision === g.id ? null : g.id; draw(); } }) : null);
+    })); };
   // The save dice lowest first, each tagged with its group's number and whether it was saved.
   const sortedRows = (st) => {
     const num = Object.fromEntries(st.groups.map((g, i) => [g.id, i + 1]));
@@ -2081,6 +2082,8 @@ function openAttackCard(A) {
     const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, "Save " + x.die)), ...res.mortal.map((x) => line(x, "Mortal"))];
     out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through."),
       el("div", { class: "ac-tally" }, el("div", { class: "ac-t" }, el("b", {}, d.dealt), el("span", {}, "Damage dealt")), el("div", { class: "ac-t" }, el("b", {}, slain), el("span", {}, "Slain")), el("div", { class: "ac-t" }, el("b", {}, d.ignored), el("span", {}, "Ignored")))));
+    if (d.hits.length) out.push(el("div", { class: "ac-line" }, el("span", { class: "ac-src" }, A.alloc?.prefer?.length ? "Models chosen by the target player" : "First models of each group take it"),
+      btn("Choose models ▸", () => { close(); startModelPick(A); }, { title: "Show the board and tap which of a group's models take the damage, in order (a wounded model always goes first)" })));
     out.push(el("button", { class: "ac-next", disabled: !!p, onclick: () => { close(); applyHits(A); } },
       p ? "Roll the dice above first" : !d.hits.length ? "Log the attack (no damage) ▸" : "Apply: " + d.dealt + " damage, " + slain + " slain ▸"));
     return out;
@@ -2757,10 +2760,18 @@ canvas.addEventListener("pointerup", () => { const u = selUnit(); if (u && !drag
 let picking = null; // { id, mids: Set } removing casualties, or { id, order: [mids], alloc } allocating an attack's damage
 const pickUnit = () => picking && units.find((v) => v.id === picking.id);
 // The units whose models the picker shows: the whole target unit when allocating damage, else the one unit.
-const pickUnits = () => { const u = pickUnit(); return !u ? [] : picking.alloc || picking.orderPick ? membersOf(u).filter((v) => E.isOnTable(v)) : [u]; };
-const pickKey = (v, m) => (picking?.alloc || picking?.orderPick ? v.id + ":" + m.mid : m.mid);
+const pickUnits = () => { const u = pickUnit(); return !u ? [] : picking.alloc || picking.orderPick || picking.modelPick ? membersOf(u).filter((v) => E.isOnTable(v)) : [u]; };
+const pickKey = (v, m) => (picking?.alloc || picking?.orderPick || picking?.modelPick ? v.id + ":" + m.mid : m.mid);
 // Choosing the allocation order (picking.orderPick): a tapped model puts its group next.
 const groupOfKey = (k) => picking?.orderPick?.groups.find((g) => g.models.some((m) => m.unit + ":" + m.mid === k))?.id;
+// Choosing models (picking.modelPick): after the saves, the target player taps which of a group's identical models
+// take the damage, in order; the board shows the outcome as they go. Kept in A.alloc.prefer.
+function startModelPick(A) {
+  const tv = units.find((x) => x.id === A.v.id) || A.v;
+  picking = { id: tv.id, mids: new Set(), order: (A.alloc?.prefer || []).map((p) => p.unit + ":" + p.mid), modelPick: { A } };
+  pickBar(); render();
+}
+const modelOutcome = () => { const res = attackCalc(picking.modelPick.A).steps.save.resolution; return res || { hits: [], slain: [] }; };
 function startOrderPick(A, groups) {
   const tv = units.find((x) => x.id === A.v.id) || A.v;
   picking = { id: tv.id, mids: new Set(), order: [], orderPick: { A, groups } };
@@ -2784,6 +2795,12 @@ function startPick(u) {
 function endPick() { picking = null; document.getElementById("pickBar")?.remove(); render(); }
 function togglePick(mid) {
   if (!picking) return;
+  if (picking.modelPick) {
+    const P = picking, k = P.order.indexOf(mid);
+    if (k >= 0) P.order.splice(k, 1); else P.order.push(mid);
+    const A = P.modelPick.A; A.alloc.prefer = P.order.map((x) => { const [unit, m] = String(x).split(":"); return { unit, mid: Number(m) }; });
+    pickBar(); render(); return;
+  }
   if (picking.orderPick) {
     const P = picking, gs = P.orderPick.groups, gid = groupOfKey(mid);
     if (!gid) return;
@@ -2805,6 +2822,20 @@ function pickBar() {
   const n = picking.mids.size;
   bar.classList.toggle("top", Number(u.y) > 30); // keep the unit's models in view
   const W = (m) => (E.maxWounds(u, m) ? " · " + (m.wounds ?? E.maxWounds(u, m)) + "/" + E.maxWounds(u, m) + "W" : "");
+  if (picking.modelPick) {
+    const P = picking, { A } = P.modelPick, ms = pickUnits(), out = modelOutcome(), key = (x) => x.unit + ":" + x.mid;
+    const lost = new Map(), slain = new Set(out.slain.map(key));
+    for (const h of out.hits) lost.set(key(h), (lost.get(key(h)) || 0) + h.damage);
+    const fate = (k) => (slain.has(k) ? " ☠" : lost.get(k) ? " −" + lost.get(k) + "W" : "");
+    return bar.replaceChildren(
+      el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · tap models in the order you want them to take the damage (a wounded model always goes first) · ☠ slain")),
+      el("div", { class: "list" }, ms.flatMap((v) => v.models.filter((m) => !m.slain).map((m) => {
+        const k = pickKey(v, m), o = P.order.indexOf(k);
+        return btn((o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m) + fate(k), () => togglePick(k), { cls: o >= 0 ? "on" : "" });
+      }))),
+      el("div", { class: "btns" }, btn("First models", () => { P.order = []; A.alloc.prefer = []; pickBar(); render(); }, { title: "Clear the choice: the first models of each group take it" }),
+        btn("◂ Attack", () => { endPick(); openAttackCard(A); }), btn("Apply", () => { endPick(); applyHits(A); }, { cls: "primary" })));
+  }
   if (picking.orderPick) {
     const P = picking, { A, groups } = P.orderPick, ms = pickUnits(), ordOf = (v, m) => P.order.indexOf(groupOfKey(pickKey(v, m)));
     const finish = (order) => { A.alloc = { ...(A.alloc || {}), order, auto: !order }; endPick(); openAttackCard(A); };
@@ -2860,14 +2891,14 @@ function drawPick() {
   for (const u of pickUnits()) drawPickOf(u);
 }
 function drawPickOf(u) {
-  const Sx = 20, polys = E.modelPolygons(u);
+  const Sx = 20, polys = E.modelPolygons(u), doomed = picking.modelPick ? new Set(modelOutcome().slain.map((x) => x.unit + ":" + x.mid)) : null;
   if (!mayTake(u)) return;
   u.models.forEach((m, i) => {
     const poly = polys[i], c = poly.reduce((a, q) => [a[0] + q[0] / poly.length, a[1] + q[1] / poly.length], [0, 0]);
     const r = Math.max(0.35, Math.min(...poly.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])))) * Sx;
-    const ord = picking.alloc ? picking.order.indexOf(pickKey(u, m)) : picking.orderPick ? picking.order.indexOf(groupOfKey(pickKey(u, m))) : -1;
+    const ord = picking.alloc || picking.modelPick ? picking.order.indexOf(pickKey(u, m)) : picking.orderPick ? picking.order.indexOf(groupOfKey(pickKey(u, m))) : -1;
     if (ord >= 0) { ctx.strokeStyle = "#ffd45c"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c[0] * Sx, c[1] * Sx, r + 3, 0, Math.PI * 2); ctx.stroke(); ctx.font = "bold 12px system-ui"; ctx.fillStyle = "#ffd45c"; ctx.fillText((ord + 1) + "▸", c[0] * Sx + r, c[1] * Sx - r); }
-    if (picking.mids?.has(m.mid)) {
+    if (picking.mids?.has(m.mid) || doomed?.has(pickKey(u, m))) { // marked to remove, or slain by the chosen allocation
       ctx.strokeStyle = "#ff4d4d"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(c[0] * Sx - r, c[1] * Sx - r); ctx.lineTo(c[0] * Sx + r, c[1] * Sx + r); ctx.moveTo(c[0] * Sx + r, c[1] * Sx - r); ctx.lineTo(c[0] * Sx - r, c[1] * Sx + r); ctx.stroke();
     }

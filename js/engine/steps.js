@@ -159,7 +159,7 @@ export function attackSteps(a = {}) {
   // Saves per allocation group (05.04): once every save die is rolled, each is resolved against the group it reaches.
   const al = a.alloc;
   const grouped = !!(al?.groups?.length && w);
-  const rArgs = grouped && { groups: al.groups, order: al.order || [], precision: al.precision ?? null, saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
+  const rArgs = grouped && { groups: al.groups, order: al.order || [], precision: al.precision ?? null, prefer: al.prefer || [], saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
     saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dLimit: lim.D, dev: wound.decided.n,
     damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] };
   const res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : ks.short === 0) ? resolveSaves(rArgs) : null;

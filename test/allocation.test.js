@@ -153,3 +153,16 @@ test("damage changes keep the Damage limit the steps pass in", () => {
   const r3 = E.resolveSaves({ ...base05(), groups: [grp("A", 1, 9, 6)], order: ["A"], saves: [1], pen: 0, damage: "2", dChanges: [{ op: "sub", v: 5 }], dLimit: { min: 3 } });
   assert.equal(r3.rows[0].damage, 3);
 });
+
+test("within a group, the target player's preferred models take the damage, in that order", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 4, 1, 6)], order: ["A"], saves: [1, 2], pen: 0, prefer: [{ unit: "A", mid: 3 }, { unit: "A", mid: 1 }] });
+  assert.deepEqual(r.slain.map((x) => x.mid), [3, 1]);
+  const none = E.resolveSaves({ ...base05(), groups: [grp("A", 4, 1, 6)], order: ["A"], saves: [1, 2], pen: 0 });
+  assert.deepEqual(none.slain.map((x) => x.mid), [1, 2]); // without a choice, the first models
+});
+
+test("a wounded model still takes the damage first, whatever the preference", () => {
+  const g = grp("A", 3, 2, 6); g.models[1].wounds = 1;
+  const r = E.resolveSaves({ ...base05(), groups: [g], order: ["A"], saves: [1, 2], pen: 0, prefer: [{ unit: "A", mid: 3 }] });
+  assert.deepEqual(r.hits.map((h) => h.mid), [2, 3]);
+});

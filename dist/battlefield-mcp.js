@@ -2738,6 +2738,7 @@ function resolveSaves(r) {
   const needOf = (g) => Math.min(7, Math.max(2, r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0)));
   const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || g.invuln != null && die >= g.invuln);
   const fixed = diceFixed(r.damage), dmgQ = r.damageDice || [], igQ = r.ignoreDice || [];
+  const prefer = r.prefer || [];
   let usedDamage = 0, usedIgnore = 0, pending = null, stalled = null, stuckPoints = 0;
   const rows = [], mortal = [], hits = [], slain = [];
   const inflict = (g) => {
@@ -2759,7 +2760,12 @@ function resolveSaves(r) {
       }
       if (Number(igQ[usedIgnore++]) >= r.ignoreOn) ignored++;
     }
-    const m = g.models.find((x) => x.wounds > 0 && x.wounds < x.max) || g.models.find((x) => x.wounds > 0);
+    const rank = (x) => {
+      const k = prefer.findIndex((p) => String(p.unit) === String(x.unit) && Number(p.mid) === x.mid);
+      return k < 0 ? Infinity : k;
+    };
+    const living = g.models.filter((x) => x.wounds > 0);
+    const m = living.find((x) => x.wounds < x.max) || [...living].sort((a, b) => rank(a) - rank(b))[0];
     const lost = Math.min(m.wounds, damage - ignored);
     m.wounds -= lost;
     if (lost > 0) hits.push({ unit: m.unit, mid: m.mid, damage: lost });
