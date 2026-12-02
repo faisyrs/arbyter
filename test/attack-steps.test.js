@@ -507,3 +507,19 @@ test("the Hit and Wound tabs show the d6 area: no counters, no Re-roll dice… o
   // The roll is drawn before it is animated, so skipping the animation loses nothing.
   assert.match(src, /animated\(box, \(\) => \{ attackRoll\(A, key\);[^}]*draw\(\); \}\)/);
 });
+test("a tap on a rolled Hit or Wound die changes nothing: only hold or drag sends it back", () => {
+  // Source check: the dice area needs the DOM, which the node tests don't load.
+  const src = appSource();
+  const area = src.slice(src.indexOf("export function diceArea("));
+  assert.ok(area.length > 500, "the dice area is found");
+  assert.doesNotMatch(area, /onTap/, "the dice area takes no tap handler");
+  assert.match(area, /onclick: \(\) => toast\("Hold a die, or drag it to the d6s, to roll it again\."\)/);
+  assert.doesNotMatch(src, /diceArea\(A, key, st, \{[^}]*tapDie/, "the card wires no hand edit into the dice area");
+});
+test("while a weapon's dice attacks are still to roll, the Hit tab offers only Roll attacks", () => {
+  // Source check: the card needs the DOM. No d6s or [+] (which would set the attacks and hide Roll attacks for good),
+  // and the main button waits.
+  const src = appSource();
+  assert.match(src, /else if \(needAtk\) out\.push\(el\("div", \{ class: "ac-zone" \}, el\("div", \{ class: "ac-src" \}, "Roll the attacks first\."\)\)\);\s*else out\.push\(el\("div", \{ class: "ac-zone" \}, diceArea\(/);
+  assert.match(src, /disabled: b\.disabled \|\| needAtk,/);
+});

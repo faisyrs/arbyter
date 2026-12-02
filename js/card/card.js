@@ -454,14 +454,15 @@ export function openAttackCard(A) {
             st.short ? "Roll " + st.short + " more" : "Roll again") : null));
       out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? (st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
     } else if (key === "hit" && A.setup.rules?.autoHit) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "No hit roll: every attack hits.")));
-    else out.push(el("div", { class: "ac-zone" }, diceArea(A, key, st, { draw, box, onTap: (i, v) => tapDie(A, key, i, v, draw) }),
+    else if (needAtk) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "Roll the attacks first.")));
+    else out.push(el("div", { class: "ac-zone" }, diceArea(A, key, st, { draw, box }),
       st.critRules.length ? el("div", { class: "ac-crits" }, "Crits: ", st.critRules.flatMap((n, k) => [k ? " · " : "", el("u", { onclick: () => openRule(n.split(":")[0]) }, n.split(" — ")[0])])) : null));
     const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1];
     const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
     const go = () => { ui.step = nk; ui.folded = true; ui.more = false; draw(); }; // the next step's dice are rolled there
     const b = E.stepButton(c.steps, key, { has, autoHit: auto });
     const roll = () => animated(box, () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); });
-    out.push(el("button", { class: "ac-next", disabled: b.disabled, onclick: b.act === "roll" ? roll : go }, b.label));
+    out.push(el("button", { class: "ac-next", disabled: b.disabled || needAtk, onclick: b.act === "roll" ? roll : go }, b.label));
     return out;
   };
   // With allocation groups: which model takes each failed save and each mortal wound, applied exactly as shown.

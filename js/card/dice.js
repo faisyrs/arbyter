@@ -110,8 +110,9 @@ export function animated(box, change) {
   }
 }
 
-/** The dice area for the hit or wound step `st`. opts: { draw, box, onTap(i, value) }. */
-export function diceArea(A, key, st, { draw, box, onTap }) {
+/** The dice area for the hit or wound step `st`. opts: { draw, box }. A rolled die is never edited by hand: a tap
+    only says how to roll it again. */
+export function diceArea(A, key, st, { draw, box }) {
   const dice = Array.isArray(A[key]) ? A[key] : [];
   const redraw = (change) => animated(box, () => { change(); draw(); });
   let zoneEl;
@@ -126,7 +127,7 @@ export function diceArea(A, key, st, { draw, box, onTap }) {
   const rolled = sorted(A, key, st).map(({ i, v, cls }) => {
     const re = (A[key + "Re"] || []).includes(i);
     const n = el("span", { class: "die " + cls + (re ? " re" : ""), "data-die": key + ":" + i,
-      title: (re ? "Re-rolled from " + A[key + "First"]?.[i] + " · " : "") + "Tap to change · hold, or drag to the d6s, to roll it again", onclick: () => onTap(i, (v % 6) + 1) }, String(v));
+      title: (re ? "Re-rolled from " + A[key + "First"]?.[i] + " · " : "") + "Hold, or drag to the d6s, to roll it again", onclick: () => toast("Hold a die, or drag it to the d6s, to roll it again.") }, String(v));
     const back = () => redraw(() => sendBack(A, key, i, st));
     holdable(n, back);
     return draggable(n, zone, back);
