@@ -306,6 +306,8 @@ async function loadSheets() {
   return sheets;
 }
 const sheetFor = (u) => E.matchDatasheet(u, sheets);
+/** Any path that swaps the game (local undo and redo, a load) shows corrections as the game has them now. */
+function syncCorrections() { if (sheetsRaw && JSON.stringify(gs().datasheetFixes || []) !== fixesKey) applySheets(); }
 function applySheets() { applyCorrections(); for (const u of units) E.applyDatasheet(u, sheetFor(u)); }
 const maxRange = (s) => Math.max(0, ...((s?.ranged || []).map((w) => parseFloat(String(w.range).replace(/[^0-9.]/g, "")) || 0)));
 
@@ -765,7 +767,7 @@ window.drawPendingProposals = function () {
 
 let labelBoxes = [];
 const baseRender = window.render;
-window.render = function () { labelBoxes = []; baseRender(); try { updateHud(); syncRedo(); syncAsOf(); syncSight(); syncEditBar(); } catch (e) { console.warn("hud", e); } };
+window.render = function () { labelBoxes = []; syncCorrections(); baseRender(); try { updateHud(); syncRedo(); syncAsOf(); syncSight(); syncEditBar(); } catch (e) { console.warn("hud", e); } };
 
 const baseLoad = window.cloudLoadState;
 let gameMapId = null;

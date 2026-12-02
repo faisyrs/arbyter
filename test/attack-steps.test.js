@@ -395,3 +395,9 @@ test("the allocation order is declared before the save rolls, and models are cho
 test("the app lays the game's corrections over the datasheets it loaded", () => {
   assert.ok(appSource().includes("E.correctSheets(sheetsRaw"));
 });
+
+test("every render re-reads the game's corrections, so local undo and redo restore them (source check)", () => {
+  const src = appSource();
+  assert.ok(/window\.render = function \(\) \{[^\n]*syncCorrections\(\);[^\n]*baseRender\(\)/.test(src));
+  assert.ok(/function syncCorrections\(\)[^\n]*fixesKey[^\n]*applySheets\(\)/.test(src));
+});
