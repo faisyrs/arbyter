@@ -14,7 +14,7 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix"];
 
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -207,6 +207,21 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         // Gear for some of its models ({ models: [model ids], gear: [names] }).
         if (c.gear) E.setModelGear(state, u, c.gear.models, c.gear.gear);
         applied.push({ op, unit: u.name, fields: Object.keys(c).filter((k) => !["op", "type", "unit", "by"].includes(k)) });
+        break;
+      }
+      case "datasheet_fix": {
+        // A value on a datasheet corrected for this game (value null: the datasheet's own again).
+        const { sheet, part, name, key } = c;
+        if (!sheet || !name || !key || !["profiles", "ranged", "melee"].includes(part)) fail("sheet, part, name and key required");
+        const fixes = state.datasheetFixes ??= [];
+        const at = fixes.findIndex((f) => f.sheet === sheet && f.part === part && f.name === name && f.key === key);
+        const was = at >= 0 ? fixes[at].value : (catalog.find((x) => x.slug === sheet)?.[part]?.find((r) => r.name === name)?.[key] ?? null);
+        const value = c.value == null ? null : String(c.value);
+        if (value == null) { if (at >= 0) fixes.splice(at, 1); }
+        else if (at >= 0) fixes[at] = { sheet, part, name, key, value };
+        else fixes.push({ sheet, part, name, key, value });
+        E.logEntry(state, { kind: "datasheet_fix", sheet, part, name, key, value, was });
+        applied.push({ op, sheet, part, name, key, value, was });
         break;
       }
       case "nerve_test": {

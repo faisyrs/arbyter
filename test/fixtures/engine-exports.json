@@ -61,6 +61,7 @@
  "conditionEffects",
  "conditionKey",
  "conditionStep",
+ "correctSheets",
  "datasheetKey",
  "defaultTurn",
  "deployTransports",

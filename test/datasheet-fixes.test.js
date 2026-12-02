@@ -1,0 +1,68 @@
+// A game can correct a datasheet value; every unit using that datasheet sees it, and undoing restores the original.
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../js/engine.js";
+
+const sheet = (slug) => ({
+  slug, name: "Sheet " + slug, profiles: [{ name: "Alpha", M: '6"', T: "4", Sv: "3+", W: "2" }],
+  ranged: [{ name: "Gun", range: '24"', A: "2", BS: "3+", S: "5", AP: "-1", D: "1", kw: [] }],
+  melee: [{ name: "Blade", A: "3", WS: "3+", S: "4", AP: "0", D: "1", kw: [] }], abilities: [], keywords: [],
+});
+const fix = (o = {}) => ({ sheet: "a", part: "ranged", name: "Gun", key: "S", value: "6", ...o });
+const unit = (id) => ({ id, name: "U" + id, side: "p1", x: 5 * id, y: 5, angle: 0, locationState: "deployed", datasheet: "a", models: [{ x: 0, y: 0, mid: 1, kind: "Alpha", gear: ["Gun"] }] });
+const game = () => E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [unit(1), unit(2)] });
+afterEach(() => E.useDatasheets([]));
+
+test("a correction changes that value on that sheet only", () => {
+  const sheets = [sheet("a"), sheet("b")];
+  const out = E.correctSheets(sheets, [fix()]);
+  assert.equal(out[0].ranged[0].S, "6");
+  assert.equal(out[1], sheets[1], "an untouched sheet is the same object");
+  assert.equal(sheets[0].ranged[0].S, "5", "the input is not changed");
+  assert.equal(out[1].ranged[0].S, "5");
+});
+
+test("every unit using the sheet sees it", () => {
+  E.useDatasheets(E.correctSheets([sheet("a"), sheet("b")], [fix()]));
+  const s = game();
+  for (const u of s.units) {
+    assert.equal(E.modelView(u, u.models[0]).weapons[0].S, "6");
+    assert.equal(E.equippedProfiles(E.sheetOf(u), u, "ranged")[0].S, "6");
+  }
+});
+
+test("a correction to a stat line changes it for the model view", () => {
+  E.useDatasheets(E.correctSheets([sheet("a")], [fix({ part: "profiles", name: "Alpha", key: "T", value: "5" })]));
+  const s = game();
+  assert.equal(E.modelView(s.units[0], s.units[0].models[0]).T, 5);
+});
+
+test("undoing a correction restores the datasheet value", () => {
+  const sheets = [sheet("a")];
+  let r = E.apply(game(), { type: "datasheet_fix", ...fix() });
+  assert.equal(E.correctSheets(sheets, r.state.datasheetFixes)[0].ranged[0].S, "6");
+  r = E.apply(r.state, { type: "datasheet_fix", ...fix({ value: null }) });
+  assert.deepEqual(r.state.datasheetFixes, []);
+  assert.equal(E.correctSheets(sheets, r.state.datasheetFixes)[0].ranged[0].S, "5");
+});
+
+test("the datasheet_fix action records, replaces and logs a correction", () => {
+  E.useDatasheets([sheet("a")]);
+  let r = E.apply(game(), { type: "datasheet_fix", ...fix() });
+  assert.deepEqual(r.state.datasheetFixes, [fix()]);
+  const entry = r.events.find((e) => e.kind === "datasheet_fix");
+  assert.ok(entry);
+  assert.equal(entry.was, "5");
+  assert.equal(entry.value, "6");
+  r = E.apply(r.state, { type: "datasheet_fix", ...fix({ value: "7" }) });
+  assert.deepEqual(r.state.datasheetFixes, [fix({ value: "7" })], "replaced, not duplicated");
+  assert.equal(r.events.find((e) => e.kind === "datasheet_fix").was, "6");
+  r = E.apply(r.state, { type: "datasheet_fix", ...fix({ key: "AP", value: "-2" }) });
+  assert.equal(r.state.datasheetFixes.length, 2);
+  assert.equal(r.state.log.filter((e) => e.kind === "datasheet_fix").length, 3);
+});
+
+test("the AI cannot propose a datasheet fix", () => {
+  assert.ok(E.ACTION_TYPES.includes("datasheet_fix"));
+  assert.ok(!E.AGENT_ACTIONS.includes("datasheet_fix"));
+});

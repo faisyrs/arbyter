@@ -2062,7 +2062,8 @@ var ACTION_TYPES = [
   "finish_deployment",
   "roster_import",
   "terrain",
-  "layout"
+  "layout",
+  "datasheet_fix"
 ];
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -2322,6 +2323,21 @@ function applyAll(input, actions, world = {}, opts = {}) {
         }
         if (c.gear) setModelGear(state2, u, c.gear.models, c.gear.gear);
         applied.push({ op, unit: u.name, fields: Object.keys(c).filter((k) => !["op", "type", "unit", "by"].includes(k)) });
+        break;
+      }
+      case "datasheet_fix": {
+        const { sheet, part, name, key } = c;
+        if (!sheet || !name || !key || !["profiles", "ranged", "melee"].includes(part)) fail("sheet, part, name and key required");
+        const fixes = state2.datasheetFixes ??= [];
+        const at3 = fixes.findIndex((f) => f.sheet === sheet && f.part === part && f.name === name && f.key === key);
+        const was = at3 >= 0 ? fixes[at3].value : catalog.find((x) => x.slug === sheet)?.[part]?.find((r) => r.name === name)?.[key] ?? null;
+        const value = c.value == null ? null : String(c.value);
+        if (value == null) {
+          if (at3 >= 0) fixes.splice(at3, 1);
+        } else if (at3 >= 0) fixes[at3] = { sheet, part, name, key, value };
+        else fixes.push({ sheet, part, name, key, value });
+        logEntry(state2, { kind: "datasheet_fix", sheet, part, name, key, value, was });
+        applied.push({ op, sheet, part, name, key, value, was });
         break;
       }
       case "nerve_test": {
