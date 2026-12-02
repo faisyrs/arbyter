@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** One attack card that starts on a Weapons tab (drag weapons onto targets), then calm Hit and Wound tabs (datasheet start number, modifiers, "+ others", d6 dice), with datasheet corrections by long press.
+**Goal:** One attack card that starts on a Weapons tab (drag weapons onto targets), then decluttered Hit and Wound tabs that show only the datasheet start number, the modifiers with "+ others", the d6 dice and the next button, with datasheet corrections by long press.
 
 **Architecture:** Pure engine helpers (datasheet corrections, weapon labels and fire queries, generic modifiers, unrolled dice) in `js/engine/`, each tested; the card in `js/hud.js` is rebuilt on them. The Save and Damage tabs, allocation, the log and the AI stay as they are. "Update database" goes through a new guarded database function.
 
