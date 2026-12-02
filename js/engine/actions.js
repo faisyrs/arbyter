@@ -239,7 +239,23 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const was = new Set(members.flatMap((v) => v.models.filter((mm) => mm.slain).map((mm) => v.id + ":" + mm.mid)));
         let slain = 0;
         // Exact hits (the card resolved the saves per allocation group): each goes to its model; the excess is lost.
-        const hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
+        let hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
+        // Save dice (the AI's attacks): resolved here by allocation group, the target's Auto order, lowest die first.
+        let saveRows = null;
+        if (Array.isArray(c.saves)) {
+          const groups = E.allocationGroups(members.filter((v) => E.isOnTable(v)), E.sheetOf);
+          if (!groups?.length) fail("saves need a datasheet with Sv for every model of the target; send chunks instead");
+          const dmg = String(c.damage ?? "1").toUpperCase();
+          if (!E.parseDice(dmg)) fail("damage must be a number or dice like D3 or D6+1");
+          const ignoreOn = E.ignoreWoundsOn(E.sheetOf(u), u) ?? null;
+          const res = E.resolveSaves({ groups, order: E.autoOrder(groups), precision: c.precision ? groups.find((g) => g.character)?.id ?? null : null,
+            saves: c.saves.map(Number), pen: Math.abs(Number(c.ap) || 0), saveMod: Number(c.save_mod) || 0, set: null, adj: 0, damage: dmg, dChanges: [],
+            dLimit: E.RULESET.limits.D, dev: Math.max(0, Number(c.mortal) || 0), damageDice: (c.damage_rolls || []).map(Number), ignoreOn, ignoreDice: (c.ignore_rolls || []).map(Number) });
+          if (res.pending?.damage) fail("needs " + res.pending.damage + " more damage_rolls (" + dmg + " per failed save)");
+          if (res.pending?.ignore) fail("needs " + res.pending.ignore + " more ignore_rolls (wounds are ignored on " + ignoreOn + "+)");
+          hits = res.hits.map((h) => ({ unit: String(h.unit), mid: Number(h.mid), damage: h.damage }));
+          saveRows = res.rows.map((x) => ({ die: x.die, group: groups.find((g) => g.id === x.group)?.label ?? null, saved: x.saved }));
+        }
         for (const h of hits || []) {
           const v = members.find((x) => String(x.id) === h.unit);
           if (!v || !v.models.some((mm) => mm.mid === h.mid)) fail("hits: no model " + h.unit + ":" + h.mid + " in the unit");
@@ -259,8 +275,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
         const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
         const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive);
-        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(hits ? { allocation: hits } : {}), ...(struck ? { wiped, slainMids, slainModels } : {}) });
-        applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels });
+        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(hits ? { allocation: hits } : {}), ...(saveRows ? { saveGroups: saveRows } : {}), ...(struck ? { wiped, slainMids, slainModels } : {}) });
+        applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels, ...(saveRows ? { saves: saveRows } : {}) });
         break;
       }
       case "dice": {

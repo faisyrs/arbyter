@@ -576,3 +576,15 @@ test("a leader and its bodyguard are one unit for the AI: listed once, moved tog
     db.proposals.length = 0;
   }
 });
+
+test("the AI's attack with save dice is resolved by allocation group; without datasheet saves it asks for chunks", async () => {
+  const none = await call("propose_changes", { game_id: "g1", changes: [{ op: "attack", unit: "Riflemen", saves: [1], ap: 0, damage: 1 }] });
+  assert.match(none.error, /chunks/);
+  db.datasheets.push({ edition: 11, faction: "wardens", slug: "Riflemen", name: "Riflemen", profiles: [{ name: "Rifleman", W: "1", Sv: "4+", T: "3" }], keywords: ["INFANTRY"] });
+  try {
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "attack", unit: "Riflemen", saves: [1, 4, 6, 3], ap: -1, damage: 1 }] });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.applied[0].saves.map((x) => [x.die, x.saved]), [[1, false], [3, false], [4, false], [6, true]]);
+    assert.equal(db.proposals.at(-1).proposed_state.units[1].models.filter((m) => m.slain).length, 3);
+  } finally { db.datasheets.pop(); }
+});

@@ -402,6 +402,18 @@ function describeChanges(prev, next) {
 }
 
 // js/engine/attack.js
+function parseDice(expr) {
+  const s = String(expr ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!s || s === "-") return null;
+  const m = s.match(/^(\d*)D(\d+)(?:\+(\d+))?$/);
+  if (m) return { n: Number(m[1] || 1), sides: Number(m[2]), plus: Number(m[3] || 0) };
+  const k = s.match(/^\d+$/);
+  return k ? { n: 0, sides: 0, plus: Number(s) } : null;
+}
+var diceFixed = (expr) => {
+  const d = parseDice(expr);
+  return d && !d.n ? d.plus : null;
+};
 function kwApplies(cond, targetKw) {
   if (!cond) return true;
   const neg = /^non-/i.test(cond), list = cond.replace(/^non-/i, "").split("/").map((x) => x.trim().toUpperCase());
@@ -421,6 +433,31 @@ function weaponRules(w, targetKeywords = []) {
     else out[e.effect] = e.value;
   }
   return out;
+}
+var CHAR_ORDER = ["mul", "add", "div", "sub"];
+function modifyCharacteristic(base, changes = [], limit = {}) {
+  if (base == null || !Number.isFinite(Number(base))) return base ?? null;
+  const cs = (changes || []).filter((c) => c && Number.isFinite(Number(c.v)));
+  let v = Number(base);
+  for (const c of cs) if (c.op === "set") v = Number(c.v);
+  if (v === 0 && cs.some((c) => c.op === "set")) return 0;
+  for (const op of CHAR_ORDER) for (const c of cs) if (c.op === op) {
+    const n = Number(c.v);
+    v = op === "mul" ? v * n : op === "add" ? v + n : op === "div" ? n ? v / n : v : v - n;
+  }
+  v = Math.ceil(v - 1e-9);
+  if (limit?.min != null) v = Math.max(limit.min, v);
+  if (limit?.max != null) v = Math.min(limit.max, v);
+  return v;
+}
+function ignoreWoundsOn(sheet, unit) {
+  const names = KW.filter((x) => x.effect === "ignoreWounds").map((x) => x.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!names.length) return null;
+  const re = new RegExp("(?:" + names.join("|") + ")\\s*(\\d)\\+", "gi");
+  const texts = [...(sheet?.abilities || []).map((a) => (a.name || "") + " " + (a.summary || a.text || "")), ...(unit?.effects || []).map((e) => e.label || "")];
+  let best = null;
+  for (const t of texts) for (const m of t.matchAll(re)) best = Math.min(best ?? 7, Number(m[1]));
+  return best;
 }
 
 // js/engine/rules.js
@@ -2308,7 +2345,36 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const alive = (v) => v.models.some((mm) => !mm.slain);
         const was = new Set(members.flatMap((v) => v.models.filter((mm) => mm.slain).map((mm) => v.id + ":" + mm.mid)));
         let slain = 0;
-        const hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
+        let hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
+        let saveRows = null;
+        if (Array.isArray(c.saves)) {
+          const groups = allocationGroups(members.filter((v) => isOnTable(v)), sheetOf);
+          if (!groups?.length) fail("saves need a datasheet with Sv for every model of the target; send chunks instead");
+          const dmg = String(c.damage ?? "1").toUpperCase();
+          if (!parseDice(dmg)) fail("damage must be a number or dice like D3 or D6+1");
+          const ignoreOn = ignoreWoundsOn(sheetOf(u), u) ?? null;
+          const res = resolveSaves({
+            groups,
+            order: autoOrder(groups),
+            precision: c.precision ? groups.find((g) => g.character)?.id ?? null : null,
+            saves: c.saves.map(Number),
+            pen: Math.abs(Number(c.ap) || 0),
+            saveMod: Number(c.save_mod) || 0,
+            set: null,
+            adj: 0,
+            damage: dmg,
+            dChanges: [],
+            dLimit: RULESET.limits.D,
+            dev: Math.max(0, Number(c.mortal) || 0),
+            damageDice: (c.damage_rolls || []).map(Number),
+            ignoreOn,
+            ignoreDice: (c.ignore_rolls || []).map(Number)
+          });
+          if (res.pending?.damage) fail("needs " + res.pending.damage + " more damage_rolls (" + dmg + " per failed save)");
+          if (res.pending?.ignore) fail("needs " + res.pending.ignore + " more ignore_rolls (wounds are ignored on " + ignoreOn + "+)");
+          hits = res.hits.map((h) => ({ unit: String(h.unit), mid: Number(h.mid), damage: h.damage }));
+          saveRows = res.rows.map((x) => ({ die: x.die, group: groups.find((g) => g.id === x.group)?.label ?? null, saved: x.saved }));
+        }
         for (const h of hits || []) {
           const v = members.find((x) => String(x.id) === h.unit);
           if (!v || !v.models.some((mm) => mm.mid === h.mid)) fail("hits: no model " + h.unit + ":" + h.mid + " in the unit");
@@ -2330,8 +2396,8 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
         const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
         const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive);
-        logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...hits ? { allocation: hits } : {}, ...struck ? { wiped, slainMids, slainModels } : {} });
-        applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels });
+        logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...hits ? { allocation: hits } : {}, ...saveRows ? { saveGroups: saveRows } : {}, ...struck ? { wiped, slainMids, slainModels } : {} });
+        applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels, ...saveRows ? { saves: saveRows } : {} });
         break;
       }
       case "dice": {
@@ -2479,9 +2545,9 @@ var PHASE_GUIDE = {
   deployment: { yours: "Deployment: get_map for zones; propose_deployment for the whole army; remember units that deploy forward or move before the battle, and units kept in reserves.", opponents: "Opponent deploying: note where their threats are." },
   command: { yours: "Command phase: CP gained; nerve tests for units below half strength; check command-phase abilities/stratagems (search_rules now=true) and what scores now (get_applicable_scoring).", opponents: "Opponent's Command phase: note their CP and any shaken units." },
   movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
-  shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
+  shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict. Propose it as attack with your save dice (saves, ap, damage): the engine allocates it by group.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
   charge: { yours: "Charge: charge roll 2D6 vs distance (enemies within 12\u2033); check modifiers (search_rules event=['charge']) and the risk of reaction fire.", opponents: "Opponent's Charge: counter-charge / reaction fire options \u2014 get_stratagems phase=charge turn=opponents." },
-  fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems.", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." }
+  fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems. Propose damage as attack with your save dice (saves, ap, damage).", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." }
 };
 var TOOL_GUIDE = {
   list_games: "Next: get_turn_brief(game_id, side). Record your plan with agent_notes so it is repeated in later results.",
@@ -2629,6 +2695,123 @@ function placementError(state2, u, p, rule) {
   return null;
 }
 
+// js/engine/allocation.js
+var num = (v) => {
+  const n = parseInt(String(v ?? "").replace(/[^\d-]/g, ""), 10);
+  return Number.isFinite(n) ? n : null;
+};
+var isCharacter = (sheet) => (sheet?.keywords || []).some((k) => String(k).toUpperCase() === "CHARACTER");
+function allocationGroups(members, sheetOf2) {
+  const groups = [];
+  for (const u of members || []) {
+    const sheet = sheetOf2(u);
+    if (!sheet) return null;
+    const character = isCharacter(sheet);
+    for (const m of u.models || []) {
+      if (m.slain) continue;
+      const p = modelProfile(sheet, m), Sv = num(p?.Sv);
+      if (Sv == null) return null;
+      const W = maxWounds(u, m, sheet) ?? 1, invuln = num(p?.invuln), wounds = m.wounds ?? W;
+      const id = character ? "c:" + u.id + ":" + m.mid : "g:" + W + "|" + Sv + "|" + (invuln ?? "-");
+      let g = groups.find((x) => x.id === id);
+      if (!g) groups.push(g = { id, label: "", units: [], character, W, Sv, invuln, models: [], wounded: false });
+      if (!g.units.includes(u.name)) g.units.push(u.name);
+      g.models.push({ unit: u.id, mid: m.mid, wounds, max: W });
+      if (wounds < W) g.wounded = true;
+    }
+  }
+  return groups.map(({ units, ...g }) => ({ ...g, label: units.join(" + ") }));
+}
+function autoOrder(groups) {
+  const rank = (g) => (g.character ? 2 : 0) + (g.wounded ? 0 : 1);
+  const unitOf = (g) => String(g.models?.[0]?.unit), units = [...new Set(groups.map(unitOf))];
+  return groups.map((g, i) => [g, i]).sort(([a, i], [b, j2]) => rank(a) - rank(b) || (a.character ? 0 : units.indexOf(unitOf(a)) - units.indexOf(unitOf(b)) || (b.models?.length || 0) - (a.models?.length || 0)) || i - j2).map(([g]) => g.id);
+}
+function resolveSaves(r) {
+  const groups = (r.groups || []).map((g) => ({ ...g, models: g.models.map((m) => ({ ...m })) }));
+  const order = [...(r.order || []).map((id) => groups.find((g) => g.id === id)).filter(Boolean), ...groups.filter((g) => !(r.order || []).includes(g.id))];
+  const alive = (g) => g.models.some((m) => m.wounds > 0);
+  const current = () => {
+    const p = r.precision && groups.find((g) => g.id === r.precision);
+    return p && alive(p) ? p : order.find(alive) || null;
+  };
+  const needOf = (g) => Math.min(7, Math.max(2, r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0)));
+  const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || g.invuln != null && die >= g.invuln);
+  const fixed = diceFixed(r.damage), dmgQ = r.damageDice || [], igQ = r.ignoreDice || [];
+  let usedDamage = 0, usedIgnore = 0, pending = null, stalled = null, stuckPoints = 0;
+  const rows = [], mortal = [], hits = [], slain = [];
+  const inflict = (g) => {
+    let raw = fixed;
+    if (raw == null) {
+      if (usedDamage >= dmgQ.length) {
+        stalled = "damage";
+        return null;
+      }
+      raw = Number(dmgQ[usedDamage++]?.total ?? dmgQ[usedDamage - 1]) || 0;
+    }
+    const damage = modifyCharacteristic(raw, r.dChanges || [], r.dLimit || { min: 1 });
+    let ignored = 0;
+    if (r.ignoreOn != null) for (let k = 0; k < damage; k++) {
+      if (usedIgnore >= igQ.length) {
+        stalled = "ignore";
+        stuckPoints = damage - k;
+        return null;
+      }
+      if (Number(igQ[usedIgnore++]) >= r.ignoreOn) ignored++;
+    }
+    const m = g.models.find((x) => x.wounds > 0 && x.wounds < x.max) || g.models.find((x) => x.wounds > 0);
+    const lost = Math.min(m.wounds, damage - ignored);
+    m.wounds -= lost;
+    if (lost > 0) hits.push({ unit: m.unit, mid: m.mid, damage: lost });
+    if (m.wounds <= 0) slain.push({ unit: m.unit, mid: m.mid });
+    return { group: g.id, unit: m.unit, mid: m.mid, damage, ignored, lost };
+  };
+  const sorted = (r.saves || []).map((die, index) => ({ die, index })).sort((a, b) => a.die - b.die || a.index - b.index);
+  let failed = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const { die, index } = sorted[i], g = current();
+    if (!g) {
+      rows.push({ index, die, group: null, unit: null, mid: null, need: null, invuln: null, saved: null, damage: 0, ignored: 0, lost: 0 });
+      continue;
+    }
+    const row = { index, die, group: g.id, need: needOf(g), invuln: g.invuln, saved: savedBy(g, die), unit: null, mid: null, damage: 0, ignored: 0, lost: 0 };
+    if (!row.saved) {
+      const a = stalled ? null : inflict(g);
+      if (a) Object.assign(row, a, { group: g.id });
+      else row.waiting = true;
+      failed++;
+    }
+    rows.push(row);
+  }
+  let devLeft = r.dev || 0;
+  for (let k = 0; k < (r.dev || 0) && !stalled; k++) {
+    const g = current();
+    if (!g) break;
+    const a = inflict(g);
+    if (a) {
+      mortal.push(a);
+      devLeft--;
+    }
+  }
+  if (stalled) {
+    const waiting = rows.filter((x) => x.waiting).length;
+    if (stalled === "damage") pending = { damage: Math.max(1, waiting + devLeft), ignore: 0 };
+    else pending = { damage: 0, ignore: Math.max(1, stuckPoints + (waiting - 1 + devLeft) * (fixed ?? 1)) };
+  }
+  return {
+    rows,
+    mortal,
+    hits,
+    slain,
+    unsaved: failed + (r.dev || 0),
+    pending,
+    usedDamage,
+    usedIgnore,
+    order: order.map((g) => g.id),
+    needs: Object.fromEntries(groups.map((g) => [g.id, needOf(g)]))
+  };
+}
+
 // js/engine/scoring.js
 var CAPS = { primary: 45, secondary: 45, painted: 10 };
 function conditionKey(kind, mission, index) {
@@ -2737,9 +2920,15 @@ var changeSchema = {
   properties: {
     op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain"] },
     alone: { type: "boolean", description: "move/pile_in/consolidate: move only this member of a unit with attached leaders (by default the whole unit moves by the same amount)" },
-    chunks: { type: "array", items: { type: "number" }, description: "attack: the damage of each failed save, then each mortal wound" },
+    saves: { type: "array", items: { type: "integer" }, description: "attack (preferred): one save die per attack that wounded. The engine splits the target into allocation groups (one per CHARACTER model; others by W, Sv and InSv), takes them in the defender's usual order and resolves the dice lowest first against the current group (core rules 05.03-05.04). Needs ap and damage; mortal, damage_rolls, ignore_rolls, save_mod and precision as they apply. If dice are missing the change is refused with how many more it needs" },
+    ap: { type: "integer", description: "attack with saves: the weapon's AP after modifiers (e.g. -1)" },
+    mortal: { type: "integer", description: "attack with saves: mortal wounds from critical wounds (each of the weapon's Damage, one model each), after the saves" },
+    damage_rolls: { type: "array", items: { type: "integer" }, description: "attack with saves: rolled Damage totals for a dice Damage (D3, D6+1), used in order per failed save, then per mortal wound" },
+    ignore_rolls: { type: "array", items: { type: "integer" }, description: "attack with saves: D6s for the target's ignore-wounds ability, one per point of damage, used in order" },
+    save_mod: { type: "integer", description: "attack with saves: modifier to the armour save rolls (+1 cover); an invulnerable save is never modified" },
+    chunks: { type: "array", items: { type: "number" }, description: "attack (when the target has no datasheet saves): the damage of each failed save, then each mortal wound" },
     order: { type: "array", items: { type: "object" }, description: "attack: [{unit, mid}] models in the order they take the damage (a wounded model goes first; the bodyguard before its characters)" },
-    precision: { type: "boolean", description: "attack: the weapon can pick out characters, so a chosen character may take the damage first" },
+    precision: { type: "boolean", description: "attack: the weapon can pick out characters: with saves, the first character's group takes the attacks first; with chunks, a chosen character may take the damage first" },
     unit: UNIT,
     x: { type: "number" },
     y: { type: "number" },
@@ -2757,7 +2946,7 @@ var changeSchema = {
     cp: { type: "integer", description: "stratagem: CP cost" },
     wounds: { type: "integer", description: "damage: total wounds, or number of failed saves when damage is given" },
     remove_now: { type: "boolean", description: "damage: remove models brought to 0 wounds at once instead of marking them slain" },
-    damage: { type: "integer", description: "damage: D characteristic per failed save (no spill-over)" },
+    damage: { type: ["integer", "string"], description: "damage: D characteristic per failed save (no spill-over); attack with saves: the weapon's Damage, a number or dice like D3" },
     model: { type: "integer" },
     count: { type: "integer" },
     indexes: { type: "array", items: { type: "integer" } },

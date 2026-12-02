@@ -24,8 +24,12 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    with the leaders in `attached`. A `move`, `pile_in` or `consolidate` of any member moves the others by the same
    amount, each against its own allowance; `alone: true` moves one member only. Advance, charge and pile-in rolls apply to every
    member. To inflict damage on such a unit, use
-   `attack` (`chunks`: the damage of each failed save, then mortal wounds; `precision: true` when the attack can pick out
-   characters): the bodyguard takes it before the characters, a wounded model first. A member whose models are all
+   `attack` with `saves` (one save die per wounding attack), `ap` and `damage` (plus `mortal`, `damage_rolls`,
+   `ignore_rolls`, `save_mod` and `precision` as they apply): the engine resolves the dice by allocation group, as the
+   app's attack card does (see Saves and allocation), and refuses the change, saying how many dice it needs, when
+   damage or ignore-wounds dice run out. For a target without datasheet saves, send `chunks` (the damage of each
+   failed save, then mortal wounds; `precision: true` when the attack can pick out characters) instead: the bodyguard
+   takes it before the characters, a wounded model first. A member whose models are all
    removed drops out, and the survivors stay one unit; a nerve test covers every member, with the best Leadership.
    During deployment a `move` repositions a unit with no movement budget; it is checked instead for its deployment zone,
    more than 8″ from enemy models, overlaps and coherency (warnings).
