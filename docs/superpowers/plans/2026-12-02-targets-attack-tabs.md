@@ -1,0 +1,151 @@
+# Targets and Attack tabs, fired results, undo, zero-result steps: Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Split the Weapons tab into Targets and Attack tabs with one-tap firing, keep each unit's card for the phase so fired results can be reopened read-only, add an undo button to the unapplied attack, say clearly when a step has nothing to roll, show models' damage when choosing them, and call unsaved wounds injuries.
+
+**Architecture:** The card modules in `js/card/` stay browser-only; anything worth unit-testing goes in a DOM-free module (`js/card/undo.js`) or the engine. The Weapons tab state `W` gains `tab` ("targets" | "attack") in place of `shooting`, and one `W` is kept per attacking unit per phase. The undo history is a list of snapshots of the attack's own data, recorded in the card's `draw()` whenever that data changed.
+
+**Tech Stack:** Plain ES modules in the browser, `node --test` for tests (source checks through `readFileSync` / `appSource()` for browser-only code).
+
+**Spec:** `docs/superpowers/specs/2026-12-02-targets-attack-tabs-design.md`
+
+## Global Constraints
+
+- No content names (army, unit, weapon or rule names from the game) in code, tests or docs; `test/names.test.js` enforces it. Use Rifle, Flamer, Scouts, Tank, Gunners.
+- Wording: "injury" / "injuries" for a failed save or mortal wound; "casualty" / "casualties" for a model reduced to 0 wounds. "Damaged" is not used for either.
+- Messages, exactly: "No hits, so no wound rolls.", "No wounds, so no saves.", "Applied: use Undo to change it."
+- Tab names, exactly: `Targets`, `Attack`, `Hit`, `Wound`, `Save`, `Damage`. Targets' bottom button "Attack ▸"; Attack's "Done ✓".
+- The undo button shows "↶" with title "Undo the last change to this attack"; it never shows on an applied attack.
+- Animations under half a second, skipped under `prefers-reduced-motion`.
+- Durable prose states the present; no ticket references in code.
+
+## Review Focus
+
+1. A pending attack reopened from the Attack tab after undoing past a roll: the history and dice must match what is shown (Task 1 test "undo survives leaving and reopening the attack").
+2. Undo right after the attack opened: greyed, nothing changes (Task 1 test "nothing to undo at first").
+3. A ✓ group whose attack was applied with nothing to allocate ("Log the attack (no damage)") must still reopen read-only (Task 6 source test checks `allocateAttack`'s early return stores the applied attack via `attackBack`).
+4. Two weapons of one kind split across two targets: the Attack tab combines per target only, and each target fires its own attack (Task 5 engine test).
+5. Double-tapping a unit that has kept placements but has fired nothing starts targeting, not the card (Task 6 source test on `reopenWeapons`).
+
+---
+
+### Task 1: Undo history for an unapplied attack
+
+**Files:**
+- Create: `js/card/undo.js` (no DOM, no bridge imports)
+- Modify: `js/card/card.js` (`openAttackCard`: record in `draw`, header button)
+- Test: `test/attack-undo.test.js`
+
+**Interfaces:**
+- Produces: `UNDO_KEYS: string[]`; `recordUndo(A): void` (pushes a snapshot when the attack's data differs from the last one); `undoAttack(A): boolean` (restores the previous snapshot; false when none); `canUndo(A): boolean`. History lives in `A.undo` (array of snapshots); the first snapshot is the attack as opened.
+- `UNDO_KEYS`: `attacks atkRoll atkTotals hit hitFirst hitRe wound woundFirst woundRe save saveFirst saveRe dmg ignoreRoll ignoreDice over set adj drop reroll conds genN alloc damage ignoreOn critHitOn`, plus `ui.step` (stored as `step`).
+- Snapshots are `structuredClone`s (Sets survive); comparison uses `JSON.stringify` with a replacer turning a Set into a sorted array.
+
+- [ ] **Step 1: Write the failing tests** in `test/attack-undo.test.js`:
+  - "nothing to undo at first": `A = { hit: null, over: {}, conds: [], ui: { step: "hit" } }`; `recordUndo(A)`; `canUndo(A) === false`; `undoAttack(A) === false`.
+  - "each change is one undo step, back to the attack as opened": record; set `A.hit = [1, 4, 6]`, record; set `A.ui.step = "wound"`, record; `undoAttack` → `A.ui.step === "hit"`, `A.hit` deep-equals `[1, 4, 6]`; `undoAttack` → `A.hit === null`; `canUndo` false.
+  - "redrawing without a change adds nothing": record twice with no change → `A.undo.length === 1`.
+  - "a die sent back (a Set) and a switched rule are restored": `A.reroll = { hit: new Set([2]) }`, `A.conds = [{ id: "x", on: true }]`; record; change both; record; undo → `A.reroll.hit` is a Set containing 2, `A.conds[0].on === true`.
+  - "undo survives leaving and reopening the attack": after two changes and one undo, `recordUndo(A)` again (a reopen redraw) adds nothing and `canUndo(A)` is still true.
+  - Source check: `card.js` calls `recordUndo(A)` inside `draw` and builds the button only when `!A.applied` (`/!A\.applied \? el\("button", \{ class: "ac-undo"/`).
+- [ ] **Step 2:** `node --test test/attack-undo.test.js` → FAIL (module missing).
+- [ ] **Step 3:** Implement `js/card/undo.js`. In `openAttackCard`'s `draw`: call `recordUndo(A)` first unless `A.applied`; add the header button before the D6 box: disabled when `!canUndo(A)`, on click `if (undoAttack(A)) draw()`. Undoing must not itself record a new snapshot (restore then the next `recordUndo` sees no change).
+- [ ] **Step 4:** `node --test test/attack-undo.test.js` → PASS; `npm test` → all pass.
+- [ ] **Step 5:** Commit "The attack card has an undo button that takes back the last roll, die, rule switch or step change until the attack is applied".
+
+### Task 2: Injuries and casualties
+
+**Files:**
+- Modify: `js/engine/steps.js` (`stepButton` save label), `js/card/card.js` (`COUNTER_LABEL.unsaved`, the Damage tab lines and tallies, the Apply button)
+- Test: `test/attack-steps.test.js` (update the two "unsaved" button assertions), `test/card-header.test.js` or a new test in `test/attack-steps.test.js` for the card text
+
+**Interfaces:** `E.stepButton(S, "save", …).label` is `"<n> injuries ▸"` (`"1 injury ▸"` for one).
+
+- [ ] **Step 1: Tests:** change the existing assertions to `{ label: "2 injuries ▸", … }` and `{ label: "1 injury ▸", … }`. Add a source test "the Damage tab counts injuries, damage and casualties": `card.js` contains `" per injury"`, no `"per unsaved wound"`, a tally labelled `"Injuries"` and one labelled `"Casualties"` (no `"Slain"` tally), and the grouped Apply button text `" casualties ▸"`.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. The Damage tab tallies, both views: Injuries (failed saves + mortal wounds), Damage dealt, Casualties (grouped view: models slain; ungrouped view: no Casualties box, since allocation happens after), Ignored (only when `A.ignoreOn`). Grouped Apply: `"Apply: <d> damage, <k> casualties ▸"`. The source line "· N unsaved" becomes "· N injuries". The log text (`commit` messages) keeps "slain".
+- [ ] **Step 4:** `npm test` → all pass.
+- [ ] **Step 5:** Commit "The Damage tab counts injuries (hits that got through) apart from casualties (models reduced to 0 wounds)".
+
+### Task 3: Steps with nothing to roll say so
+
+**Files:**
+- Modify: `js/card/dice.js` (`diceArea`'s empty text), `js/card/card.js` (Save tab zone)
+- Test: `test/attack-steps.test.js`
+
+- [ ] **Step 1: Tests:**
+  - Engine: "a step with nothing to roll can still be carried on": hit dice `[1, 2, 3]` (bs 4) → `stepButton(s, "hit", { has: true })` is `{ label: "0 wound rolls ▸", act: "next", disabled: false }`, `stepButton(s, "wound")` is `{ label: "0 saves ▸", act: "next", disabled: false }`, `stepButton(s, "save")` is `{ label: "0 injuries ▸", act: "next", disabled: false }`. (This passes already; it pins the behaviour.)
+  - Source: `dice.js` contains `"No hits, so no wound rolls."` used when `key === "wound" && !st.count`; `card.js` contains `"No wounds, so no saves."` shown on the Save tab when `!st.count`; the [+] button is still drawn in both cases.
+- [ ] **Step 2:** Run → source tests FAIL.
+- [ ] **Step 3:** Implement the two messages (the Hit tab with no attacks keeps "No dice to roll.").
+- [ ] **Step 4:** `npm test` → all pass.
+- [ ] **Step 5:** Commit "When every hit misses (or nothing wounds), the next tab says there is nothing to roll and still lets dice be added".
+
+### Task 4: Damage shown when choosing models
+
+**Files:**
+- Modify: `js/card/pickers.js` (`pickBar` modelPick and orderPick lists, style)
+- Test: `test/attack-steps.test.js` or `test/allocation.test.js` (source check)
+
+- [ ] **Step 1: Test** "choosing models shows each model's wounds and marks damaged ones": in `pickers.js`, both the modelPick and orderPick list buttons include the wounds text helper and the class `hurt` when `m.wounds < max`; the stylesheet has `#pickBar .list button.hurt`.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement with one helper `woundsText(v, m)` (" · 2/3W" for a model with more than one wound, "" otherwise) used by all four lists, and `hurt` added to the class of a damaged model (orange border).
+- [ ] **Step 4:** `npm test` → pass.
+- [ ] **Step 5:** Commit "Choosing which models take damage shows each model's wounds, and damaged models stand out".
+
+### Task 5: Targets and Attack tabs
+
+**Files:**
+- Modify: `js/card/weapons.js` (tabs, Attack tab drawing and tapping, combine animation, footer, Retarget), `js/card/card.js` (strip: Targets and Attack buttons in place of Weapons; `attackBack(A, tab)`), `js/ui/bridge.js` + `js/hud.js` (`enterTargeting` forwarder)
+- Test: `test/weapons-tab.test.js`, `test/firing.test.js`
+
+**Interfaces:**
+- `W.tab: "targets" | "attack"` replaces `W.shooting`.
+- `export const attackBack = (A, tab) => …` passes `tab` to `backToWeapons(A, tab)`; `backToWeapons(A, tab = "attack")` sets `W.tab`.
+- Bridge: `export const enterTargeting = (...a) => hud.enterTargeting(...a);` and `enterTargeting` added to `connect({...})`.
+
+- [ ] **Step 1: Tests:**
+  - Engine (`firing.test.js`) "the Attack tab's groups ignore splits but not targets": `labelGroups` with `split` empty over labels r1..r4 placed `{ r1: 9, r2: 9, r3: 8, r4: 9 }` gives `[["9", 3], ["8", 1]]` as `[area, count]`.
+  - Source (`weapons-tab.test.js`):
+    - the strip in `weaponsTab` has buttons `"Targets"` and `"Attack"`; no `"Move weapons"` text, no `W.shooting`, no per-target `btn(verb` Shoot button;
+    - the Attack tab calls `E.labelGroups(` with `split: new Set()`;
+    - tapping a group in the Attack tab calls `fire(W, t, ` and `fire` opens the card directly (`openAttackCard(A)`) when `!A.setup.attacksExpr`;
+    - `card.js`'s strip has `attackBack(A, "targets")` and `attackBack(A, "attack")`;
+    - an animation helper `combine(` uses `animate(` and checks `prefers-reduced-motion`;
+    - Targets footer text `"Attack ▸"`, Attack footer `"Done ✓"`, a `"Retarget"` link calling `enterTargeting(`.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+  - Targets tab: today's drawing with `W.split`; footer "Attack ▸" (enabled when a weapon is placed and unfired) sets `W.tab = "attack"`.
+  - Attack tab: labels from `labelGroups(..., split: new Set())`, not draggable. A tap on an unfired group in a target or character area finds the matching entry of `kindsOn(W, t)` (same unit, weapon, precision) and calls `fire`. Fixed attacks: `fire` marks the labels opened and calls `openAttackCard(A)`. Random attacks: the roll row "Flamer (3 + 5) 8 attacks ▸" as now. Labels in No target are greyed and do nothing. Footer: "Done ✓" (enabled when nothing placed is left unfired and something has fired), with the hint "Tap a weapon to attack with it."
+  - `combine(box, before)`: before redrawing into the Attack tab, record each label's rect by its `data-ids` (every label id in the group, comma-joined); after, for every old node whose ids all fall in one new node with more ids, a fixed-position clone slides from the old rect to the new one and fades out (≤ 350 ms); the new node fades in.
+  - Card strip: `Targets` and `Attack` buttons (when `A.from`) call `close(); attackBack(A, "targets" | "attack")`. The ✕ goes back to the Attack tab.
+- [ ] **Step 4:** `npm test` → all pass.
+- [ ] **Step 5:** Commit "The Weapons tab is now two: Targets, where weapons are dragged onto targets, and Attack, where a tap on a weapon fires it (its labels on that target combine into one attack)".
+
+### Task 6: Reopening a unit's card and its fired attacks
+
+**Files:**
+- Modify: `js/card/weapons.js` (kept cards, `reopenWeapons`, applied attacks per label, ✓ tap), `js/card/card.js` (read-only card), `js/hud.js` (double tap)
+- Test: `test/weapons-tab.test.js`
+
+**Interfaces:**
+- `export function reopenWeapons(u, melee = false): HTMLElement | null` — opens the kept card for `u` this phase on the Attack tab when it has fired something (`W.done.size > 0`), else returns null.
+- Kept cards: `const kept = new Map()` keyed `u.id + "|" + melee`, emptied when `turnKey()` changes; `weaponsFor` reads and writes it (replacing `current`).
+- `W.appliedBy: Map<labelId, A>` set in `backToWeapons` for every label of an applied attack.
+
+- [ ] **Step 1: Tests (source):**
+  - `weapons.js` has `const kept = new Map()` and no `let current`; `reopenWeapons` returns null unless `W.done.size`;
+  - `backToWeapons` sets `W.appliedBy.set(` for `A.fired`;
+  - a ✓ group's tap opens `openAttackCard(W.appliedBy.get(`;
+  - `hud.js` double tap: `if (!reopenWeapons(` before `enterTargeting(hit)`;
+  - `card.js`: when `A.applied`, the box gets class `ro`, the note `"Applied: use Undo to change it."` shows, every step is enabled in the strip, and the stylesheet has `#attackCard.ro .ac-body{pointer-events:none`.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. The read-only card wraps the step content in `el("div", { class: "ac-body", style: "display:contents" }, ...)`; the header names, the strip, ✕ and the D6 stay live; no undo button (Task 1). Reopening a unit uses its kept targets (`W.targets` mapped through `liveUnit`).
+- [ ] **Step 4:** `npm test` → all pass.
+- [ ] **Step 5:** Commit "A unit that has shot reopens its card on a double tap, and a fired weapon reopens its attack, read-only, with its dice and results".
+
+### Task 7: Browser check and release
+
+- [ ] Browser check by the recipe (debug copy, fresh port, `window.battlefieldHud.wt`): drag Rifle ×3 onto Scouts and split one onto Tank; Attack tab shows one Rifle per target with the combine animation; tap fires straight to Hit; roll, undo (dice back to d6), roll, go to Attack tab and back (undo still available); all misses → Wound says "No hits, so no wound rolls."; apply; ✓ tap opens read-only; double tap path via `reopenWeapons`. No page errors.
+- [ ] `npm test`; fast-forward main; push `main` and `main:release`; if `dist/` changed, pin and deploy the MCP function by the release recipe.
