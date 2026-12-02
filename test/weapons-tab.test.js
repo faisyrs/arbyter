@@ -41,7 +41,7 @@ test("a long press works on a phone, only from the primary button, and a correct
   const hold = dom.slice(dom.indexOf("export function holdable("));
   assert.match(hold, /userSelect: "none"/);
   assert.match(hold, /webkitTouchCallout: "none"/);
-  assert.match(hold, /touchAction: "manipulation"/);
+  assert.match(dom, /\.holdable\{touch-action:manipulation\}/); assert.match(hold, /classList\.add\("holdable"\)/);
   assert.match(hold, /if \(e\.button\) return/);
   assert.match(hold, /"contextmenu", \(e\) => e\.preventDefault\(\)/);
   const pop = readFileSync(new URL("../js/card/popups.js", import.meta.url), "utf8");
@@ -52,4 +52,11 @@ test("a long press works on a phone, only from the primary button, and a correct
 test("MCP.md says a game's corrections reach everyone", () => {
   const md = readFileSync(new URL("../MCP.md", import.meta.url), "utf8");
   assert.match(md, /state\.datasheetFixes/);
+});
+
+test("a long-press target leaves touch-action to the stylesheet, so a die's own touch-action:none (dragging) still wins", async () => {
+  const dom = (await import("node:fs")).readFileSync(new URL("../js/ui/dom.js", import.meta.url), "utf8");
+  assert.doesNotMatch(dom, /touchAction:/);
+  assert.match(dom, /classList\.add\("holdable"\)/);
+  assert.match(dom, /\.holdable\{[^}]*touch-action:manipulation/);
 });

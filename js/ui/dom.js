@@ -33,11 +33,14 @@ export function sheet(title, build) {
 
 /** A long press: holding the node for 500 ms calls onHold and swallows the click that follows; a press that moves or
     is released earlier is an ordinary tap. */
+document.head.append(Object.assign(document.createElement("style"), { textContent: ".holdable{touch-action:manipulation}" }));
 export function holdable(node, onHold, ms = 500) {
   let timer = null, held = false, x0 = 0, y0 = 0;
   const stop = () => { clearTimeout(timer); timer = null; };
   // No text selection, callout or context menu while pressing, or a phone cancels the press at about 500 ms.
-  Object.assign(node.style, { userSelect: "none", webkitUserSelect: "none", webkitTouchCallout: "none", touchAction: "manipulation" });
+  // touch-action comes from the .holdable rule, so a more specific rule (a draggable die's touch-action:none) still wins.
+  Object.assign(node.style, { userSelect: "none", webkitUserSelect: "none", webkitTouchCallout: "none" });
+  node.classList.add("holdable");
   node.addEventListener("pointerdown", (e) => { if (e.button) return; held = false; x0 = e.clientX; y0 = e.clientY; stop(); timer = setTimeout(() => { timer = null; held = true; onHold(e); }, ms); });
   node.addEventListener("pointermove", (e) => { if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
   for (const t of ["pointerup", "pointercancel", "pointerleave"]) node.addEventListener(t, stop);
