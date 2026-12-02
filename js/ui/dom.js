@@ -30,3 +30,16 @@ export function sheet(title, build) {
   d.showModal();
   return d;
 }
+
+/** A long press: holding the node for 500 ms calls onHold and swallows the click that follows; a press that moves or
+    is released earlier is an ordinary tap. */
+export function holdable(node, onHold, ms = 500) {
+  let timer = null, held = false, x0 = 0, y0 = 0;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  node.addEventListener("pointerdown", (e) => { held = false; x0 = e.clientX; y0 = e.clientY; stop(); timer = setTimeout(() => { timer = null; held = true; onHold(e); }, ms); });
+  node.addEventListener("pointermove", (e) => { if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+  for (const t of ["pointerup", "pointercancel", "pointerleave"]) node.addEventListener(t, stop);
+  node.addEventListener("contextmenu", (e) => { if (held || timer) e.preventDefault(); });
+  node.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  return node;
+}

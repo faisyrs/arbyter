@@ -315,6 +315,10 @@ function entryText(e, state2) {
         return "Deployment starts \xB7 attacker " + side(e.attacker);
       case "deployment_end":
         return "Deployment done \xB7 " + side(e.first) + " go first";
+      case "datasheet_fix": {
+        const sh = catalog.find((x) => x.slug === e.sheet)?.name || e.sheet;
+        return sh + " " + e.name + ": " + e.key + (e.value == null ? " correction removed" : " " + (e.was ?? "\u2013") + " \u2192 " + e.value);
+      }
       case "gear":
         return e.name + ": " + (e.models || []).map((n) => "#" + n).join(", ") + " now carry " + ((e.gear || []).join(", ") || "nothing");
       case "secondary":

@@ -8,7 +8,9 @@
 const getUnits = () => units;
 const getCanvas = () => canvas;
 const getCtx = () => ctx;
-export { getUnits as units, getCanvas as canvas, getCtx as ctx };
+const getSession = () => cloudSession;
+export { getUnits as units, getCanvas as canvas, getCtx as ctx, getSession as session };
+export const cloudRequest = (...a) => globalThis.cloudRequest(...a);
 export const render = (...a) => globalThis.render(...a);
 export const snap = (...a) => globalThis.snap(...a);
 export const pt = (...a) => globalThis.pt(...a);

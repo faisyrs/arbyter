@@ -2,6 +2,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
+import { appSource } from "./app-source.js";
 
 const sheet = (slug) => ({
   slug, name: "Sheet " + slug, profiles: [{ name: "Alpha", M: '6"', T: "4", Sv: "3+", W: "2" }],
@@ -87,4 +88,24 @@ test("corrections survive a save and load of the game", () => {
   const saved = JSON.parse(JSON.stringify(E.apply(game(), { type: "datasheet_fix", ...fix() }).state));
   const loaded = E.upgradeState(E.checkState(saved));
   assert.deepEqual(loaded.datasheetFixes, [fix()]);
+});
+
+test("the game log reads a correction and its removal", () => {
+  E.useDatasheets([sheet("a")]);
+  let r = E.apply(game(), { type: "datasheet_fix", ...fix() });
+  const e1 = r.events.find((e) => e.kind === "datasheet_fix");
+  assert.equal(E.entryText(e1, r.state), "Sheet a Gun: S 5 → 6");
+  E.useDatasheets(E.correctSheets([sheet("a")], r.state.datasheetFixes));
+  r = E.apply(r.state, { type: "datasheet_fix", ...fix({ value: null }) });
+  assert.match(E.entryText(r.events.find((e) => e.kind === "datasheet_fix"), r.state), /Sheet a Gun: S correction removed/);
+});
+
+test("datasheet values on the card open the correction dialog on a long press", () => {
+  const src = appSource();
+  assert.match(src, /function openCorrection\(/);
+  assert.match(src, /holdable\(/);
+  assert.match(src, /act\(\{ type: "datasheet_fix"/);
+  assert.match(src, /function refreshAttack\(/);
+  assert.match(src, /is_content_editor/);
+  assert.match(src, /datasheet_correct/);
 });

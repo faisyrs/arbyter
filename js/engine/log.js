@@ -199,6 +199,7 @@ export function entryText(e, state) {
       case "score": return side(e.side) + " " + (e.mission ? "score " + e.mission : (e.score === "cp" ? "CP" : e.score) + " " + (e.delta > 0 ? "+" : "") + e.delta) + (e.reason ? " (" + e.reason + ")" : "");
       case "deployment_start": return "Deployment starts · attacker " + side(e.attacker);
       case "deployment_end": return "Deployment done · " + side(e.first) + " go first";
+      case "datasheet_fix": { const sh = catalog.find((x) => x.slug === e.sheet)?.name || e.sheet; return sh + " " + e.name + ": " + e.key + (e.value == null ? " correction removed" : " " + (e.was ?? "–") + " → " + e.value); }
       case "gear": return e.name + ": " + (e.models || []).map((n) => "#" + n).join(", ") + " now carry " + ((e.gear || []).join(", ") || "nothing");
       case "secondary": return side(e.side) + " " + ({ remove: "put back", undiscard: "take back the discard of" }[e.action] || e.action) + " " + e.name + (e.action === "draw" || e.action === "choose" ? " (" + e.mode + ")" : "");
       case "proposal": return "AI proposal approved" + (e.modified ? " with the player's changes" : "") + (e.via === "chat" ? " in chat" : "") + (e.note ? ": " + e.note : "");

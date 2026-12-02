@@ -1,9 +1,9 @@
 // The attack card: one attack's state (newAttack), its numbers from the engine (attackCalc), the card over the board
 // (openAttackCard), and applying the result (applyHits, allocateAttack, applyAllocation) with its log entry (attackLog).
 import * as E from "../engine.js";
-import { el, btn, toast } from "../ui/dom.js";
+import { el, btn, toast, holdable } from "../ui/dom.js";
 import { units, render, snap, gs, act, commit, sheetFor, membersOf, unitById, visTo, factionOf, rules, strats, loadStrats, shooter, logDice, cinemaFinale, openShootCard, openFightCard } from "../ui/bridge.js";
-import { openRule } from "./popups.js";
+import { openRule, openCorrection } from "./popups.js";
 import { picking, setPicking, pickBar, endPick, startModelPick, startOrderPick } from "./pickers.js";
 
 /* ---------- attack sequence: Fire → hit → wound → save → damage → ignored wounds; every number can be edited ---------- */
@@ -24,10 +24,11 @@ export function diceRow(rolls, okFn, { critFn, onEdit, fresh } = {}) {
    engine (E.hitStep, E.woundStep, E.saveStep), applying the conditions that are switched on (E.attackConditions:
    weapon abilities and effects automatically, ability text as suggestions) plus the player's own modifiers and
    re-rolls. Any die can be changed by tapping it, and any count can be typed over. */
+const setupFor = (w, vs, v, q) => E.attackSetup(w, vs, v, { instances: q.shots || q.models || 1, halfInstances: q.halfShots || 0, cover: (q.coverShots || 0) > 0 && q.coverShots >= (q.shots || 0) });
 export function newAttack(attacker, m, w, v, q, opts = {}) {
   const vs = sheetFor(v), ms = sheetFor(m), st = gs();
   const near = opts.melee ? E.meleeReach(m, v) : visTo(m, v);
-  const setup = E.attackSetup(w, vs, v, { instances: q.shots || q.models || 1, halfInstances: q.halfShots || 0, cover: (q.coverShots || 0) > 0 && q.coverShots >= (q.shots || 0) });
+  const setup = setupFor(w, vs, v, q);
   const faction = factionOf(m, ms), det = E.playerSetup(st, m.side).detachment || null;
   const attackerRules = rules()?.factions?.[faction]?.army || [], detachmentRules = E.detachmentList(det).map((dn) => rules()?.detachments?.[faction]?.[dn]).filter(Boolean);
   // Units attached to the attacker (a leader and its bodyguard) bring their abilities; a leader's apply while it leads.
@@ -46,6 +47,19 @@ export function newAttack(attacker, m, w, v, q, opts = {}) {
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
     hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
     over: {}, stat: {}, fresh: null };
+}
+/** Re-read the weapon (by name) and the target's profile from the corrected datasheets and work the base numbers out
+    again; the dice, conditions and the player's choices stay. */
+export function refreshAttack(A) {
+  const ms = sheetFor(A.m), vs = sheetFor(A.v);
+  const w = (A.opts.melee ? ms?.melee : ms?.ranged)?.find((x) => x.name === A.w.name);
+  if (w) A.w = w;
+  A.vs = vs;
+  const setup = setupFor(A.w, vs, A.v, A.q), typedDamage = A.damage !== A.setup.damage;
+  A.setup = setup;
+  A.hitOn = setup.bs; A.woundOn = setup.woundOn; A.critWoundOn = setup.critWoundOn; A.saveOn = setup.saveOn; if (!typedDamage) A.damage = setup.damage; A.ignoreOn = setup.ignoreOn;
+  if (!A.atkRoll) A.attacks = setup.attacks;
+  return A;
 }
 // The engine's input for this attack: the base numbers, the rules, typed numbers, corrections, and every die rolled
 // or dropped.
@@ -283,10 +297,21 @@ export function openAttackCard(A) {
   // models fire it (N); the target's T, Sv and invulnerable save (Inv). Numbers only: a dice A stays as rolled.
   const STAT = { S: ["the weapon's Strength", () => A.w.S], T: ["the target's Toughness", () => A.setup.T], N: ["how many models fire this weapon", () => A.setup.instances],
     A: ["the weapon's Attacks per model", () => A.w.A], Sv: ["the target's save", () => A.setup.Sv], Inv: ["the target's invulnerable save", () => A.setup.invuln], AP: ["the weapon's AP", () => A.w.AP] };
+  // Where a characteristic shown on the card lives in the datasheets: the weapon's S, A and AP on the firing unit's
+  // datasheet, the target's T, Sv and invulnerable save on its first profile. null for what no datasheet holds (N).
+  const datasheetValue = (key) => {
+    const weapon = ["S", "A", "AP"].includes(key), sh = sheetFor(weapon ? A.m : A.v), part = weapon ? (A.opts.melee ? "melee" : "ranged") : "profiles";
+    const row = weapon ? A.w : sh?.profiles?.[0];
+    if (!sh?.slug || !row?.name || !["S", "A", "AP", "T", "Sv", "Inv"].includes(key)) return null;
+    const dk = key === "Inv" ? "invuln" : key;
+    return { sheet: sh.slug, sheetName: sh.name, part, name: row.name, key: dk, value: row[dk] == null ? "" : String(row[dk]) };
+  };
   const typedStat = (key) => {
     const [what, ownOf] = STAT[key], own = ownOf(), cur = A.stat[key] ?? own;
     const show = (v) => (v == null || v === "" ? "–" : (key === "Sv" || key === "Inv") && /^\d+$/.test(String(v)) ? v + "+" : String(v));
     const b = el("span", { class: "ac-box big", title: "Tap to type " + what + " (empty restores " + show(own) + ")" }, show(cur));
+    const fix = datasheetValue(key);
+    if (fix) holdable(b, () => openCorrection(fix.sheet, fix.part, fix.name, fix.key, fix.value, { sheetName: fix.sheetName, onDone: () => { delete A.stat[key]; refreshAttack(A); draw(); } }));
     b.onclick = () => {
       const i = el("input", { type: "text", inputmode: "numeric", value: String(cur ?? "").replace(/\+$/, ""), class: "big" });
       i.onchange = () => {

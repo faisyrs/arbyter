@@ -1,7 +1,7 @@
 // Rule pop-ups: any rule name or keyword as a link that opens its rule over the current dialog.
 import * as E from "../engine.js";
-import { el } from "../ui/dom.js";
-import { rules, loadRules } from "../ui/bridge.js";
+import { el, btn, toast, sheet } from "../ui/dom.js";
+import { rules, loadRules, gs, act, commit, session, cloudRequest } from "../ui/bridge.js";
 
 /* Every dialog closes with the ✕ at its top right (it stays in view while the dialog scrolls). */
 document.head.append(el("style", {}, `dialog.hud .dhead,dialog.rulepop .dhead{position:sticky;top:-12px;margin:-12px -12px 6px;padding:10px 12px 6px;background:#1b2a35;display:flex;align-items:flex-start;gap:8px;z-index:3}
@@ -29,4 +29,47 @@ export async function openRule(name, ctx = {}) {
     el("p", { class: "muted", style: "font-size:11px" }, "Short paraphrase for quick reference; the full rule decides.")].filter(Boolean));
   d.addEventListener("close", () => d.remove());
   document.body.append(d); d.showModal();
+}
+
+/* ---------- correcting a datasheet value ---------- */
+// Whether the signed-in user may write datasheet corrections to the database; asked once per sign-in.
+let editorFor = null, editorAnswer = false;
+export async function isContentEditor() {
+  const token = session()?.access_token || null;
+  if (!token) return false;
+  if (editorFor !== token) {
+    editorFor = token; editorAnswer = false;
+    try { editorAnswer = (await cloudRequest("/rest/v1/rpc/is_content_editor", { method: "POST", body: {} })) === true; } catch { editorAnswer = false; }
+  }
+  return editorAnswer;
+}
+/** The dialog that corrects one datasheet value for this game (and, for a content editor, in the database).
+    part: "profiles" | "ranged" | "melee"; value: the value now shown;
+    opts.sheetName: the datasheet's name to show; opts.onDone runs after a correction is saved or undone. */
+export function openCorrection(sheetSlug, part, name, key, value, opts = {}) {
+  const { onDone } = opts, sheetName = opts.sheetName || sheetSlug;
+  const existing = (gs().datasheetFixes || []).find((f) => f.sheet === sheetSlug && f.part === part && f.name === name && f.key === key);
+  sheet("Correct datasheet", (body, rebuild, d) => {
+    const input = el("input", { type: "text", value: value ?? "", class: "big", "aria-label": "New value" });
+    const db = el("input", { type: "checkbox" });
+    const dbRow = el("label", { class: "muted", style: "display:none;align-items:center;gap:6px;margin-top:8px" }, db, "Update database (for everyone)");
+    isContentEditor().then((ok) => { if (ok) dbRow.style.display = "flex"; });
+    const finish = (text) => { d.close(); commit("save", text); onDone?.(); };
+    const save = async () => {
+      const v = input.value.trim().replace("\u2212", "-");
+      if (!v) return toast("Type the new value.");
+      act({ type: "datasheet_fix", sheet: sheetSlug, part, name, key, value: v });
+      let note = sheetName + " " + name + ": " + key + " " + (value ?? "–") + " \u2192 " + v;
+      if (db.checked) {
+        try { await cloudRequest("/rest/v1/rpc/datasheet_correct", { method: "POST", body: { p_slug: sheetSlug, p_part: part, p_name: name, p_key: key, p_value: v } }); note += " (database updated)"; }
+        catch (e) { toast("Corrected for this game; the database was not updated: " + e.message, 6000); }
+      }
+      finish(note);
+    };
+    const undo = () => { act({ type: "datasheet_fix", sheet: sheetSlug, part, name, key, value: null }); finish(sheetName + " " + name + ": " + key + " correction removed"); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    body.append(el("p", {}, el("b", {}, sheetName), " \u00b7 ", name), el("p", { class: "muted" }, key + " is now " + (value ?? "\u2013") + (existing ? " (corrected for this game)" : "")),
+      input, dbRow, el("div", { class: "btns", style: "margin-top:10px" }, btn("Save", save), btn("Cancel", () => d.close()), existing ? btn("Undo correction", undo) : null));
+    setTimeout(() => input.focus(), 0);
+  });
 }
