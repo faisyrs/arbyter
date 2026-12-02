@@ -7,7 +7,7 @@ import { openRule, openCorrection, openWeapon } from "./popups.js";
 import { headCounts } from "./counts.js";
 import { picking, setPicking, pickBar, endPick, startModelPick, startOrderPick } from "./pickers.js";
 import { backToWeapons } from "./weapons.js";
-import { recordUndo, undoAttack, canUndo } from "./undo.js";
+import { recordUndo, undoAttack, canUndo, rebaseUndo } from "./undo.js";
 import { diceArea, animated } from "./dice.js";
 
 /* ---------- attack sequence: Fire → hit → wound → save → damage → ignored wounds; every number can be edited ---------- */
@@ -50,7 +50,7 @@ export function newAttack(attacker, m, w, v, q, opts = {}) {
     attacks: setup.attacks, atkRoll: null, hitOn: setup.bs, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
     hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
-    over: {}, fresh: null, genN: 0 };
+    over: {}, fresh: null, genN: 0, alloc: { order: null, auto: true, precision: null } };
 }
 /** Re-read the weapon (by name) and the target's profile from the corrected datasheets and work the base numbers out
     again; the dice, conditions and the player's choices stay. */
@@ -63,6 +63,7 @@ export function refreshAttack(A) {
   A.setup = setup;
   A.hitOn = setup.bs; A.woundOn = setup.woundOn; A.critWoundOn = setup.critWoundOn; A.saveOn = setup.saveOn; if (!typedDamage) A.damage = setup.damage; if (!typedIgnore) A.ignoreOn = setup.ignoreOn; // typed by the player: kept; the other numbers are recomputed (the rules switched on change them, and the Save tab's typed target and − / + are in A.set and A.adj)
   if (!A.atkRoll) A.attacks = setup.attacks;
+  rebaseUndo(A, ["damage", "ignoreOn", "attacks"]); // a correction, not a change undo takes back
   return A;
 }
 // The engine's input for this attack: the base numbers, the rules, typed numbers, corrections, and every die rolled
@@ -76,7 +77,7 @@ export function attackInput(A) {
     dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll, ignoreDice: A.ignoreDice }, drop: A.drop, alloc: allocFor(A),
     // The characteristics the rules change: A per model (rolled totals for dice A), S against T, AP against the armour
     // save (not the invulnerable one), and D (with any half-range bonus already in it).
-    weapon: { A: A.w.A, S: A.w.S, AP: A.w.AP, D: A.damage, instances: A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
+    weapon: { A: A.w.A, S: A.w.S, AP: A.w.AP, D: A.damage, instances: A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals?.every((t) => t != null) ? A.atkTotals : undefined },
     target: { T: A.setup.T, Sv: A.setup.Sv, invuln: A.setup.invuln } };
 }
 // The target's allocation groups (core rules 05.03) from the table as it is now, and their order: Auto unless the
@@ -220,7 +221,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-tally{display:flex;gap:8px;border-top:1px solid #ffffff1a;padding-top:6px}#attackCard .ac-t{flex:1;display:flex;flex-direction:column;align-items:center;background:#1b2c36;border-radius:8px;padding:4px}
 #attackCard .ac-t .adj{display:flex;align-items:center;gap:6px}#attackCard .ac-t b{font:800 22px system-ui;color:#5cff8a}#attackCard .ac-t span{font:700 12px system-ui}#attackCard .ac-t button{padding:0 8px}
 #attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
-#attackCard.ro .ac-body{pointer-events:none}#attackCard .ac-ro{font:700 12px system-ui;color:#ffd45c;padding:3px 8px;border:1px solid #ffd45c55;border-radius:6px}
+#attackCard.ro .ac-body .die,#attackCard.ro .ac-body .ac-bk,#attackCard.ro .ac-body .ac-sw,#attackCard.ro .ac-body .val{pointer-events:none}#attackCard .ac-ro{font:700 12px system-ui;color:#ffd45c;padding:3px 8px;border:1px solid #ffd45c55;border-radius:6px}
 #attackCard .ac-undo{border:1px solid #9fd3ff;background:#1b2c36;color:#fff;border-radius:9px;font:800 18px system-ui;padding:0 9px;height:32px}#attackCard .ac-undo:disabled{opacity:.35}
 #attackCard .ac-x{border:none;background:none;color:#cfe3ee;font-size:18px;padding:0 4px}`));
 
@@ -314,7 +315,9 @@ export function openAttackCard(A) {
         // An applied attack is shown read-only: every step can be looked at, nothing in it changes.
     box.classList.toggle("ro", !!A.applied);
     const body = step === "damage" ? damageParts(c) : step === "attacks" ? attacksParts(c) : stepParts(c, step);
-    box.replaceChildren(head, strip, A.applied ? el("div", { class: "ac-ro" }, "Applied: use Undo to change it.") : null, el("div", { class: "ac-body", style: "display:contents" }, body));
+    const bodyEl = el("div", { class: "ac-body", style: "display:contents" }, body);
+    if (A.applied) for (const n of bodyEl.querySelectorAll("button, select, input")) n.disabled = true;
+    box.replaceChildren(head, strip, A.applied ? el("div", { class: "ac-ro" }, "Applied: use Undo to change it.") : null, bodyEl);
   };
   // The rules for one step: a switch, the name (tap for its text, in place), what it does.
   // Under snap shooting, hit crits and hit re-rolls are off unless the player forces a rule back on.
@@ -488,11 +491,12 @@ export function openAttackCard(A) {
      one roll per weapon; hold a weapon's roll to roll it again, once), and the total. */
   const attacksParts = (c) => {
     const st = c.steps.attacks, out = [], expr = A.setup.attacksExpr, ui = A.ui, n = A.setup.instances || 1;
+    const back = new Set(A.atkBack || []), re = new Set(A.atkRe || []);
+    const toRoll = !expr ? 0 : A.atkDice ? A.atkDice.filter((d, i) => !d || back.has(i)).length : n; // weapons still to roll
     out.push(el("div", { class: "ac-line" }, st.char ? charSum(st.char, shown("A", OWN.A)) : ["A ", shown("A", OWN.A)], el("span", { class: "ac-src" }, "per weapon"), " × " + n));
     if (st.bonus) out.push(el("div", { class: "ac-line" }, "+" + st.bonus + " attacks", el("span", { class: "ac-src" }, "from the weapon's rules (" + [A.setup.rules?.perFiveAttacks ? "per five models" : null, A.setup.rules?.rapid ? "half range" : null].filter(Boolean).join(", ") + ")")));
     out.push(el("div", { class: "ac-lbl" }, "Rules for the number of attacks"), rulesBox("attacks"));
     if (expr) {
-      const back = new Set(A.atkBack || []), re = new Set(A.atkRe || []);
       const rows = Array.from({ length: n }, (_, i) => {
         const d = A.atkDice?.[i], gone = back.has(i) || !d;
         const row = el("div", { class: "ac-bk" + (gone ? "" : " hit") }, el("span", { class: "n" }, "Weapon " + (i + 1)),
@@ -500,12 +504,11 @@ export function openAttackCard(A) {
         if (!gone && !re.has(i)) holdable(row, () => { A.atkBack = [...back, i]; draw(); });
         return row;
       });
-      const toRoll = A.atkDice ? (A.atkBack || []).length : n;
       out.push(el("div", { class: "ac-zone" }, rows, A.atkDice ? el("span", { class: "ac-src" }, "Hold a weapon's roll to roll it again (once).") : null));
       if (toRoll) out.push(el("button", { class: "ac-next", onclick: () => animated(box, () => { attackRoll(A, "attacks"); draw(); }) }, "Roll " + toRoll + " × " + expr + " ▸"));
     }
     out.push(el("div", { class: "ac-line" }, "= ", el("b", {}, st.count ?? "?"), " attacks", st.extra ? el("span", { class: "ac-src" }, "(" + (st.extra > 0 ? "+" : "") + st.extra + " from rules)") : null));
-    if (!expr || !(A.atkBack || []).length && A.atkDice) out.push(el("button", { class: "ac-next", disabled: !st.rolled, onclick: () => { ui.step = "hit"; ui.folded = true; draw(); } }, (st.count ?? 0) + " attacks ▸"));
+    if (!expr || A.atkDice && !toRoll) out.push(el("button", { class: "ac-next", disabled: !st.rolled, onclick: () => { ui.step = "hit"; ui.folded = true; draw(); } }, (st.count ?? 0) + " attacks ▸"));
     return out;
   };
   // With allocation groups: which model takes each failed save and each mortal wound, applied exactly as shown.
@@ -567,14 +570,17 @@ export function attackLog(A, c, extra = {}) {
     ...(c.steps.damage.logged || {}), // a grouped attack: what each model lost and only the dice used
     S: c.steps.wound.S ?? A.w.S, T: c.steps.wound.T ?? A.setup.T, hitNeed: c.hitNeed, woundNeed: c.woundNeed, saveNeed: c.saveNeed, hitCount: c.hit?.hits, woundCount: c.wounds, failed: c.failed, ...extra };
 }
+// Applied: the card shows it read-only, and where the game log stood, so the game's Undo can be noticed (forgetUndone).
+const markApplied = (A) => { A.applied = true; A.logSeq = gs().logSeq; };
 export function allocateAttack(A) {
+  if (A.applied) return;
   const c = attackCalc(A), chunks = [...c.left.filter((x) => x > 0), ...c.devLeft.filter((x) => x > 0)];
   if (!chunks.length) { // nothing to allocate: the attack is still logged with its dice
     A.shown = c;
     snap();
     const e = act({ type: "attack", unit: A.v.id, chunks: [], entry: attackLog(A, c, {}) }).events.find((x) => x.kind === "attack");
     commit("damage", E.entryText(e, gs()));
-    A.applied = true;
+    markApplied(A);
     attackBack(A);
     return;
   }
@@ -584,6 +590,7 @@ export function allocateAttack(A) {
 }
 // Apply a grouped resolution exactly as the card shows it: each hit on its model, the save dice and their groups logged.
 export function applyHits(A) {
+  if (A.applied) return;
   const c = attackCalc(A), res = c.steps.save.resolution, d = c.steps.damage, gs = c.steps.save.groups;
   const label = Object.fromEntries(gs.map((g, i) => [g.id, (i + 1) + ". " + g.label]));
   A.shown = c;
@@ -591,7 +598,7 @@ export function applyHits(A) {
   const r = act({ type: "attack", unit: A.v.id, hits: d.hits, entry: attackLog(A, c, { saveGroups: res.rows.map((x) => ({ die: x.die, group: x.group == null ? null : label[x.group], saved: x.saved })) }) }).applied[0];
   const boomAt = A.cinema ? (r.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
   commit("damage", A.w.name + " → " + A.v.name + ": " + d.dealt + " damage · " + r.slain + " slain (marked; removed after the activation)" + (r.wiped ? " · whole unit slain" : ""));
-  A.applied = true;
+  markApplied(A);
   if (boomAt?.length) cinemaFinale(boomAt, r.slain, r.wiped, () => attackBack(A)); else attackBack(A);
 }
 export function applyAllocation() {
@@ -605,6 +612,6 @@ export function applyAllocation() {
   const boomAt = A.cinema ? (res.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
   endPick();
   commit("damage", A.w.name + " → " + A.v.name + ": " + c.total + " damage" + (c.mortal ? " + " + c.mortal + " mortal" : "") + " · " + removed + " slain (marked; removed after the activation)" + (destroyed ? " · whole unit slain" : ""));
-  A.applied = true;
+  markApplied(A);
   if (boomAt?.length) cinemaFinale(boomAt, removed, destroyed, () => attackBack(A)); else attackBack(A);
 }

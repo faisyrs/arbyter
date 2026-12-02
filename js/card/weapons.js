@@ -20,7 +20,12 @@ document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;o
 // Each unit's card for this phase (by unit and melee): reopening it keeps its placements, ticks and fired attacks.
 const kept = new Map();
 let keptTurn = null;
-const keptFor = (u, melee) => { if (keptTurn !== turnKey()) { kept.clear(); keptTurn = turnKey(); } return kept.get(u.id + "|" + melee) || null; };
+const keptFor = (u, melee) => { if (keptTurn !== turnKey()) { kept.clear(); keptTurn = turnKey(); } const W = kept.get(u.id + "|" + melee) || null; if (W) forgetUndone(W); return W; };
+/** The game's Undo took an applied attack back (the log is behind where it stood): its weapons can fire again. */
+function forgetUndone(W) {
+  const seq = Number(gs().logSeq) || 0;
+  for (const [id, A] of W.appliedBy) if (A.logSeq != null && seq < A.logSeq) { W.appliedBy.delete(id); W.done.delete(id); }
+}
 const turnKey = () => { const t = gs().turn || {}; return [t.round, t.active, t.phase].join("|"); };
 const liveUnit = (u) => units().find((x) => x.id === u.id) || u;
 const kindOf = (l) => l.unit.id + "|" + l.weapon;
@@ -96,6 +101,9 @@ function fire(W, t, kind) {
   // The attack dice are rolled on the card's Attacks step; labels that kept a roll (an attack left pending, then fired
   // again) bring it back.
   if (A.setup.attacksExpr && kind.labels.every((l) => W.rolled[l.id])) setAttackRolls(A, kind.labels.map((l) => W.rolled[l.id]));
+  else if (A.setup.attacksExpr && kind.labels.some((l) => W.rolled[l.id])) { // some kept a roll: only the others are rolled
+    A.atkDice = kind.labels.map((l) => W.rolled[l.id]?.dice || null); A.atkTotals = kind.labels.map((l) => W.rolled[l.id]?.total ?? null);
+  }
   W.pending.set(key, A);
   for (const id of ids) W.opened.add(id);
   return openAttackCard(A);
@@ -109,7 +117,7 @@ export function backToWeapons(A, tab = "attack") {
   W.tab = tab;
   // The attack dice as the card left them (an undone roll is gone), kept per weapon label.
   if (!A.applied) (A.fired || []).forEach((id, i) => { const d = A.atkDice?.[i]; if (d && !A.atkBack?.includes(i)) W.rolled[id] = { total: A.atkTotals[i], dice: d }; else delete W.rolled[id]; });
-  if (A.applied) { for (const id of A.fired || []) { W.done.add(id); W.appliedBy.set(id, A); } W.pending.delete(A.pendingKey); }
+  if (A.applied) { for (const id of A.fired || []) { W.done.add(id); W.appliedBy.set(id, A); } if (W.pending.get(A.pendingKey) === A) W.pending.delete(A.pendingKey); }
   // Slain models are only marked until the activation ends: a member counts as gone once none of its models lives.
   const alive = (v) => ({ ...v, models: (v.models || []).filter((m) => !m.slain) });
   const before = { ...W.placed };
@@ -130,6 +138,7 @@ export function weaponsTab(W) {
   const close = () => box.remove();
   const toTab = (tab) => { if (W.tab === tab) return; const before = labelRects(box); W.tab = tab; draw(); if (tab === "attack") combine(box, before); };
   const draw = () => {
+    forgetUndone(W);
     W.targets = W.targets.map(liveUnit);
     const firing = W.tab === "attack";
     const order = new Map(); W.labels.forEach((l) => order.has(kindOf(l)) || order.set(kindOf(l), order.size));

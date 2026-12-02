@@ -143,7 +143,7 @@ test("a unit that has shot reopens its card, and a fired weapon reopens its atta
   const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
   assert.match(card, /box\.classList\.toggle\("ro", !!A\.applied\)/);
   assert.match(card, /"Applied: use Undo to change it\."/);
-  assert.match(card, /#attackCard\.ro \.ac-body\{pointer-events:none/);
+  assert.match(card, /#attackCard\.ro \.ac-body \.die,/, "dice and switches of an applied attack do nothing; the lists still scroll");
   assert.match(card, /disabled: !A\.applied && firstOpen >= 0 && i > firstOpen/, "every step of an applied attack can be viewed");
 });
 
@@ -171,4 +171,21 @@ test("a weapon can be put on any target: one the rules don't allow turns orange,
 test("the Targets and Shoot tabs show the same strip as the card", () => {
   const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
   assert.match(src, /\["Attacks", "Hit", "Wound", "Save", "Damage"\]/);
+});
+
+test("final review fixes: partial attack rolls, pending attacks, read-only cards and the game's undo", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  const fire = src.slice(src.indexOf("function fire("), src.indexOf("\n}\n", src.indexOf("function fire(")));
+  assert.match(fire, /A\.atkDice = kind\.labels\.map\(\(l\) => W\.rolled\[l\.id\]\?\.dice \|\| null\)/, "labels that kept a roll keep it when others join");
+  assert.match(card, /rolledA: A\.atkTotals\?\.every\(\(t\) => t != null\) \? A\.atkTotals : undefined/);
+  const back = src.slice(src.indexOf("export function backToWeapons("), src.indexOf("export function weaponsTab("));
+  assert.match(back, /if \(W\.pending\.get\(A\.pendingKey\) === A\) W\.pending\.delete\(A\.pendingKey\)/, "viewing an applied attack leaves a pending one alone");
+  assert.doesNotMatch(card, /\.ac-body\{pointer-events:none/, "a read-only card still scrolls");
+  assert.match(card, /if \(A\.applied\) for \(const n of bodyEl\.querySelectorAll\("button, select, input"\)\) n\.disabled = true/);
+  for (const fn of ["export function allocateAttack(", "export function applyHits("]) assert.match(card.slice(card.indexOf(fn), card.indexOf(fn) + 200), /if \(A\.applied\) return/, fn);
+  assert.match(card, /A\.logSeq = gs\(\)\.logSeq/, "an applied attack remembers where the game log stood");
+  assert.match(src, /function forgetUndone\(W\)/);
+  assert.match(card, /alloc: \{ order: null, auto: true, precision: null \}/, "a new attack starts with its allocation choice");
+  assert.match(card, /rebaseUndo\(A, \["damage", "ignoreOn", "attacks"\]\)/);
 });

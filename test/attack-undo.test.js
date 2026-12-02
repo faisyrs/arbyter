@@ -59,3 +59,14 @@ test("the card records every redraw and shows the button only before the attack 
   assert.match(draw, /recordUndo\(A\)/);
   assert.match(draw, /!A\.applied \? el\("button", \{ class: "ac-undo"/);
 });
+
+test("a datasheet correction is not something undo takes back", async () => {
+  const { rebaseUndo } = await import("../js/card/undo.js");
+  const A = { ...fresh(), damage: "1" };
+  recordUndo(A);
+  A.hit = [4]; recordUndo(A);
+  A.damage = "2"; rebaseUndo(A, ["damage"]); recordUndo(A); // the correction redraws the card
+  assert.equal(A.undo.length, 2, "the correction adds no undo step");
+  undoAttack(A);
+  assert.deepEqual([A.hit, A.damage], [null, "2"]);
+});

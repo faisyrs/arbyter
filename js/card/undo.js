@@ -18,6 +18,11 @@ export function recordUndo(A) {
   const s = snapshotOf(A), h = (A.undo ??= []);
   if (!h.length || keyOf(h[h.length - 1]) !== keyOf(s)) h.push(s);
 }
+/** Values the player didn't change on this card (a datasheet correction re-read into the attack) become part of every
+    entry, so undo never takes them back. */
+export function rebaseUndo(A, keys) {
+  for (const s of A.undo || []) for (const k of keys) { if (k in A) { s.has[k] = true; s[k] = structuredClone(A[k]); } else { delete s.has[k]; delete s[k]; } }
+}
 export const canUndo = (A) => (A.undo?.length || 0) > 1;
 /** Take back the last change: the attack returns to the entry before it. False when there is nothing to take back. */
 export function undoAttack(A) {
