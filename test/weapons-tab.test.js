@@ -189,3 +189,9 @@ test("final review fixes: partial attack rolls, pending attacks, read-only cards
   assert.match(card, /alloc: \{ order: null, auto: true, precision: null \}/, "a new attack starts with its allocation choice");
   assert.match(card, /rebaseUndo\(A, \["damage", "ignoreOn", "attacks"\]\)/);
 });
+
+test("on the Targets and Shoot tabs the unit's name and each target's name open their datasheets", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  assert.match(src, /onclick: \(\) => openSheet\(W\.attacker, sheetFor\(W\.attacker\)\)/);
+  assert.match(src, /onclick: \(\) => openSheet\(t, sheetFor\(t\)\)/);
+});

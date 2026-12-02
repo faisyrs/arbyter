@@ -3,7 +3,7 @@
 // fired with one tap. Each attack opened from here returns here (attackBack), with the labels it fired ticked.
 import * as E from "../engine.js";
 import { el, btn, toast } from "../ui/dom.js";
-import { units, gs, sheetFor, membersOf, groupOf, terrain, openShootCard, openFightCard, finishUnit, enterTargeting } from "../ui/bridge.js";
+import { units, gs, sheetFor, membersOf, groupOf, terrain, openShootCard, openFightCard, finishUnit, enterTargeting, openSheet } from "../ui/bridge.js";
 import { newAttack, openAttackCard, refreshAttack, setAttackRolls } from "./card.js";
 
 document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
@@ -12,7 +12,7 @@ document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;o
 #attackCard .wa.tgt>.wa-h b{color:#ffd45c}#attackCard .wls{display:flex;flex-wrap:wrap;gap:5px}
 #attackCard .wl{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;font:600 13px system-ui;white-space:nowrap}
 #attackCard .wl b{color:#ffd45c;margin-left:4px}#attackCard .wl.fire{cursor:pointer;border-color:#5cff8a;background:#1f3a2c}#attackCard .wl.off{opacity:.45;cursor:default}
-#attackCard .wl.done.seen{cursor:pointer}#attackCard .wl.warn{border-color:#ff9f40;background:#4a3418;color:#ffd9b0}#attackCard .wl.warn::after{content:" ⚠";color:#ff9f40}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
+#attackCard .wl.done.seen{cursor:pointer}#attackCard .ac-title .wpn,#attackCard .wa-h .tname{cursor:pointer;text-decoration:underline dotted #9fd3ff;text-underline-offset:4px}#attackCard .wl.warn{border-color:#ff9f40;background:#4a3418;color:#ffd9b0}#attackCard .wl.warn::after{content:" ⚠";color:#ff9f40}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
 #attackCard .wt-foot{display:flex;gap:6px;align-items:center}#attackCard .wt-foot .ac-next{flex:1}#attackCard .wt-link{background:none;border:none;color:#9fd3ff;text-decoration:underline;font-size:12px;padding:0 4px}
 .wl-fly{box-sizing:border-box;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;color:#e8f1f6;font:600 13px system-ui;white-space:nowrap}.wl-fly b{color:#ffd45c;margin-left:4px}
 .wghost{position:fixed;z-index:50;pointer-events:none;transform:translate(-50%,-120%);padding:4px 8px;border-radius:7px;background:#ffd45c;color:#111;font:700 13px system-ui;box-shadow:0 4px 14px #000a}`));
@@ -174,14 +174,14 @@ export function weaponsTab(W) {
       const chars = characterAreas(W, t), gids = new Set(chars.map((g) => g.id));
       for (const l of W.labels) if (W.precise[l.id] && placedOn(W, l, t.id) && !gids.has(W.precise[l.id])) delete W.precise[l.id];
       const here = groups.filter((g) => g.area === String(t.id));
-      const node = area(el("b", {}, t.name), { class: "wa tgt", "data-area": t.id }, here.filter((g) => !g.precise), t);
+      const node = area(el("b", { class: "tname", role: "button", tabindex: "0", title: "The target's datasheet", onclick: () => openSheet(t, sheetFor(t)) }, t.name), { class: "wa tgt", "data-area": t.id }, here.filter((g) => !g.precise), t);
       for (const g of chars) node.append(area(el("b", {}, "🎯 " + g.label), { class: "wa chr", "data-area": t.id, "data-char": g.id, title: "Precision: attacks dropped here pick out this character" }, here.filter((x) => x.precise === g.id), t));
       return node;
     });
     const placed = W.labels.some((l) => !W.done.has(l.id) && W.targets.some((t) => placedOn(W, l, t.id)));
     const fired = W.done.size > 0;
     const head = el("div", { class: "ac-head" },
-      el("div", { class: "ac-title" }, el("small", {}, W.melee ? "Fight" : "Shooting"), el("span", { class: "wpn" }, W.attacker.name)),
+      el("div", { class: "ac-title" }, el("small", {}, W.melee ? "Fight" : "Shooting"), el("span", { class: "wpn", role: "button", tabindex: "0", title: "The unit's datasheet", onclick: () => openSheet(W.attacker, sheetFor(W.attacker)) }, W.attacker.name)),
       !W.melee ? el("button", { class: "wt-link", title: "Pick new targets on the board", onclick: () => { close(); enterTargeting(W.attacker); } }, "Retarget") : null,
       el("button", { class: "wt-link", title: "The unit's stratagems, abilities and detachment rules", onclick: () => (W.melee ? openFightCard : openShootCard)(W.attacker, { rulesOnly: true }) }, "Rules & stratagems"),
       el("button", { class: "ac-x", title: "Close", onclick: close }, "✕"));
