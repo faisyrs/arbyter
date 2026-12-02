@@ -174,6 +174,19 @@ test("during deployment a unit still to place or in reserves can be declared emb
   } finally { db.game = saved; db.proposals.length = 0; }
 });
 
+test("a game's datasheet correction is what the AI sees", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    const before = await call("get_datasheet", { game_id: "g1", unit: "Grunts" });
+    assert.equal(before.ranged[0].range, '12"');
+    db.game.state.datasheetFixes = [{ sheet: "Grunts", part: "ranged", name: "Sidearm", key: "range", value: '18"' }];
+    const after = await call("get_datasheet", { game_id: "g1", unit: "Grunts" });
+    assert.equal(after.ranged[0].range, '18"');
+    db.game.state.datasheetFixes = [];
+    assert.equal((await call("get_datasheet", { game_id: "g1", unit: "Grunts" })).ranged[0].range, '12"');
+  } finally { db.game = saved; }
+});
+
 test("the server sizes models from the datasheet's base, as the app does", async () => {
   const saved = structuredClone(db.game), sheet = db.datasheets[0].base;
   try {

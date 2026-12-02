@@ -2711,6 +2711,29 @@ function placementError(state2, u, p, rule) {
   return null;
 }
 
+// js/engine/corrections.js
+var PARTS = ["profiles", "ranged", "melee"];
+function correctSheets(sheets, fixes) {
+  const by = /* @__PURE__ */ new Map();
+  for (const f of fixes || []) {
+    if (f && PARTS.includes(f.part) && f.value != null) (by.get(f.sheet) ?? by.set(f.sheet, []).get(f.sheet)).push(f);
+  }
+  return (sheets || []).map((s) => {
+    const mine = by.get(s?.slug);
+    if (!mine) return s;
+    const out = { ...s };
+    for (const part of PARTS) {
+      const fs = mine.filter((f) => f.part === part);
+      if (!fs.length || !Array.isArray(s[part])) continue;
+      out[part] = s[part].map((row) => {
+        const rf = fs.filter((f) => f.name === row.name);
+        return rf.length ? { ...row, ...Object.fromEntries(rf.map((f) => [f.key, f.value])) } : row;
+      });
+    }
+    return out;
+  });
+}
+
 // js/engine/allocation.js
 var num = (v) => {
   const n = parseInt(String(v ?? "").replace(/[^\d-]/g, ""), 10);
@@ -3083,7 +3106,7 @@ Deno.serve(async (req) => {
     upgradeState(g.state);
     ctxGame = g;
     if (g.state.units.length) {
-      const sheets = await allSheets();
+      const sheets = correctSheets(await allSheets(), g.state.datasheetFixes);
       useDatasheets(sheets);
       for (const u of g.state.units) applyDatasheet(u, matchDatasheet(u, sheets));
       for (const u of g.state.units) if (isOnTable(u) && u.models?.length === 1) recentreUnit(u);
@@ -3129,13 +3152,14 @@ Deno.serve(async (req) => {
   const sheetCache = /* @__PURE__ */ new Map();
   const datasheetFor = async (u) => {
     const key = u.datasheet || String(u.name || "").replace(/\s*(\d+|×\s*\d+|x\s*\d+|—.*)$/i, "").trim();
-    if (sheetCache.has(key)) return sheetCache.get(key);
+    const fixed = (d) => d ? correctSheets([d], ctxGame?.state?.datasheetFixes)[0] : d;
+    if (sheetCache.has(key)) return fixed(sheetCache.get(key));
     let rows = await api("datasheets?edition=eq.11&slug=eq." + encodeURIComponent(key) + "&limit=1").catch(() => []);
     if (!rows.length) rows = await api("datasheets?edition=eq.11&name=ilike." + encodeURIComponent(key) + "&limit=1").catch(() => []);
     if (!rows.length) rows = await api("datasheets?edition=eq.11&name=ilike." + encodeURIComponent("*" + key.split(" ").slice(0, 2).join(" ") + "*") + "&limit=1").catch(() => []);
     const ds = rows[0] || null;
     sheetCache.set(key, ds);
-    return ds;
+    return fixed(ds);
   };
   const compactSheet = (d) => d && {
     name: d.name,

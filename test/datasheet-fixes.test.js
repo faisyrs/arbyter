@@ -66,3 +66,25 @@ test("the AI cannot propose a datasheet fix", () => {
   assert.ok(E.ACTION_TYPES.includes("datasheet_fix"));
   assert.ok(!E.AGENT_ACTIONS.includes("datasheet_fix"));
 });
+
+test("was reports the datasheet's own value while the catalog is the corrected one", () => {
+  const raw = [sheet("a")];
+  let state = E.apply(game(), { type: "datasheet_fix", ...fix({ key: "AP", value: "-3" }) }).state;
+  E.useDatasheets(E.correctSheets(raw, state.datasheetFixes));
+  let r = E.apply(state, { type: "datasheet_fix", ...fix() });
+  assert.equal(r.events.find((e) => e.kind === "datasheet_fix").was, "5", "a first fix on a key: the original");
+  state = r.state;
+  E.useDatasheets(E.correctSheets(raw, state.datasheetFixes));
+  r = E.apply(state, { type: "datasheet_fix", ...fix({ value: "7" }) });
+  assert.equal(r.events.find((e) => e.kind === "datasheet_fix").was, "6", "a second fix: the earlier correction");
+  state = r.state;
+  E.useDatasheets(E.correctSheets(raw, state.datasheetFixes));
+  r = E.apply(state, { type: "datasheet_fix", ...fix({ value: null }) });
+  assert.equal(r.events.find((e) => e.kind === "datasheet_fix").was, "7");
+});
+
+test("corrections survive a save and load of the game", () => {
+  const saved = JSON.parse(JSON.stringify(E.apply(game(), { type: "datasheet_fix", ...fix() }).state));
+  const loaded = E.upgradeState(E.checkState(saved));
+  assert.deepEqual(loaded.datasheetFixes, [fix()]);
+});

@@ -151,7 +151,7 @@ Deno.serve(async (req) => {
     // before the app has done it. Footprints follow the datasheet every time, so a corrected size reaches saved games
     // (a size the player set on the unit is kept).
     if (g.state.units.length) {
-      const sheets = await allSheets();
+      const sheets = E.correctSheets(await allSheets(), g.state.datasheetFixes); // this game's corrections laid over the catalog
       E.useDatasheets(sheets); // models' stats are looked up in these (E.modelView, E.maxWounds)
       for (const u of g.state.units) E.applyDatasheet(u, E.matchDatasheet(u, sheets));
       for (const u of g.state.units) if (E.isOnTable(u) && u.models?.length === 1) E.recentreUnit(u); // a lone model is the unit: report its position
@@ -192,13 +192,14 @@ Deno.serve(async (req) => {
   const sheetCache = new Map<string, any>();
   const datasheetFor = async (u: any) => {
     const key = u.datasheet || String(u.name || "").replace(/\s*(\d+|×\s*\d+|x\s*\d+|—.*)$/i, "").trim();
-    if (sheetCache.has(key)) return sheetCache.get(key);
+    const fixed = (d: any) => (d ? E.correctSheets([d], ctxGame?.state?.datasheetFixes)[0] : d);
+    if (sheetCache.has(key)) return fixed(sheetCache.get(key));
     let rows = await api("datasheets?edition=eq.11&slug=eq." + encodeURIComponent(key) + "&limit=1").catch(() => []);
     if (!rows.length) rows = await api("datasheets?edition=eq.11&name=ilike." + encodeURIComponent(key) + "&limit=1").catch(() => []);
     if (!rows.length) rows = await api("datasheets?edition=eq.11&name=ilike." + encodeURIComponent("*" + key.split(" ").slice(0, 2).join(" ") + "*") + "&limit=1").catch(() => []);
     const ds = rows[0] || null;
     sheetCache.set(key, ds);
-    return ds;
+    return fixed(ds);
   };
   const compactSheet = (d: any) => d && ({
     name: d.name, faction: d.faction, base: d.base, source: d.source_url,

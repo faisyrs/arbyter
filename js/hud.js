@@ -40,6 +40,7 @@ function act(action) {
   units.splice(0, units.length, ...next);
   for (const k of Object.keys(loadedMetadata)) delete loadedMetadata[k];
   Object.assign(loadedMetadata, rest);
+  if (action?.type === "datasheet_fix" || action?.op === "datasheet_fix") applySheets();
   return r;
 }
 const unitById = (id) => units.find((v) => v.id === id);
@@ -281,12 +282,23 @@ $("undo").onclick = () => undoAction();
 $("redo").onclick = () => redoAction();
 
 /* ---------- datasheets ---------- */
-let sheets = null;
-async function loadSheets() {
-  if (sheets || !cloudSession) return sheets;
-  try { sheets = await cloudRequest("/rest/v1/datasheets?edition=eq.11&select=faction,slug,name,base,profiles,ranged,melee,abilities,keywords,faction_keywords,leader_of,source_url&limit=1000"); }
-  catch { sheets = null; return null; }
+let sheets = null, sheetsRaw = null, fixesKey = null;
+/** The datasheets with this game's corrections laid over the database rows; the engine looks these up. Recomputed when
+    the game's corrections change. */
+function applyCorrections() {
+  if (!sheetsRaw) return sheets;
+  const fixes = gs().datasheetFixes || [], key = JSON.stringify(fixes);
+  if (sheets && key === fixesKey) return sheets;
+  fixesKey = key;
+  sheets = E.correctSheets(sheetsRaw, fixes);
   E.useDatasheets(sheets); // the engine looks models' stats up in these (E.modelView, E.maxWounds)
+  return sheets;
+}
+async function loadSheets() {
+  if (sheetsRaw || !cloudSession) return sheets;
+  try { sheetsRaw = await cloudRequest("/rest/v1/datasheets?edition=eq.11&select=faction,slug,name,base,profiles,ranged,melee,abilities,keywords,faction_keywords,leader_of,source_url&limit=1000"); }
+  catch { sheetsRaw = null; return null; }
+  applyCorrections();
   // Filling stats from datasheets must not count as an unsaved local edit.
   const clean = typeof proposalBaseline === "string" && proposalBaseline === JSON.stringify(cloudState());
   applySheets();
@@ -294,7 +306,7 @@ async function loadSheets() {
   return sheets;
 }
 const sheetFor = (u) => E.matchDatasheet(u, sheets);
-function applySheets() { for (const u of units) E.applyDatasheet(u, sheetFor(u)); }
+function applySheets() { applyCorrections(); for (const u of units) E.applyDatasheet(u, sheetFor(u)); }
 const maxRange = (s) => Math.max(0, ...((s?.ranged || []).map((w) => parseFloat(String(w.range).replace(/[^0-9.]/g, "")) || 0)));
 
 /* ---------- overlays ---------- */
@@ -762,7 +774,7 @@ window.cloudLoadState = async function (state) {
   await baseLoad(state);
   for (const u of units) if (E.isOnTable(u) && u.models?.length === 1) E.recentreUnit(u); // a lone model is the unit: its centre sits on it
   gs();
-  if (sheets) applySheets(); else loadSheets().then(() => render());
+  if (sheetsRaw) applySheets(); else loadSheets().then(() => render());
   losTarget = null;
   render();
 };
@@ -2174,7 +2186,7 @@ async function realtime() {
       .subscribe();
   } catch (e) { console.warn("realtime unavailable; polling", e); rtGame = cloudGameId; }
 }
-setInterval(() => { dropProvisionalContent(); if (!online()) return; if (rtGame !== cloudGameId) { chat = []; lastChatId = 0; unread = 0; realtime(); } pullChat(); if (!sheets) loadSheets().then(render); if (rtClient && cloudSession?.access_token) rtClient.realtime.setAuth(cloudSession.access_token); }, 6000);
+setInterval(() => { dropProvisionalContent(); if (!online()) return; if (rtGame !== cloudGameId) { chat = []; lastChatId = 0; unread = 0; realtime(); } pullChat(); if (!sheetsRaw) loadSheets().then(render); if (rtClient && cloudSession?.access_token) rtClient.realtime.setAuth(cloudSession.access_token); }, 6000);
 
 /* ---------- sign-in / map status ---------- */
 const banner = el("div", { id: "hudBanner", style: "position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:3;background:#3b2a12f0;border:1px solid #d9a441;border-radius:8px;padding:6px 10px;font-size:13px;display:none;max-width:92%" });

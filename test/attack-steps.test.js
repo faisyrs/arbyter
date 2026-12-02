@@ -391,3 +391,7 @@ test("the allocation order is declared before the save rolls, and models are cho
   assert.match(src, /picking\.modelPick/);
   assert.match(src, /prefer: A\.alloc\.prefer \|\| \[\]/);
 });
+
+test("the app lays the game's corrections over the datasheets it loaded", () => {
+  assert.ok(appSource().includes("E.correctSheets(sheetsRaw"));
+});
