@@ -1320,7 +1320,7 @@ function loadRules() {
 let shooter = null;                         // { id, targets: [ids] } — the one unit currently firing (one at a time)
 let targeting = null;                       // { id, eligible: Map(id -> visibility), picks: [], multi }
 let shootPhaseKey = null, tapState = null, lastTap = { id: null, t: 0 }, holdTimer = null, cardTimer = null;
-const inShooting = () => gs().turn?.phase === "shooting";
+const inBattle = () => !!gs().turn?.started; // shooting is open in any phase of either turn once the battle starts
 const factionOf = (u, s) => (s ? E.stratFaction(s) : E.sideFaction(gs(), u.side));
 function syncShootPhase() {
   const t = gs().turn || {}, k = [t.round, t.active, t.phase].join("|");
@@ -1378,7 +1378,7 @@ function targetBar() {
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (targeting) finishTargeting(false); else if (shooter) { shooter = null; targetBar(); render(); } });
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!e.isPrimary || !inShooting()) return;
+  if (!e.isPrimary || !inBattle()) return;
   syncShootPhase();
   const p = pt(e), hit = selectNearest(p);
   if (targeting) {
@@ -1399,7 +1399,7 @@ canvas.addEventListener("pointerdown", (e) => {
     }, 500);
     return;
   }
-  if (!hit || hit.side !== gs().turn?.active) return;
+  if (!hit) return; // any unit, in any turn: reactive shooting (overwatch and abilities) happens in the opponent's turn
   const now = performance.now();
   if (lastTap.id === hit.id && now - lastTap.t < 350) {
     clearTimeout(cardTimer); lastTap = { id: null, t: 0 };
@@ -1432,7 +1432,7 @@ canvas.addEventListener("pointerup", (e) => {
 }, { capture: true });
 
 function drawTargeting() {
-  if (!inShooting()) return;
+  if (!inBattle()) return;
   syncShootPhase();
   const Sx = 20;
   const ring = (u, color, w, glow) => {

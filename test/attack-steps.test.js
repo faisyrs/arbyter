@@ -334,3 +334,11 @@ test("without groups, modifiers change the armour save but never the invulnerabl
   const easier = E.attackSteps(base({ weapon: { A: 2, S: 4, AP: -1, D: 1, instances: 1 }, target: { T: 4, Sv: 3, invuln: 4 }, adj: { save: -1 } })).save;
   assert.equal(easier.need, 3); // armour 4+ made one easier beats the 4++
 });
+
+test("any unit can be picked to shoot in any turn (reactive shooting such as overwatch)", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /if \(!hit \|\| hit\.side !== gs\(\)\.turn\?\.active\) return;/);
+  assert.match(src, /enterTargeting\(hit\)/);
+  assert.doesNotMatch(src, /inShooting\(\)/); // not only in the Shooting phase: overwatch comes in Movement and Charge
+  assert.match(src, /const inBattle = \(\) => !!gs\(\)\.turn\?\.started;/);
+});
