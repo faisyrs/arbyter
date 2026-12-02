@@ -19,8 +19,9 @@ typed over.
 
 ### The flow
 1. Double-tap the attacking unit and tap its targets on the board, as now.
-2. The card opens on the **Weapons** tab: every weapon the unit fires is placed on a target (or on "No target").
-3. **Shoot** (enabled once every weapon is placed) puts a Shoot button on each target. Picking a target, and then one
+2. The card opens on the **Weapons** tab, with every weapon in "No target"; the player drags each one that fires onto
+   its target.
+3. **Shoot** (enabled once any weapon is on a target) puts a Shoot button on each target with weapons. Picking a target, and then one
    kind of weapon if it was given several, rolls any dice for the number of attacks; the total becomes an
    "N attacks ▸" button that opens the **Hit** tab.
 4. Hit, Wound, Save and Damage resolve that weapon at that target. When its damage is applied the card returns to the
@@ -30,18 +31,18 @@ The Fight phase works the same way with melee weapons, the targets being the ene
 
 ### Weapons tab
 ```text
-[ Scouts                 ]  [ Rhino           ]  [ No target      ]
-  Shoota  2 2 2 2 2 2         Rokkit  1           Burna d6
-  Big Shoota  3
+[ No target                                   ]
+  Shoota 2 2 2 2 2 2   Big Shoota 3   Rokkit 1   Burna d6
+[ Scouts                 ]  [ Rhino           ]
                          [ Shoot ]
 ```
-- One area per chosen target, plus "No target", for weapons not fired (to avoid a Hazardous roll, say) or with no
-  eligible target.
-- Each weapon is a label showing its attacks: 2, 6, d3, d6+3. Labels start unplaced; the player drags them onto a
-  target. A label can only be dropped on a target the weapon can reach (in range, and seen by the model carrying it);
+- One area per chosen target, plus "No target", where every weapon starts. A weapon left there doesn't fire (to avoid
+  a Hazardous roll, say, or because it has no eligible target).
+- Each weapon is a label showing its attacks: 2, 6, d3, d6+3. The player drags the ones that fire onto a target, and
+  can drag them back. A label can only be dropped on a target the weapon can reach (in range, and seen by the model carrying it);
   elsewhere it is refused with the reason.
 - With a weapon that can pick out characters (Precision), the target's character models appear as their own areas.
-- Shoot is greyed until every label is placed.
+- Shoot is greyed until at least one weapon is on a target.
 
 ### Everything named opens its definition
 - Tapping the attacking unit or a target opens its datasheet.
@@ -101,6 +102,8 @@ Lobba ×3                              <- weapons per model
 - Changing the engine's rules: the modifiers, caps and critical rules work as today; this is how the card shows and
   sets them.
 - The AI's tools.
+- Tracking a game played with physical dice. That will come later, probably as choosing results rather than entering
+  dice; for now the card rolls its own dice.
 
 ## Approaches
 1. **Rebuild the card's views on the current engine (chosen).** The engine already works out every step from the dice,
@@ -127,8 +130,6 @@ Lobba ×3                              <- weapons per model
 - **Where corrections live.** In the game's state, keyed by datasheet and profile, so a saved game replays with them.
   "Update database" changes the database row; the private content repository stays the source for a full content
   reload, so a correction must also reach the repository (I fold them in when asked) or a reload undoes it.
-- **Entering real dice.** Tapping a rolled die opens a 1-6 picker, for players who roll physical dice. This is the one
-  number entry left on the card.
 - **Dragging on a phone.** Dragging works by touch; holding a rolled die also sends it back.
 - **Critical number.** "crit on 6" shows only when a rule changes it; a "critical hits on 5+" option sits in
   "+ others".
