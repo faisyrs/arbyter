@@ -259,3 +259,31 @@ test("the wound line shows Strength and Toughness, each as a sum when rules chan
   assert.match(src, /st\.charT \? charSum\(st\.charT\)/);
   assert.match(src, /T: c\.steps\.wound\.T \?\? A\.setup\.T/);
 });
+
+/* ---------- saves per allocation group ---------- */
+const grp = (id, n, W, Sv, invuln = null, x = {}) => ({ id, label: id, character: false, W, Sv, invuln, wounded: false,
+  models: Array.from({ length: n }, (_, i) => ({ unit: id, mid: i + 1, wounds: W, max: W })), ...x });
+const alloc05 = () => ({ groups: [grp("E", 2, 1, 2, 4), grp("D", 5, 1, 3, 5), grp("F", 1, 3, 2, 4, { character: true })], order: ["E", "D", "F"], precision: null });
+const grouped = (x = {}) => base({ weapon: { A: 5, S: 4, AP: -1, D: x.D ?? 1, instances: 1 }, target: { T: 3, Sv: 2, invuln: 4 }, alloc: alloc05(),
+  over: { attacks: 5, woundRolls: 5, saveRolls: 5 }, dice: { save: x.save ?? [6, 3, 1, 4, 1], damage: x.damage }, damage: String(x.D ?? 1) });
+
+test("with groups, the save step resolves each die against its group and the damage step lists the hits", () => {
+  const s = E.attackSteps(grouped());
+  assert.deepEqual(s.save.groups.map((g) => [g.id, g.need]), [["E", 3], ["D", 4], ["F", 3]]);
+  assert.equal(s.save.resolution.hits.length, 3);
+  assert.deepEqual([s.save.rolled, s.save.decided.n, s.save.rows.miss.length, s.save.rows.hit.length], [true, 3, 3, 2]);
+  assert.deepEqual([s.damage.hits.length, s.damage.dealt, s.damage.pending], [3, 3, null]);
+});
+
+test("changing a save die after the damage was rolled recomputes the hits from the same damage dice", () => {
+  const a = E.attackSteps(grouped({ D: "D6", damage: [2, 3, 4] })), b = E.attackSteps(grouped({ D: "D6", damage: [2, 3, 4], save: [6, 6, 1, 4, 1] }));
+  assert.deepEqual(a.damage.hits.map((h) => h.unit), ["E", "E", "D"]);
+  assert.deepEqual(b.damage.hits.map((h) => h.unit), ["E", "E"]);
+  assert.equal(a.damage.perWound[0], 2);
+  assert.equal(b.damage.perWound[0], 2);
+});
+
+test("without groups the save step is unchanged", () => {
+  const s = E.attackSteps(base({ over: { attacks: 2, woundRolls: 2, saveRolls: 2 }, dice: { save: [1, 6] } }));
+  assert.deepEqual([s.save.need, s.save.decided.n, s.save.resolution, s.damage.hits], [4, 1, undefined, undefined]);
+});

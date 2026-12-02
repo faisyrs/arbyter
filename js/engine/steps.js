@@ -2,6 +2,7 @@
 import { RULESET, clampPm1 } from "../ruleset.js";
 import { attackDamages, diceFixed, hitStep, modifyCharacteristic, saveStep, woundStep, woundTarget } from "./attack.js";
 import { conditionEffects } from "./rules.js";
+import { resolveSaves } from "./allocation.js";
 
 /* ---------- one attack, every step: hit → wound → save → damage ----------
  * attackSteps works each step out again from the whole record (the base numbers, the rules switched on, the
@@ -150,7 +151,24 @@ export function attackSteps(a = {}) {
   const ks = keep(dice.save, save.count, drop.save);
   Object.assign(save, blank(ks));
   let failed = 0;
-  if (save.need >= 7 || save.count === 0) { save.rolled = wound.rolled || over.saveRolls != null; failed = save.count; if (save.need >= 7) save.count = 0; }
+  // Saves per allocation group (05.04): once every save die is rolled, each is resolved against the group it reaches.
+  const al = a.alloc;
+  const res = al?.groups?.length && w && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : ks.short === 0)
+    ? resolveSaves({ groups: al.groups, order: al.order || [], precision: al.precision ?? null, saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
+      saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dev: wound.decided.n,
+      damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] })
+    : null;
+  if (al?.groups?.length && w) save.groups = (res?.order || al.order || []).map((id) => al.groups.find((g) => g.id === id)).filter(Boolean)
+    .map((g) => ({ ...g, need: res ? res.needs[g.id] : null }));
+  if (res) {
+    save.resolution = res;
+    save.need = res.needs[res.order[0]] ?? save.need;
+    const at = (rw) => ks.idx[rw.index];
+    save.rows = { miss: res.rows.filter((x) => x.saved === false).map(at), hit: res.rows.filter((x) => x.saved).map(at), crit: [], spare: res.rows.filter((x) => x.group == null).map(at) };
+    save.rolled = true;
+  }
+  if (res) failed = res.unsaved - wound.decided.n;
+  else if (save.need >= 7 || save.count === 0) { save.rolled = wound.rolled || over.saveRolls != null; failed = save.count; if (save.need >= 7) save.count = 0; }
   else if (ks.kept.length) {
     const r = saveStep(ks.kept, { saveOn: save.need, mod: 0 });
     save.rows = sortRows(ks, r.ok, null);
@@ -173,6 +191,13 @@ export function attackSteps(a = {}) {
   const dealt = left ? sum(left) : 0, ignored = perWound && left ? sum(perWound) - sum(left) : 0;
   const damage = { count: save.decided.n, dev: devN, failed: failedN, char: chr.D ?? null, split, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
     decided: { key: "dealt", n: dealt }, toRoll: { key: "ignored", n: ignored } };
+  if (res) { // the resolution decides which models take what
+    const fails = res.rows.filter((x) => x.saved === false), sumOf = (xs, k) => sum(xs.map((x) => x[k]));
+    Object.assign(damage, { hits: res.hits, pending: res.pending, split: { saves: fails.map((x) => x.damage), dev: res.mortal.map((x) => x.damage) },
+      perWound: [...fails, ...res.mortal].map((x) => x.damage), dealt: sumOf(fails, "lost") + sumOf(res.mortal, "lost"),
+      ignored: sumOf(fails, "ignored") + sumOf(res.mortal, "ignored"), mortal: sumOf(res.mortal, "lost") });
+    damage.decided = { key: "dealt", n: damage.dealt }; damage.toRoll = { key: "ignored", n: damage.ignored };
+  }
 
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };
 }

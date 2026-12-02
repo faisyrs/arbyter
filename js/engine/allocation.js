@@ -66,6 +66,7 @@ export function canAppend(groups, chosen, id) {
  * save inflicts the weapon's Damage on one model of that group, a wounded one first; the excess is lost. Critical-wound
  * mortal wounds (dev) follow, one model each. Damage and ignore-wounds dice are used in order from their queues; when
  * a queue runs out the resolution stops there and `pending` says how many more dice it needs.
+ * Also returns the full `order` (groups left out of r.order come last) and each group's armour `needs`.
  * r: { groups, order, precision, saves, pen, saveMod, set, adj, damage, dChanges, dev, damageDice, ignoreDice, ignoreOn } */
 export function resolveSaves(r) {
   const groups = (r.groups || []).map((g) => ({ ...g, models: g.models.map((m) => ({ ...m })) }));
@@ -115,5 +116,6 @@ export function resolveSaves(r) {
     const a = inflict(g, () => (r.dev || 0) - k);
     if (a) mortal.push(a);
   }
-  return { rows, mortal, hits, slain, unsaved: failed + (r.dev || 0), pending, usedDamage, usedIgnore };
+  return { rows, mortal, hits, slain, unsaved: failed + (r.dev || 0), pending, usedDamage, usedIgnore,
+    order: order.map((g) => g.id), needs: Object.fromEntries(groups.map((g) => [g.id, needOf(g)])) };
 }
