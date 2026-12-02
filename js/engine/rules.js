@@ -520,14 +520,23 @@ export function ruleCondition(text, ctx = {}) {
 }
 /* Changes to a weapon's characteristics in rule text: "+1 Attacks", "+2 S", "+1 AP", "-1 Damage", "halve the Damage".
    A bare A, S or D counts only right after a signed number. AP is held as penetration, so "+1 AP" adds 1. */
-const CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", damage: "D", d: "D" };
-const CHAR_RE = /(?:^|[\s(])([+\-\u2212])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|AP|[Dd]amage|A|S|D)\b/g;
+const CHAR_KEY = { attacks: "A", attack: "A", a: "A", strength: "S", s: "S", ap: "AP", "armour penetration": "AP", damage: "D", d: "D" };
+const CHAR_RE = /(?:^|[\s(])([+\-\u2212\u2013])\s?(\d+)\s+([Aa]ttacks?|[Ss]trength|AP|[Dd]amage|A|S|D)\b/g;
 const HALVE_RE = /\bhalve (?:the )?Damage\b/i;
+// The official wordings: "add 1 to the Strength characteristic", "subtract 1 from the Damage characteristic",
+// "improve (worsen) the Armour Penetration characteristic of those weapons by 1".
+const CHAR_NAME = "(Attacks|Strength|Armour Penetration|AP|Damage)";
+const ADD_RE = new RegExp("\\badd (\\d+) to the " + CHAR_NAME + " characteristic", "gi");
+const SUB_RE = new RegExp("\\bsubtract (\\d+) from the " + CHAR_NAME + " characteristic", "gi");
+const AP_BY_RE = /\b(improve|worsen) the (?:Armour Penetration|AP)\b[^.]*? by (\d+)/gi;
 /** The characteristic changes a text gives: { A?, S?, AP?, D?: [{op, v}] }, or null for none. */
 function charChanges(t, keys = ["A", "S", "AP", "D"]) {
   const out = {};
   const push = (k, c) => { if (keys.includes(k)) (out[k] ||= []).push(c); };
   for (const m of String(t).matchAll(CHAR_RE)) push(CHAR_KEY[m[3].toLowerCase()], { op: m[1] === "+" ? "add" : "sub", v: Number(m[2]) });
+  for (const m of String(t).matchAll(ADD_RE)) push(CHAR_KEY[m[2].toLowerCase()], { op: "add", v: Number(m[1]) });
+  for (const m of String(t).matchAll(SUB_RE)) push(CHAR_KEY[m[2].toLowerCase()], { op: "sub", v: Number(m[1]) });
+  for (const m of String(t).matchAll(AP_BY_RE)) push("AP", { op: /^improve$/i.test(m[1]) ? "add" : "sub", v: Number(m[2]) });
   if (HALVE_RE.test(t)) push("D", { op: "div", v: 2 });
   return Object.keys(out).length ? out : null;
 }
@@ -535,7 +544,7 @@ function charChanges(t, keys = ["A", "S", "AP", "D"]) {
  * Damage changes are for the attacker's weapon, not the unit's own. */
 const AGAINST_RE = /\b(?:against (?:it|this|that)|allocated to (?:it|this|that)|(?:that )?targets? (?:it|this unit|this model))\b/i;
 /** Rule text with its characteristic changes taken out, so "+1 Strength" isn't read as a Strength condition. */
-const withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
+const withoutChars = (t) => String(t).replace(CHAR_RE, " ").replace(ADD_RE, " ").replace(SUB_RE, " ").replace(AP_BY_RE, " ").replace(HALVE_RE, " ").replace(/\bcharacteristic\b/gi, " ");
 /** What a rule does to an attack, read from its text: {hit, wound, rerollHit, rerollWound, critExtraHits, critAutoWound, critMortals, critHit, chars}. */
 export function ruleAttackEffect(text, side) {
   const t = String(text || ""), e = {};
@@ -581,6 +590,9 @@ const EFFECT_TEXT = { hit: (v) => (v > 0 ? "+" : "") + v + " to hit", wound: (v)
   hitOn: (v) => "−" + v + " BS", snapShot: () => EFFECTS.snapShot(), chars: charsText };
 const effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 /** The step a condition changes: hit, wound, save or damage. */
+/** Every step a condition changes, in attack order (a rule may change two characteristics). */
+export const conditionSteps = (e = {}) => [["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A],
+  ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S], ["save", e.save || e.chars?.AP], ["damage", e.chars?.D]].filter(([, x]) => x).map(([k]) => k);
 export const conditionStep = (e = {}) => (e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit"
   : e.wound || e.rerollWound || e.critMortals || e.chars?.S ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null);
 
@@ -597,7 +609,7 @@ const REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/
 const reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";
 export function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
-  const add = (id, label, source, on, effect, x = {}) => { if (!out.some((y) => y.id === id)) out.push({ id, label, source, on: !!on, effect, step: x.step ?? conditionStep(effect), summary: x.summary ?? null, kind: x.kind ?? null, when: x.when ?? null }); };
+  const add = (id, label, source, on, effect, x = {}) => { if (!out.some((y) => y.id === id)) out.push({ id, label, source, on: !!on, effect, step: x.step ?? conditionStep(effect), steps: x.step ? [x.step] : conditionSteps(effect), summary: x.summary ?? null, kind: x.kind ?? null, when: x.when ?? null }); };
   const tk = [...(targetSheet?.keywords || target.keywords || []), ...(targetSheet?.faction_keywords || [])];
   const r = weaponRules(w || {}, tk), wn = w?.name || "weapon";
   const weaponAdd = (id, value, on, effect, x = {}) => add(id, effectName(id, value), wn, on, effect, { kind: "weapon", summary: EFFECTS[id](value), ...x });
@@ -648,6 +660,13 @@ export function attackConditions(ctx = {}) {
         add("text:" + a.name + ":row:" + row.range, a.name + " (" + row.range + "): " + effectText(e), a.name, false, e, { kind, summary: text || null, when });
       }
       continue;
+    }
+    // "Select one: +1 Attacks or +1 Strength": one condition per option, each off until the player selects it.
+    const pick = /\b(?:select|choose) one(?: of the following)?\s*:\s*([^.]*)/i.exec(text);
+    if (pick && check(text.slice(0, pick.index)).ok) {
+      const opts = pick[1].split(/\s*(?:;|,|\bor\b)\s*/).map((o) => o.trim()).filter(Boolean).map((o) => [o, effectOf(o)]).filter(([, e]) => conditionStep(e));
+      for (const [o, e] of opts) add("text:" + a.name + ":pick:" + o, a.name + " (" + o + "): " + effectText(e), a.name, false, e, { kind, summary: text || null, when: "you select it" });
+      if (opts.length) continue;
     }
     const e = effectOf(a.name + ": " + text);
     if (!conditionStep(e)) {

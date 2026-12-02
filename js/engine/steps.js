@@ -112,7 +112,9 @@ export function attackSteps(a = {}) {
   const wound = { count: hit.toRoll.n, need: null, fixed: set.wound != null, parts: wMods, capped: clampPm1(rawW) !== rawW, critOn: set.critWound ?? Math.min(6, a.critWoundOn ?? 6, eff.critWound ?? 6),
     rerollAllowed: true, rolled: false, extra: 0, critRules: labelsWith(conds, ["critMortals", "critWound"]) };
   wound.char = chr.S ?? null;
-  const woundOn = w && charNum(w.S) != null && tg.T != null ? woundTarget(modifyCharacteristic(charNum(w.S), chars.S, lim.S), tg.T) : a.woundOn;
+  const S = w && charNum(w.S) != null ? modifyCharacteristic(charNum(w.S), chars.S, lim.S) : null;
+  const woundOn = S != null && tg.T != null ? woundTarget(S, tg.T) : a.woundOn;
+  Object.assign(wound, { S, base: woundOn ?? null }); // the changed Strength and the target before modifiers
   wound.need = set.wound ?? (woundOn == null ? null : clamp(2, 6, woundOn - clampPm1(eff.wound) + (adj.wound ?? 0)));
   const kw = keep(dice.wound, wound.count, drop.wound);
   Object.assign(wound, blank(kw));
@@ -136,8 +138,12 @@ export function attackSteps(a = {}) {
   let saveOn = a.saveOn;
   if (w && tg.Sv != null) {
     const pen = penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP), sv = numOf(tg.Sv), inv = numOf(tg.invuln);
-    saveOn = Math.min(sv == null || sv >= 7 ? 7 : Math.min(7, sv + pen), inv ?? 7);
+    const armour = sv == null || sv >= 7 ? 7 : Math.min(7, sv + pen);
+    saveOn = Math.min(armour, inv ?? 7);
+    save.invuln = inv != null && inv < armour; // the invulnerable save set the number
   }
+  save.invuln ??= false;
+  save.base = saveOn ?? 7;
   save.need = set.save ?? clamp(2, 7, (saveOn ?? 7) - (Number(eff.save) || 0) + (adj.save ?? 0));
   const ks = keep(dice.save, save.count, drop.save);
   Object.assign(save, blank(ks));
@@ -163,7 +169,7 @@ export function attackSteps(a = {}) {
   const ig0 = dice.ignore, ig = ig0 && split && (ig0.saves?.left || []).length === split.saves.length && (ig0.dev?.left || []).length === split.dev.length ? ig0 : null;
   const left = ig ? [...ig.saves.left, ...ig.dev.left] : perWound;
   const dealt = left ? sum(left) : 0, ignored = perWound && left ? sum(perWound) - sum(left) : 0;
-  const damage = { count: save.decided.n, char: chr.D ?? null, split, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
+  const damage = { count: save.decided.n, dev: devN, failed: failedN, char: chr.D ?? null, split, perWound, dealt, ignored, mortal: split ? sum(ig ? ig.dev?.left || [] : split.dev) : 0,
     decided: { key: "dealt", n: dealt }, toRoll: { key: "ignored", n: ignored } };
 
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };

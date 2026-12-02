@@ -306,3 +306,24 @@ test("an attacker's rule about its own saves is not a reminder on its attacks", 
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [{ name: "Tough", summary: "While charged up, models in this unit have a 5+ invulnerable save." }] });
   assert.equal(c.find((x) => x.source === "Tough"), undefined);
 });
+
+test("the official wordings of characteristic changes are read, and an en-dash minus is a minus", () => {
+  const fx = (t) => E.ruleAttackEffect(t).chars;
+  assert.deepEqual(fx("Add 1 to the Strength characteristic of ranged weapons equipped by this unit."), { S: [{ op: "add", v: 1 }] });
+  assert.deepEqual(fx("Improve the Armour Penetration characteristic of those weapons by 1."), { AP: [{ op: "add", v: 1 }] });
+  assert.deepEqual(fx("Improve the AP of those weapons by 1."), { AP: [{ op: "add", v: 1 }] });
+  assert.deepEqual(fx("Subtract 1 from the Attacks characteristic of melee weapons equipped by this unit."), { A: [{ op: "sub", v: 1 }] });
+  assert.deepEqual(fx("Weapons equipped by this unit get –1 Damage."), { D: [{ op: "sub", v: 1 }] });
+});
+
+test("a rule that offers a choice becomes one switch per option", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, detachmentRules: [{ name: "Pick", summary: "When this unit is selected to shoot, select one: +1 Attacks or +1 Strength." }] });
+  const rows = c.filter((x) => x.source === "Pick");
+  assert.deepEqual(rows.map((x) => [x.step, x.on, x.when, JSON.stringify(x.effect.chars)]), [
+    ["hit", false, "you select it", JSON.stringify({ A: [{ op: "add", v: 1 }] })], ["wound", false, "you select it", JSON.stringify({ S: [{ op: "add", v: 1 }] })]]);
+});
+
+test("a rule that changes two characteristics is listed on both steps it changes", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [{ name: "Both", summary: "Weapons equipped by this unit have +1 Strength and +1 AP." }] });
+  assert.deepEqual(c.find((x) => x.source === "Both")?.steps, ["wound", "save"]);
+});

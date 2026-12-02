@@ -229,3 +229,20 @@ test("a step with dice to roll and none rolled offers to roll them on its main b
   const unknown = E.attackSteps(base({ attacks: null }));
   assert.equal(E.stepButton(unknown, "hit").disabled, true);
 });
+
+test("the steps report the changed Strength and the targets before modifiers, for the log", () => {
+  const s = E.attackSteps(base({ conds: [on("s", { chars: { S: [{ op: "add", v: 2 }] } })], weapon: { A: 6, S: 4, AP: 0, D: 1 }, target: { T: 5, Sv: 3 } }));
+  assert.deepEqual([s.wound.S, s.wound.base, s.save.base], [6, 3, 3]);
+});
+
+test("the save step says when the invulnerable save set the number", () => {
+  const inv = E.attackSteps(base({ weapon: { A: 6, S: 4, AP: -3, D: 1 }, target: { T: 4, Sv: 3, invuln: 5 } })).save;
+  assert.deepEqual([inv.need, inv.invuln], [5, true]);
+  const arm = E.attackSteps(base({ weapon: { A: 6, S: 4, AP: -1, D: 1 }, target: { T: 4, Sv: 3, invuln: 5 } })).save;
+  assert.deepEqual([arm.need, arm.invuln], [4, false]);
+});
+
+test("a typed unsaved count below the critical-wound mortal count caps the mortal wounds at it", () => {
+  const s = E.attackSteps(base({ over: { attacks: 3, woundRolls: 3, dev: 3, saveRolls: 0, unsaved: 2 }, damage: "2" }));
+  assert.deepEqual([s.damage.dev, s.damage.failed, s.damage.split.dev.length, s.damage.split.saves.length], [2, 0, 2, 0]);
+});

@@ -1704,14 +1704,14 @@ function attackCalc(A) {
   const nAtk = R.autoHit ? sh.toRoll.n : sh.count, toWound = sh.toRoll.n, auto = sh.decided.n;
   const hit = sh.rolled && (R.autoHit || sh.count > 0) ? { hits: R.autoHit ? toWound : sh.rows.hit.length + sh.rows.crit.length + sh.extra, extra: sh.extra, autoWounds: auto, toWound, crits: sh.rows.crit.length } : null;
   const dev = sw.decided.n, wounds = sw.toRoll.n, saveable = ss.need < 7;
-  const failed = Math.max(0, ss.decided.n - dev);
-  const split = steps.damage.split ?? E.attackDamages(failed, dev, A.damage, A.dmg);
+  const failed = steps.damage.failed, devN = steps.damage.dev; // mortal wounds never exceed the unsaved count
+  const split = steps.damage.split ?? E.attackDamages(failed, devN, A.damage, A.dmg);
   // An ignore-wounds roll made for a different set of wounds no longer applies.
   const ignoreFits = !!(A.ignoreRoll && split && A.ignoreRoll.saves.left.length === split.saves.length && A.ignoreRoll.dev.left.length === split.dev.length);
   const left = ignoreFits ? A.ignoreRoll.saves.left : split?.saves || [], devLeft = ignoreFits ? A.ignoreRoll.dev.left : split?.dev || [];
   const sum = (xs) => xs.reduce((x, y) => x + y, 0);
   return { steps, eff: steps.eff, nAtk, hit, critHit: sh.critOn ?? 7, critWound: sw.critOn, toWound, auto, wound: sw.rolled && sw.count > 0 ? { wounds: wounds - auto, critMortals: dev } : null,
-    wounds, dev, save: ss.rolled && ss.count > 0 ? { failed } : null, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
+    wounds, dev, devN, save: ss.rolled && ss.count > 0 ? { failed } : null, saveable, failed, split, left, devLeft, total: sum(left), mortal: sum(devLeft),
     hitNeed: sh.need, woundNeed: sw.need ?? 4, saveNeed: ss.need };
 }
 const d6s = (n) => E.rollDice(n);
@@ -1734,7 +1734,7 @@ function attackRoll(A, step) {
   if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.woundRolls; delete A.over.autoWounds; }
   if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.saveRolls; delete A.over.dev; }
   if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.unsaved; }
-  if (step === "damage") { A.dmg = Array.from({ length: c.failed + c.dev }, () => E.rollExpr(A.damage)); A.ignoreRoll = null; }
+  if (step === "damage") { A.dmg = Array.from({ length: c.failed + c.devN }, () => E.rollExpr(A.damage)); A.ignoreRoll = null; }
   if (step === "ignoreOn" && c.split) A.ignoreRoll = { saves: E.applyIgnoreWounds(c.split.saves, A.ignoreOn), dev: E.applyIgnoreWounds(c.split.dev, A.ignoreOn) };
   A.fresh = step; A.pickRe = null;
 }
@@ -1798,6 +1798,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
 #attackCard .ac-x{border:none;background:none;color:#cfe3ee;font-size:18px;padding:0 4px}`));
 
+const onStep = (x, key) => (x.steps?.length ? x.steps : [x.step]).includes(key); // a rule changing two characteristics shows on both steps
 const SOURCE_NAME = { core: "Core rule", army: "Army rule", detachment: "Detachment rule", ability: "Unit ability", stratagem: "Stratagem" };
 const STEP_LABEL = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
 const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Unsaved", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
@@ -1855,7 +1856,7 @@ function openAttackCard(A) {
   const flip = (x) => { if (x.effect?.autoHit) return; // the weapon's own keyword: always applies
     if (snapped(x)) { if (isOn(x)) x.force = false; else { x.on = true; x.force = true; } } else x.on = !x.on; draw(); };
   const rulesBox = (key) => {
-    const cs = A.conds.filter((x) => x.step === key), ui = A.ui;
+    const cs = A.conds.filter((x) => onStep(x, key)), ui = A.ui;
     const shown = ui.more ? cs : cs.slice(0, 5), rest = cs.length - shown.length;
     const rows = [];
     for (const x of shown) {
@@ -1874,7 +1875,7 @@ function openAttackCard(A) {
     return el("div", { class: "ac-rules" }, rows);
   };
   const foldedLine = (key) => {
-    const cs = A.conds.filter((x) => x.step === key), on = cs.filter((x) => isOn(x) && ruleFx(x)), rem = cs.filter((x) => !ruleFx(x)).length;
+    const cs = A.conds.filter((x) => onStep(x, key)), on = cs.filter((x) => isOn(x) && ruleFx(x)), rem = cs.filter((x) => !ruleFx(x)).length;
     return el("div", { class: "ac-strip", onclick: () => { A.ui.folded = false; draw(); } }, "▸ " + (on.map((x) => x.label.split(":")[0].split(" — ")[0] + " " + ruleFx(x)).join(" · ") || "No rules applied") + (rem ? " · " + rem + " reminder" + (rem > 1 ? "s" : "") : ""));
   };
   // A number in a box: tap to type it.
@@ -1886,6 +1887,7 @@ function openAttackCard(A) {
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? (st.char ? [charSum(st.char), " v T " + (A.setup.T ?? "?")] : "S" + (A.w.S ?? "?") + " v T" + (A.setup.T ?? "?"))
+      : st.invuln ? "InSv " + A.setup.invuln + "+ (ignores AP)"
       : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
     if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically" + (st.rolled ? " · " + st.toRoll.n + " hits" : ""));
@@ -1956,8 +1958,8 @@ function openAttackCard(A) {
   };
   const damageParts = (c) => {
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
-    out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
-    out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.dev ? " (" + c.dev + " mortal)" : "")) : null,
+    if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
+    out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
       !fixed && d.count ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "damage"); draw(); } }, A.dmg ? "Roll again" : "Roll damage") : null));
     if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "ignoreOn"); draw(); } }, A.ignoreRoll ? "Roll again" : "Roll ignore-wounds")));
@@ -2097,11 +2099,11 @@ function attackLog(A, c, extra = {}) {
   const ignoreDice = A.ignoreRoll ? [...A.ignoreRoll.saves.dice, ...A.ignoreRoll.dev.dice] : null;
   return { kind: "attack", attacker: A.attacker.id, model_unit: A.m.id, target: A.v.id, weapon: A.w.name, melee: !!A.opts.melee, autoHit: !!A.setup.rules?.autoHit || undefined,
     attacks: c.nAtk, attackDice: A.atkRoll || undefined, hitOn: A.hitOn, hits: A.hit, hitRe: re("hit"), hitExtra: c.hit?.extra || undefined, autoWounds: c.auto || undefined,
-    woundOn: A.woundOn, wounds: A.wound, woundRe: re("wound"), dev: c.dev || undefined, saveOn: A.saveOn, saves: A.save, saveRe: re("save"),
+    woundOn: c.steps.wound.base ?? A.woundOn, wounds: A.wound, woundRe: re("wound"), dev: c.devN || undefined, saveOn: c.steps.save.base ?? A.saveOn, saves: A.save, saveRe: re("save"),
     dmgDice: A.dmg ? A.dmg.map((r) => (typeof r === "number" ? r : r.total)) : undefined, ignoreDice: ignoreDice?.length ? ignoreDice : undefined,
     damage: c.left, mortal: c.mortal, ignoreOn: A.ignoreOn || null,
     conditions: A.conds.filter((x) => x.on).map((x) => x.label),
-    S: A.w.S, T: A.setup.T, hitNeed: c.hitNeed, woundNeed: c.woundNeed, saveNeed: c.saveNeed, hitCount: c.hit?.hits, woundCount: c.wounds, failed: c.failed, ...extra };
+    S: c.steps.wound.S ?? A.w.S, T: A.setup.T, hitNeed: c.hitNeed, woundNeed: c.woundNeed, saveNeed: c.saveNeed, hitCount: c.hit?.hits, woundCount: c.wounds, failed: c.failed, ...extra };
 }
 function allocateAttack(A) {
   const c = attackCalc(A), chunks = [...c.left.filter((x) => x > 0), ...c.devLeft.filter((x) => x > 0)];
