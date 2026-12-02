@@ -25,7 +25,7 @@
 
 ## Review Focus
 
-1. **Mixed loadouts** (one model with two of a weapon, another with one): one label per weapon per model, the header shows the total ("Lobba ×3"), and the attack count is right (Task 5 test).
+1. **Mixed loadouts** (one model with two of a weapon, another with one): one label per weapon per model, the header shows the total ("Mortar ×3"), and the attack count is right (Task 5 test).
 2. **A label dropped on a target its model can't reach**: refused with the reason (out of range, not visible, not engaged) (Task 5 test).
 3. **A datasheet correction on a sheet used by several units, then undone**: every unit sees it, and undoing restores the original (Task 1 test).
 4. **Dragging the same die back twice, or under snap shooting**: the second time and under snap shooting it is refused (Task 9 test).
@@ -148,7 +148,7 @@
   - `unplaceDestroyed(placed, labels, targets: Unit[]) -> placed`: labels on a destroyed target (no living model) go back to null.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `"each model gets one label per weapon it carries"`: mixed gear, one model with 2 Lobbas and another with 1, gives 3 labels.
+  - `"each model gets one label per weapon it carries"`: mixed gear, one model with 2 Mortars and another with 1, gives 3 labels.
   - `"a label is refused on a target its model can't reach, with the reason"`: out of range gives `reason` matching /range/; not visible gives /see/; melee and not engaged gives /engaged/.
   - `"a fire query counts the placed labels' models and shots for one weapon and target"`.
   - `"a destroyed target's labels go back to No target"`.
@@ -199,7 +199,7 @@
   - **Hidden:** a ×1 isn't shown.
   - Each name opens its definition, and popups stack over the card.
   - Remove `statsFor`, `typedStat`, `typedDamage` and the "· N attacks" text.
-- [ ] **Step 4: Run** `npm test`. Expected: PASS. Browser check: Lobba opens its profile, BLAST in it opens its rule, and closing returns to the card.
+- [ ] **Step 4: Run** `npm test`. Expected: PASS. Browser check: Mortar opens its profile, BLAST in it opens its rule, and closing returns to the card.
 - [ ] **Step 5: Commit** with "The attack card's title names the unit and model count against the target in its player's colour, the weapon and its count beneath, and each name opens its definition".
 
 ### Task 8: Start numbers, modifiers and "+ others"
