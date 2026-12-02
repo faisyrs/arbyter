@@ -123,3 +123,28 @@ test("the Shoot tab's groups ignore splits but not targets", () => {
   const gs = E.labelGroups(ls, { placed: { r1: 9, r2: 9, r3: 8, r4: 9 }, split: new Set() });
   assert.deepEqual(gs.map((g) => [g.area, g.labels.length]), [["9", 3], ["8", 1]]);
 });
+
+/* ---------- placements the engine thinks break the rules: allowed, with a warning ---------- */
+test("an unreachable placement still fires", () => {
+  const far = foe(5, 50, 10);
+  const labels = E.weaponLabels({ group: [shooter()], targets: [far], melee: false, ctx, sheetOf });
+  const m = labels.find((l) => l.weapon === "Mortar");
+  assert.equal(m.reach[5].ok, false);
+  assert.deepEqual(E.fireQuery(labels, { [m.id]: 5 }, 5, "Mortar"), { shots: 1, models: 1, halfShots: 0, coverShots: 0 });
+});
+
+test("warnings name why a placement breaks the rules", () => {
+  const u = { id: 1 };
+  const mk = (id, weapon, mid, reach) => ({ id, unit: u, mid, weapon, attacks: "1", reach });
+  const ok = { 5: { ok: true, reason: null } }, far = { 5: { ok: false, reason: 'out of range (14" of 12")' } };
+  const labels = [mk("a", "Rifle", 1, far), mk("b1", "Gun - short", 2, ok), mk("b2", "Gun - long", 2, ok), mk("c", "Rifle", 3, ok)];
+  assert.deepEqual(E.labelWarnings(labels, { a: 5, b1: 5, b2: 5, c: 5 }), { a: 'out of range (14" of 12")', b1: "other profile used", b2: "other profile used" });
+  assert.deepEqual(E.labelWarnings(labels, { b1: 5 }), {});
+  assert.deepEqual(E.labelWarnings(labels, { c: 5 }, { c: "c:9" }, () => false), { c: "no Precision" });
+});
+
+test("warned labels group apart, with their reason", () => {
+  const ls = ["r1", "r2", "r3"].map((id) => lbl(id, 1, "Rifle"));
+  const gs = E.labelGroups(ls, { placed: { r1: 9, r2: 9, r3: 9 }, warn: { r1: "out of range" } });
+  assert.deepEqual(gs.map((g) => [g.labels.map((l) => l.id).join(","), g.warn]), [["r1", "out of range"], ["r2,r3", null]]);
+});

@@ -12,7 +12,7 @@ document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;o
 #attackCard .wa.tgt>.wa-h b{color:#ffd45c}#attackCard .wls{display:flex;flex-wrap:wrap;gap:5px}
 #attackCard .wl{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;font:600 13px system-ui;white-space:nowrap}
 #attackCard .wl b{color:#ffd45c;margin-left:4px}#attackCard .wl.fire{cursor:pointer;border-color:#5cff8a;background:#1f3a2c}#attackCard .wl.off{opacity:.45;cursor:default}
-#attackCard .wl.done.seen{cursor:pointer}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
+#attackCard .wl.done.seen{cursor:pointer}#attackCard .wl.warn{border-color:#ff9f40;background:#4a3418;color:#ffd9b0}#attackCard .wl.warn::after{content:" ⚠";color:#ff9f40}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
 #attackCard .wt-foot{display:flex;gap:6px;align-items:center}#attackCard .wt-foot .ac-next{flex:1}#attackCard .wt-link{background:none;border:none;color:#9fd3ff;text-decoration:underline;font-size:12px;padding:0 4px}
 .wl-fly{box-sizing:border-box;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;color:#e8f1f6;font:600 13px system-ui;white-space:nowrap}.wl-fly b{color:#ffd45c;margin-left:4px}
 .wghost{position:fixed;z-index:50;pointer-events:none;transform:translate(-50%,-120%);padding:4px 8px;border-radius:7px;background:#ffd45c;color:#111;font:700 13px system-ui;box-shadow:0 4px 14px #000a}`));
@@ -57,6 +57,8 @@ function profileOf(W, l) {
   return W.profiles.get(k);
 }
 const hasPrecision = (W, l) => !!E.weaponRules(profileOf(W, l) || {}, []).precision;
+// Why each placed label breaks the rules, as far as the engine can tell: shown in orange, never refused.
+const warningsOf = (W) => E.labelWarnings(W.labels, W.placed, W.precise, (l) => hasPrecision(W, l));
 // A target's character models, each its own area, when one of the weapons can pick them out (Precision).
 function characterAreas(W, t) {
   if (!W.labels.some((l) => hasPrecision(W, l))) return [];
@@ -69,7 +71,7 @@ const placedOn = (W, l, tid) => W.placed[l.id] != null && String(W.placed[l.id])
 function kindsOn(W, t) {
   const out = new Map();
   for (const l of W.labels) {
-    if (W.done.has(l.id) || !placedOn(W, l, t.id) || !l.reach[t.id]?.ok) continue;
+    if (W.done.has(l.id) || !placedOn(W, l, t.id)) continue;
     const key = kindOf(l) + "|" + (W.precise[l.id] || "");
     if (!out.has(key)) out.set(key, { key, unit: l.unit, weapon: l.weapon, precision: W.precise[l.id] || null, labels: [] });
     out.get(key).labels.push(l);
@@ -134,15 +136,16 @@ export function weaponsTab(W) {
     const sorted = [...W.labels].sort((a, b) => order.get(kindOf(a)) - order.get(kindOf(b)));
     // Targets: one label per group, or per weapon once a long press has split it. Shoot: a weapon's labels on a target
     // always combine, since they attack together.
-    const groups = firing ? E.labelGroups(sorted, { placed: W.placed, precise: W.precise, done: W.done, split: new Set() })
-      : E.labelGroups(sorted, { placed: W.placed, precise: W.precise, done: W.done, split: W.split });
+    const warn = warningsOf(W);
+    const groups = firing ? E.labelGroups(sorted, { placed: W.placed, precise: W.precise, done: W.done, split: new Set(), warn, apart: false })
+      : E.labelGroups(sorted, { placed: W.placed, precise: W.precise, done: W.done, split: W.split, warn });
     const label = (g, t) => {
       const n = g.labels.length, a = String(g.attacks).replace(/D/g, "d"), rs = g.labels.map((l) => W.rolled[l.id]?.total);
       const sum = rs.every((r) => r != null) ? "=" + rs.reduce((x, r) => x + r, 0) : "";
       const who = g.single || n === 1 ? g.unit.name + " · model " + g.labels[0].mid : g.unit.name + " · " + n + " weapons";
       const tip = who + (g.done ? " · fired: tap to see the attack" : firing ? (t ? " · tap to " + verb.toLowerCase() : " · not firing") : g.single ? " · hold to regroup" : n > 1 ? " · hold to split" : "");
       const off = firing && !g.done && !t;
-      const node = el("span", { class: "wl" + (g.done ? " done" : "") + (off ? " off" : "") + (firing && t && !g.done ? " fire" : ""), "data-id": g.labels[0].id, "data-ids": g.labels.map((l) => l.id).join(","), title: tip },
+      const node = el("span", { class: "wl" + (g.done ? " done" : "") + (off ? " off" : "") + (firing && t && !g.done ? " fire" : "") + (g.warn && !g.done ? " warn" : ""), "data-id": g.labels[0].id, "data-ids": g.labels.map((l) => l.id).join(","), title: tip + (g.warn ? " · ⚠ invalid target: " + g.warn : "") },
         (g.done ? "✓ " : "") + g.weapon + (n > 1 ? " ×" + n : ""), el("b", {}, a + sum));
       if (g.done) { // a fired weapon: its attack, read-only, with its dice and results
         const done = W.appliedBy.get(g.labels[0].id);
@@ -166,7 +169,7 @@ export function weaponsTab(W) {
       for (const g of chars) node.append(area(el("b", {}, "🎯 " + g.label), { class: "wa chr", "data-area": t.id, "data-char": g.id, title: "Precision: attacks dropped here pick out this character" }, here.filter((x) => x.precise === g.id), t));
       return node;
     });
-    const placed = W.labels.some((l) => !W.done.has(l.id) && W.targets.some((t) => placedOn(W, l, t.id) && l.reach[t.id]?.ok));
+    const placed = W.labels.some((l) => !W.done.has(l.id) && W.targets.some((t) => placedOn(W, l, t.id)));
     const fired = W.done.size > 0;
     const head = el("div", { class: "ac-head" },
       el("div", { class: "ac-title" }, el("small", {}, W.melee ? "Fight" : "Shooting"), el("span", { class: "wpn" }, W.attacker.name)),
@@ -248,23 +251,23 @@ function toggleSplit(W, g) {
   for (const l of W.labels) if (kindOf(l) === kindOf(l0) && area(l) === area(l0) && !W.done.has(l.id)) W.split.delete(l.id);
 }
 
-/** Drop labels on an area: No target always takes them; a target only those that can reach it (in range and seen, or
-    engaged), and a character's area only those with Precision. Refused labels stay where they were, with the reason. */
+/** Drop labels on an area: every area takes them. A placement the engine thinks breaks the rules (out of reach, a
+    character area without Precision, a second profile of the same weapon on one model) stands, since the rules data or
+    the positions may be wrong; the labels turn orange and a toast says why. */
 function drop(W, moving, a) {
   if (!a) return;
-  const tid = a.dataset.area, gid = a.dataset.char || null, refused = [];
+  const tid = a.dataset.area, gid = a.dataset.char || null, t = tid === "none" ? null : W.targets.find((x) => String(x.id) === tid);
+  if (tid !== "none" && !t) return;
   for (const l of moving) {
-    if (tid === "none") { W.placed[l.id] = null; delete W.precise[l.id]; continue; }
-    const t = W.targets.find((x) => String(x.id) === tid), r = t && l.reach[t.id];
-    if (!r?.ok) { refused.push(r?.reason || "can't reach that target"); continue; }
-    if (gid && !hasPrecision(W, l)) { refused.push("no Precision: it can't pick out a character"); continue; }
+    if (!t) { W.placed[l.id] = null; delete W.precise[l.id]; continue; }
     W.placed[l.id] = t.id;
     if (gid) W.precise[l.id] = gid; else delete W.precise[l.id];
   }
-  if (refused.length) {
-    // Several refusals name the reason once ("out of range"), not each model's distance.
-    const why = [...new Set(refused.length > 1 ? refused.map((r) => r.replace(/ \(.*\)$/, "")) : refused)];
-    toast((refused.length < moving.length ? refused.length + " of " + moving.length + " " : moving.length > 1 ? "All " + moving.length + " " : "") + moving[0].weapon + ": " + why.join("; "));
+  const warn = warningsOf(W), bad = t ? moving.map((l) => warn[l.id]).filter(Boolean) : [];
+  if (bad.length) {
+    // Several warnings name the reason once ("out of range"), not each model's distance.
+    const why = [...new Set(bad.length > 1 ? bad.map((r) => r.replace(/ \(.*\)$/, "")) : bad)].join("; ");
+    toast(bad.length < moving.length ? bad.length + " of " + moving.length + " " + moving[0].weapon + ": invalid target: " + why : "Invalid target: " + why);
   }
   W.draw();
 }

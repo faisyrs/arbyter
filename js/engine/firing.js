@@ -1,5 +1,5 @@
 // The Weapons tab of an attack: each model's weapons as labels that are placed on targets. Pure; no DOM, no network.
-import { equippedProfiles, modelCarries } from "./datasheets.js";
+import { equippedProfiles, modelCarries, profileBase } from "./datasheets.js";
 import { meleeReach, unitVisibility } from "./geometry.js";
 import { EPS, isDestroyed } from "./state.js";
 
@@ -49,14 +49,16 @@ export function weaponLabels({ group = [], targets = [], melee = false, ctx, she
   return labels;
 }
 
-/** What one weapon placed on one target amounts to: the shape newAttack's q takes. Refused placements don't count. */
+/** What one weapon placed on one target amounts to: the shape newAttack's q takes. Every placed label counts, also one
+    the engine thinks can't reach the target (it is warned about, not refused); such a shot has no half range or cover. */
 export function fireQuery(labels, placed, targetId, weapon) {
-  const on = labels.filter((l) => l.weapon === weapon && placed?.[l.id] != null && String(placed[l.id]) === String(targetId) && l.reach?.[targetId]?.ok);
+  const on = labels.filter((l) => l.weapon === weapon && placed?.[l.id] != null && String(placed[l.id]) === String(targetId));
+  const ok = (l) => l.reach?.[targetId]?.ok;
   return {
     shots: on.length,
     models: new Set(on.map((l) => `${l.unit.id}:${l.mid}`)).size,
-    halfShots: on.filter((l) => l.reach[targetId].half).length,
-    coverShots: on.filter((l) => l.reach[targetId].cover).length,
+    halfShots: on.filter((l) => ok(l) && l.reach[targetId].half).length,
+    coverShots: on.filter((l) => ok(l) && l.reach[targetId].cover).length,
   };
 }
 
@@ -73,13 +75,33 @@ export function unplaceDestroyed(placed, labels, targets, membersOf = (t) => [t]
 /** The labels as the Weapons tab shows them: grouped by the unit carrying the weapon, the weapon, the area it is in
     (`area` is the target's id as a string, or null for no target), the character it picks out (Precision) and whether
     it has fired. A label in `split` is a group of its own (`single`). Groups keep the order of their first label. */
-export function labelGroups(labels, { placed = {}, precise = {}, done = new Set(), split = new Set() } = {}) {
+export function labelGroups(labels, { placed = {}, precise = {}, done = new Set(), split = new Set(), warn = {}, apart = true } = {}) {
   const out = new Map();
   for (const l of labels) {
     const area = placed[l.id] != null ? String(placed[l.id]) : null, p = precise[l.id] || null, d = done.has(l.id), single = split.has(l.id);
-    const key = single ? "1|" + l.id : [l.unit.id, l.weapon, area, p, d].join("|");
-    if (!out.has(key)) out.set(key, { key, unit: l.unit, weapon: l.weapon, attacks: l.attacks, area, precise: p, done: d, single, labels: [] });
+    const key = single ? "1|" + l.id : [l.unit.id, l.weapon, area, p, d, apart && warn[l.id] ? "!" : ""].join("|");
+    if (!out.has(key)) out.set(key, { key, unit: l.unit, weapon: l.weapon, attacks: l.attacks, area, precise: p, done: d, single, warn: null, labels: [] });
     out.get(key).labels.push(l);
   }
+  // A group's warning: its members' reasons, with how many of them when only some are warned.
+  for (const g of out.values()) {
+    const why = g.labels.map((l) => warn[l.id]).filter(Boolean), uniq = [...new Set(why)].join("; ");
+    g.warn = !why.length ? null : why.length === g.labels.length ? uniq : why.length + " of " + g.labels.length + ": " + uniq;
+  }
   return [...out.values()];
+}
+
+/** Why each placed label breaks the rules, as far as the engine can tell (the placement stands; the card warns):
+    its target out of its reach (the reach reason), a character area without Precision (`precisionOf(l)` false), or
+    another profile of the same weapon on the same model placed too (a model uses one profile at a time). */
+export function labelWarnings(labels, placed = {}, precise = {}, precisionOf = () => true) {
+  const out = {}, on = labels.filter((l) => placed[l.id] != null);
+  const base = (l) => profileBase(String(l.weapon).toLowerCase());
+  for (const l of on) {
+    const r = l.reach?.[placed[l.id]];
+    if (r && !r.ok) out[l.id] = r.reason || "can't reach the target";
+    else if (precise[l.id] && !precisionOf(l)) out[l.id] = "no Precision";
+    else if (on.some((x) => x !== l && x.unit.id === l.unit.id && x.mid === l.mid && x.weapon !== l.weapon && base(x) === base(l))) out[l.id] = "other profile used";
+  }
+  return out;
 }

@@ -945,12 +945,13 @@ var EFFECT_TEXT = {
 };
 var effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 var conditionSteps = (e = {}) => [
-  ["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A],
+  ["attacks", e.chars?.A || e.extraAttacks],
+  ["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit],
   ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T],
   ["save", e.save || e.chars?.AP],
   ["damage", e.chars?.D]
 ].filter(([, x]) => x).map(([k]) => k);
-var conditionStep = (e = {}) => e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
+var conditionStep = (e = {}) => e.chars?.A || e.extraAttacks ? "attacks" : e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit" : e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null;
 var ABOUT_ATTACK = /\b(?:makes? an attack|attacks? (?:made|that targets?|against)|an attack is allocated|hit rolls?|wound rolls?|saving throws?|save rolls?|invulnerable save|damage characteristic|(?:would )?lose a wound|ballistic skill|weapon skill|critical (?:hit|wound)s?)\b/i;
 var REMINDER_STEP = [[/hit rolls?|ballistic skill|weapon skill|critical hits?/i, "hit"], [/wound rolls?|critical wounds?/i, "wound"], [/saving throws?|save rolls?|invulnerable save/i, "save"], [/damage|lose a wound|allocated/i, "damage"]];
 var reminderStep = (text) => REMINDER_STEP.find(([re]) => re.test(text))?.[1] ?? "hit";
@@ -1043,6 +1044,7 @@ function attackConditions(ctx = {}) {
 }
 var charStep = (k, op) => ({ chars: { [k]: [{ op, v: 1 }] } });
 var GENERIC = {
+  attacks: [["gen:a+1", "+1 A", charStep("A", "add")], ["gen:a-1", "\u22121 A", charStep("A", "sub")], ["gen:atk+1", "+1 attack", { extraAttacks: 1 }], ["gen:atk-1", "\u22121 attack", { extraAttacks: -1 }]],
   hit: [["gen:bs+1", "+1 BS", { hitOn: -1 }], ["gen:bs-1", "\u22121 BS", { hitOn: 1 }], ["gen:hit+1", "+1 to hit", { hit: 1 }], ["gen:hit-1", "\u22121 to hit", { hit: -1 }]],
   wound: [
     ["gen:s+1", "+1 S", charStep("S", "add")],
@@ -1908,7 +1910,7 @@ function applyDatasheet(u, s) {
 }
 var normName = (s) => String(s || "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
 var looseName = (s) => normName(s).replace(/[^a-z0-9]/g, "").replace(/s$/, "");
-var profileBase = (p) => p.replace(/\s+(-|\().*$/, "");
+var profileBase = (p) => p.replace(/\s+(-|–|\().*$/, "");
 function itemNames(item, profileName) {
   const n = normName(item), p = normName(profileName);
   return p === n || p.startsWith(n + " -") || p.startsWith(n + " (") || looseName(item) === looseName(profileBase(p));

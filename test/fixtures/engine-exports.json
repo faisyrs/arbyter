@@ -103,6 +103,7 @@
  "keywordEffect",
  "label",
  "labelGroups",
+ "labelWarnings",
  "logEntry",
  "logMoments",
  "matchDatasheet",

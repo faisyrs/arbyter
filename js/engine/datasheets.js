@@ -247,7 +247,8 @@ export const rosterModelCount = (unit) => unit.groups.reduce((n, g) => n + g.cou
    Hunter", "Kannon (frag)"). Failing that, a loose match ignoring spaces, punctuation and a plural "s", which list
    exports get wrong ("Frag storm Grenade launcher" for "Fragstorm Grenade Launchers"). */
 const looseName = (s) => normName(s).replace(/[^a-z0-9]/g, "").replace(/s$/, "");
-const profileBase = (p) => p.replace(/\s+(-|\().*$/, "");
+/** A weapon profile's name without its profile part ("gun - short" and "gun (long)" are both "gun"). */
+export const profileBase = (p) => p.replace(/\s+(-|–|\().*$/, "");
 function itemNames(item, profileName) {
   const n = normName(item), p = normName(profileName);
   return p === n || p.startsWith(n + " -") || p.startsWith(n + " (") || looseName(item) === looseName(profileBase(p));

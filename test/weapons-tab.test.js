@@ -72,10 +72,10 @@ test("weapons start grouped; a long press splits a group or regroups a single we
   assert.match(src, /\.wa\.tgt\{flex:1 0 auto/, "target areas grow into the free space");
 });
 
-test("a group dropped partly out of reach names each reason once", () => {
+test("a group dropped partly out of reach names each reason once in its warning", () => {
   const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
   const drop = src.slice(src.indexOf("function drop("));
-  assert.match(drop, /refused\.length > 1 \? refused\.map\(\(r\) => r\.replace\(/);
+  assert.match(drop, /bad\.length > 1 \? bad\.map\(\(r\) => r\.replace\(/);
 });
 
 test("choosing models shows each model's wounds and marks damaged ones", () => {
@@ -154,4 +154,16 @@ test("an applied attack shows the results it was applied with, not ones worked o
     const body = card.slice(card.indexOf(fn), card.indexOf("\n}\n", card.indexOf(fn)));
     assert.match(body, /A\.shown = c;/, fn);
   }
+});
+
+test("a weapon can be put on any target: one the rules don't allow turns orange, with a toast saying why", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  const drop = src.slice(src.indexOf("function drop("));
+  assert.doesNotMatch(drop, /refused\.push/);
+  assert.match(drop, /W\.placed\[l\.id\] = t\.id/);
+  assert.match(drop, /"invalid target: "/i);
+  assert.match(src, /#attackCard \.wl\.warn\{/);
+  assert.match(src, /E\.labelWarnings\(/);
+  const kinds = src.slice(src.indexOf("function kindsOn("), src.indexOf("\n}\n", src.indexOf("function kindsOn(")));
+  assert.doesNotMatch(kinds, /reach\[t\.id\]\?\.ok/, "a warned weapon still fires");
 });
