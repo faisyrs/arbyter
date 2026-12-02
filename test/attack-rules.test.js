@@ -379,3 +379,18 @@ test("the target bar warns about snap shooting's limits while targets are picked
   const src = appSource();
   assert.match(src, /function targetBar\(\)[\s\S]{0,1500}E\.snapShotting\([\s\S]{0,600}E\.snapShotWarnings\(/);
 });
+
+/* ---------- generic modifiers: the "+ others" menu's +1 / −1 rows ---------- */
+test("genericModifiers lists the hit step's BS and hit-roll modifiers and the wound step's S, T and wound-roll modifiers", () => {
+  assert.deepEqual(E.genericModifiers("hit").map((g) => [g.id, g.effect]), [
+    ["gen:bs+1", { hitOn: -1 }], ["gen:bs-1", { hitOn: 1 }], ["gen:hit+1", { hit: 1 }], ["gen:hit-1", { hit: -1 }]]);
+  assert.deepEqual(E.genericModifiers("wound").map((g) => [g.id, g.effect]), [
+    ["gen:s+1", { chars: { S: [{ op: "add", v: 1 }] } }], ["gen:s-1", { chars: { S: [{ op: "sub", v: 1 }] } }],
+    ["gen:t+1", { chars: { T: [{ op: "add", v: 1 }] } }], ["gen:t-1", { chars: { T: [{ op: "sub", v: 1 }] } }],
+    ["gen:wound+1", { wound: 1 }], ["gen:wound-1", { wound: -1 }]]);
+  for (const step of ["hit", "wound"]) for (const g of E.genericModifiers(step)) {
+    assert.equal(typeof g.label, "string");
+    assert.equal(E.conditionStep(g.effect), step, g.id + " belongs to the " + step + " step");
+  }
+  assert.deepEqual(E.genericModifiers("save"), []);
+});

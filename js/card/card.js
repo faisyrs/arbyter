@@ -48,7 +48,7 @@ export function newAttack(attacker, m, w, v, q, opts = {}) {
     attacks: setup.attacks, atkRoll: null, hitOn: setup.bs, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
     hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
-    over: {}, stat: {}, fresh: null };
+    over: {}, fresh: null, genN: 0 };
 }
 /** Re-read the weapon (by name) and the target's profile from the corrected datasheets and work the base numbers out
     again; the dice, conditions and the player's choices stay. */
@@ -74,8 +74,8 @@ export function attackInput(A) {
     dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll, ignoreDice: A.ignoreDice }, drop: A.drop, alloc: allocFor(A),
     // The characteristics the rules change: A per model (rolled totals for dice A), S against T, AP against the armour
     // save (not the invulnerable one), and D (with any half-range bonus already in it).
-    weapon: { A: A.stat.A ?? A.w.A, S: A.stat.S ?? A.w.S, AP: A.stat.AP ?? A.w.AP, D: A.damage, instances: A.stat.N ?? A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
-    target: { T: A.stat.T ?? A.setup.T, Sv: A.stat.Sv ?? A.setup.Sv, invuln: A.stat.Inv ?? A.setup.invuln } };
+    weapon: { A: A.w.A, S: A.w.S, AP: A.w.AP, D: A.damage, instances: A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
+    target: { T: A.setup.T, Sv: A.setup.Sv, invuln: A.setup.invuln } };
 }
 // The target's allocation groups (core rules 05.03) from the table as it is now, and their order: Auto unless the
 // player set one. undefined when a member has no datasheet or Sv: the card then keeps one save target.
@@ -120,7 +120,7 @@ export function rollStep(A, key, st, mode) {
 }
 export function attackRoll(A, step) {
   const c = attackCalc(A), S = c.steps;
-  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.stat.N ?? A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
+  if (step === "attacks" && A.setup.attacksExpr) { const rs = Array.from({ length: A.setup.instances }, () => E.rollExpr(A.setup.attacksExpr)); A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total); A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0); delete A.over.attacks; }
   if (step === "hit") { rollStep(A, "hit", S.hit, c.eff.rerollHit); delete A.over.woundRolls; delete A.over.autoWounds; }
   if (step === "wound") { rollStep(A, "wound", S.wound, c.eff.rerollWound); delete A.over.saveRolls; delete A.over.dev; }
   if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.unsaved; }
@@ -140,12 +140,23 @@ export function tapDie(A, key, i, nv, redraw) {
 const rerollBtn = (A, key, redraw) => btn(A.pickRe === key ? "✓ Done re-rolling" : "Re-roll dice…", () => { A.pickRe = A.pickRe === key ? null : key; redraw(); },
   { cls: A.pickRe === key ? "primary" : "", title: "Then tap each die to re-roll it" });
 const rerollHint = (A, key) => (A.pickRe === key ? el("span", { class: "muted", style: "font-size:11px" }, "Tap the dice to re-roll; each die once.") : null);
-// "Other rules…": the weapon rules not listed, to switch on for this attack (they join the step they change).
-export function otherRules(A, redraw) {
-  const left = (A.others || []).filter((o) => !A.conds.some((c) => c.id === o.id));
-  if (!left.length) return null;
-  const sel = el("select", { title: "Switch on another weapon rule for this attack" }, el("option", { value: "" }, "Other rules…"), left.map((o) => el("option", { value: o.id, title: o.summary }, o.label)));
-  sel.onchange = () => { const o = left.find((x) => x.id === sel.value); if (o) { A.conds.push({ ...o, on: true }); redraw(); } };
+/* "+ others": a menu of the weapon rules for this step not already listed, then the generic modifiers (+1 / −1). A
+   weapon rule joins the list switched on; a generic modifier is added as its own row (id "<id>#<n>", so the same one
+   can be added again) that can be switched off or removed. A weapon that hits automatically has no hit-roll modifiers. */
+export function plusOthers(A, key, redraw) {
+  const stepOf = (o) => (o.steps?.length ? o.steps : [o.step]).includes(key);
+  const left = (A.others || []).filter((o) => stepOf(o) && !A.conds.some((c) => c.id === o.id));
+  const gens = key === "hit" && A.setup.rules?.autoHit ? [] : E.genericModifiers(key);
+  if (!left.length && !gens.length) return null;
+  const sel = el("select", { title: "Add a weapon rule or a modifier to this roll" }, el("option", { value: "" }, "+ others"),
+    left.length ? el("optgroup", { label: "Weapon rules" }, left.map((o) => el("option", { value: o.id, title: o.summary }, o.label))) : null,
+    gens.length ? el("optgroup", { label: "Modifiers" }, gens.map((g) => el("option", { value: g.id }, g.label))) : null);
+  sel.onchange = () => {
+    const o = left.find((x) => x.id === sel.value), g = gens.find((x) => x.id === sel.value);
+    if (o) A.conds.push({ ...o, on: true });
+    if (g) { A.genN = (A.genN || 0) + 1; A.conds.push({ ...g, id: g.id + "#" + A.genN, generic: true, source: "added", kind: "generic", step: key, on: true, when: null, summary: g.label + " (added by the player)" }); }
+    if (o || g) { A.ui.more = true; redraw(); } // shown even past the first five rows
+  };
   return sel;
 }
 export function openAttack(shooterUnit, m, w, v, q, opts = {}) {
@@ -203,7 +214,7 @@ const ruleFx = (c) => {
   if (e.autoHit) out.push("auto hits");
   if (e.snapShot) out.push("6s only");
   if (e.ignoreCover) out.push("no cover");
-  if (e.hitOn) out.push("−" + e.hitOn + " BS");
+  if (e.hitOn) out.push((e.hitOn > 0 ? "−" : "+") + Math.abs(e.hitOn) + " BS"); // hitOn worsens BS: cover is +1, "−1 BS"
   if (e.hit) out.push(sg(e.hit) + " hit"); if (e.wound) out.push(sg(e.wound) + " wound"); if (e.save) out.push(sg(e.save) + " save");
   if (e.rerollHit) out.push("re-roll " + (e.rerollHit === "ones" ? "1s" : "fails")); if (e.rerollWound) out.push("re-roll " + (e.rerollWound === "ones" ? "1s" : "fails"));
   if (e.critExtraHits) out.push("crit +" + e.critExtraHits + " hit"); if (e.critAutoWound) out.push("crit wounds"); if (e.critMortals) out.push("crit → mortal");
@@ -231,10 +242,10 @@ export function openAttackCard(A) {
   document.getElementById("boardArea")?.append(box);
   A.ui = A.ui || { step: "hit", open: new Set(), more: false, folded: true, pickDrop: null, d6: null };
   const close = () => box.remove();
-  // Where a characteristic shown on the card lives in the datasheets: the weapon's S and AP on the firing unit's
-  // datasheet, the target's T, Sv and invulnerable save on the profile E.attackSetup reads (the sheet's first).
+  // Where a characteristic shown on the card lives in the datasheets: the weapon's BS or WS, S and AP on the firing
+  // unit's datasheet, the target's T, Sv and invulnerable save on the profile E.attackSetup reads (the sheet's first).
   const datasheetValue = (key) => {
-    const weapon = ["S", "AP"].includes(key), sh = sheetFor(weapon ? A.m : A.v), part = weapon ? (A.opts.melee ? "melee" : "ranged") : "profiles";
+    const weapon = ["BS", "WS", "S", "AP"].includes(key), sh = sheetFor(weapon ? A.m : A.v), part = weapon ? (A.opts.melee ? "melee" : "ranged") : "profiles";
     const row = weapon ? A.w : sh?.profiles?.[0];
     if (!sh?.slug || !row?.name) return null;
     const dk = key === "Inv" ? "invuln" : key;
@@ -242,12 +253,14 @@ export function openAttackCard(A) {
   };
   // A datasheet value as plain text; a long press corrects it for the game.
   const shown = (key, own) => {
-    const cur = A.stat[key] ?? own(), text = cur == null || cur === "" ? "–" : (key === "Sv" || key === "Inv") && /^\d+$/.test(String(cur)) ? cur + "+" : String(cur);
+    const cur = own(), text = cur == null || cur === "" ? "–" : ["Sv", "Inv", "BS", "WS"].includes(key) && /^\d+$/.test(String(cur)) ? cur + "+" : String(cur);
     const b = el("span", { class: "val" }, text), fix = datasheetValue(key);
-    if (fix) holdable(b, () => openCorrection(fix.sheet, fix.part, fix.name, fix.key, fix.value, { sheetName: fix.sheetName, onDone: () => { delete A.stat[key]; refreshAttack(A); draw(); } }));
+    if (fix) holdable(b, () => openCorrection(fix.sheet, fix.part, fix.name, fix.key, fix.value, { sheetName: fix.sheetName, onDone: () => { refreshAttack(A); draw(); } }));
     return b;
   };
-  const OWN = { S: () => A.w.S, T: () => A.setup.T, Sv: () => A.setup.Sv, Inv: () => A.setup.invuln, AP: () => A.w.AP };
+  // The hit roll's skill: WS in melee when the weapon has it, BS otherwise (E.attackSetup reads BS, then WS).
+  const skill = () => (A.opts.melee && A.w.WS != null) || A.w.BS == null ? "WS" : "BS";
+  const OWN = { BS: () => A.hitOn, WS: () => A.hitOn, S: () => A.w.S, T: () => A.setup.T, Sv: () => A.setup.Sv, Inv: () => A.setup.invuln, AP: () => A.w.AP };
   const plain = (key, ch) => (ch ? charSum(ch, shown(key, OWN[key])) : [key + " ", shown(key, OWN[key])]);
   // The second line of the title on the Save and Damage tabs (Hit and Wound have their own start lines): Save has Sv
   // and Inv on the left and AP on the right, Damage has S and T.
@@ -289,16 +302,17 @@ export function openAttackCard(A) {
     for (const x of shown) {
       const fx = ruleFx(x), reminder = !fx;
       const lit = isOn(x), why = coverIgnored(x) && x.on ? "off: cover ignored" : snapped(x) && !lit ? "off: snap shooting" : null;
-      rows.push(el("div", { class: "ac-rule src-" + E.ruleSource(x.kind) + (lit ? " on" : "") + (reminder ? " hint" : ""), title: SOURCE_NAME[E.ruleSource(x.kind)] },
+      rows.push(el("div", { class: "ac-rule src-" + E.ruleSource(x.kind) + (lit ? " on" : "") + (reminder ? " hint" : ""), title: x.generic ? "Added modifier" : SOURCE_NAME[E.ruleSource(x.kind)] },
         el("button", { class: "ac-sw" + (lit ? " on" : ""), title: lit ? "Applied: tap to switch off" : why ? "Off under snap shooting: tap to apply it anyway" : "Tap to switch on", onclick: () => flip(x) }),
         el("span", { class: "ac-rn", onclick: () => { ui.open.has(x.id) ? ui.open.delete(x.id) : ui.open.add(x.id); draw(); } }, x.label.split(" — ")[0] + (ui.open.has(x.id) ? " ▾" : "")),
-        why ? el("span", { class: "ac-src" }, why) : reminder ? el("span", { class: "ac-src" }, "reminder") : el("span", { class: "ac-fx" }, fx)));
+        why ? el("span", { class: "ac-src" }, why) : reminder ? el("span", { class: "ac-src" }, "reminder") : el("span", { class: "ac-fx" }, fx),
+        x.generic ? el("button", { class: "ac-x", title: "Remove this modifier", onclick: () => { A.conds = A.conds.filter((c) => c !== x); ui.open.delete(x.id); draw(); } }, "✕") : null));
       if (ui.open.has(x.id)) rows.push(el("div", { class: "ac-inl" }, x.summary || x.label, x.when ? el("div", { class: "ac-src" }, "Check: " + x.when) : null,
-        el("div", { class: "ac-src" }, "From " + x.source + (x.kind ? " (" + x.kind + ")" : "") + " · ", el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); openRule(x.source); } }, "full rule"))));
+        x.generic ? null : el("div", { class: "ac-src" }, "From " + x.source + (x.kind ? " (" + x.kind + ")" : "") + " · ", el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); openRule(x.source); } }, "full rule"))));
     }
     if (!cs.length) rows.push(el("div", { class: "ac-src", style: "padding:6px" }, "No rules found for this step."));
     rows.push(el("div", { class: "ac-more" }, rest > 0 ? btn("More… (" + rest + ")", () => { ui.more = true; draw(); }) : ui.more && cs.length > 5 ? btn("Fewer", () => { ui.more = false; draw(); }) : null,
-      key === "hit" || key === "wound" ? otherRules(A, draw) : null));
+      key === "hit" || key === "wound" ? plusOthers(A, key, draw) : null));
     return el("div", { class: "ac-rules" }, rows);
   };
   const foldedLine = (key) => {
@@ -325,22 +339,37 @@ export function openAttackCard(A) {
     };
     return b;
   };
+  // The re-roll and drop buttons on a step's target line once its dice are rolled.
+  const diceTools = (key, st) => el("span", { style: "margin-left:auto;display:flex;gap:4px" }, st.rerollAllowed ? rerollBtn(A, key, draw) : btn("No re-rolls", null, { disabled: true, title: "Re-rolls are not allowed here (snap shooting)" }),
+    btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" }));
+  // The Save tab's target: the sum of its modifiers, a number that can be typed over, and − / + for one easier or harder.
   const targetLine = (c, key, st, after) => {
-    const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
-      : key === "wound" ? "Wound on"
-      : st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number change every group's armour save
+    const base = st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number change every group's armour save
       : st.invuln ? "Save on (invulnerable, ignores AP)" : "Save on"; // Sv, Inv and AP are on the Save tab's title line
-    const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
-    if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically" + (st.rolled ? " · " + st.toRoll.n + " hits" : ""));
     const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";
     return el("div", { class: "ac-line" }, after ? "Need" : base,
       after ? null : st.parts.map((p) => el("span", { title: p.label }, (p.delta > 0 ? "+" : "−") + Math.abs(p.delta))),
-      "=", typed(need, "", "Tap to type the number", (v) => { if (v == null) delete A.set[setKey]; else A.set[setKey] = v; }),
-      st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : st.capped ? el("span", { class: "ac-src" }, "(max ±1)") : null,
-      btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: key === "save" ? "One easier armour save (an invulnerable save is never modified)" : "One easier" }),
-      btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: key === "save" ? "One harder armour save (an invulnerable save is never modified)" : "One harder" }),
-      st.critOn != null ? ["crit on", typed(st.critOn, "crit", "Tap to type the crit number", (v) => { if (v == null) delete A.set[critKey]; else A.set[critKey] = v; })] : null,
-      after ? el("span", { style: "margin-left:auto;display:flex;gap:4px" }, st.rerollAllowed ? rerollBtn(A, key, draw) : btn("No re-rolls", null, { disabled: true, title: "Re-rolls are not allowed here (snap shooting)" }), btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" })) : null);
+      "=", typed(need, "", "Tap to type the number", (v) => { if (v == null) delete A.set[key]; else A.set[key] = v; }),
+      st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : null,
+      btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: "One easier armour save (an invulnerable save is never modified)" }),
+      btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: "One harder armour save (an invulnerable save is never modified)" }),
+      after ? diceTools(key, st) : null);
+  };
+  /* The Hit and Wound tabs' start line: the datasheet's BS (or WS), or S against T and the wound table's target, each
+     value a long press corrects; rules that change S or T show as a sum. A weapon that hits automatically says so
+     instead. Nothing here is typed: the target changes only through the rule rows and "+ others". */
+  const startLine = (c, key, st) => {
+    if (key === "hit" && A.setup.rules?.autoHit) return el("div", { class: "ac-line" }, "Hits automatically" + (st.rolled ? " · " + st.toRoll.n + " hits" : ""));
+    if (key === "hit") return el("div", { class: "ac-line" }, skill() + " ", shown(skill(), OWN[skill()]));
+    return el("div", { class: "ac-line" }, plain("S", st.char), el("span", { class: "ac-src" }, "vs"), plain("T", st.charT), "→ " + (st.base == null ? "?" : st.base + "+"));
+  };
+  // The final target after the rules switched on, with the caps the rules set; the crit number only when it isn't 6.
+  const resultLine = (c, key, st, after) => {
+    if (key === "hit" && A.setup.rules?.autoHit) return null;
+    return el("div", { class: "ac-line" }, "= " + (st.need == null ? "?" : st.need + "+"),
+      st.fixed ? el("span", { class: "ac-src" }, key === "hit" && c.eff.snapShot ? "(snap shooting: 6s only)" : "(fixed)") : st.capped ? el("span", { class: "ac-src", title: "Modifiers to the roll count at most +1 or −1 in total" }, "(max ±1)") : null,
+      st.critOn != null && st.critOn !== 6 ? el("span", { class: "ac-src" }, "crit on " + st.critOn + "+") : null,
+      after ? diceTools(key, st) : null);
   };
   const tapOne = (key, i, v) => {
     if (A.ui.pickDrop === key) {
@@ -354,7 +383,7 @@ export function openAttackCard(A) {
   const rowsFor = (key, st) => {
     const out = [], names = key === "save" ? { miss: "Failed", hit: "Saved" } : { miss: "Miss", hit: key === "wound" ? "Wound" : "Hit", crit: "Crit" };
     if (st.rows.unsorted?.length) out.push(el("div", { class: "ac-bk" }, el("span", { class: "n" }, "Rolled " + st.rows.unsorted.length),
-      el("div", { class: "dice" }, st.rows.unsorted.map((i) => dieEl(key, i))), el("span", { class: "ac-src" }, "type the target number to sort them")));
+      el("div", { class: "dice" }, st.rows.unsorted.map((i) => dieEl(key, i))), el("span", { class: "ac-src" }, key === "save" ? "type the target number to sort them" : "no target number yet")));
     for (const r of key === "save" ? ["miss", "hit"] : ["miss", "hit", "crit"]) {
       const idx = st.rows[r], extra = r === "hit" ? st.extra : 0;
       out.push(el("div", { class: "ac-bk " + r }, el("span", { class: "n" }, names[r] + " " + (idx.length + extra)),
@@ -397,15 +426,16 @@ export function openAttackCard(A) {
   const stepParts = (c, key) => {
     const st = c.steps[key], has = Array.isArray(A[key]) && A[key].length > 0, ui = A.ui, out = [];
     const after = has && ui.folded;
+    if (key !== "save") out.push(startLine(c, key, st));
     if (!after) out.push(el("div", { class: "ac-lbl" }, "Rules for the " + STEP_LABEL[key].toLowerCase() + " roll"), rulesBox(key));
     else out.push(foldedLine(key));
     // Snap shooting's limits, as warnings: the table doesn't stop the attack.
     if (key === "hit" && c.eff.snapShot && !A.opts.melee) for (const w of E.snapShotWarnings({ distance: E.unitDistance(A.attacker, A.v), targets: shooter()?.id === A.attacker.id ? shooter().targets.length : 1 }))
       out.push(el("div", { class: "ac-warn" }, "⚠ " + w));
     if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
-    out.push(targetLine(c, key, st, after));
+    out.push(key === "save" ? targetLine(c, key, st, after) : resultLine(c, key, st, after));
     if (key === "save" && st.groups) out.push(groupList(st));
-    const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null && A.stat.A == null;
+    const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
     if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
     if (!(key === "hit" && A.setup.rules?.autoHit)) {

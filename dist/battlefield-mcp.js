@@ -1041,6 +1041,18 @@ function attackConditions(ctx = {}) {
   if (r.autoHit) return out.filter((c) => c.step !== "hit" || c.effect?.autoHit || c.effect?.chars?.A && !Object.keys(c.effect).some((k) => k !== "chars"));
   return out;
 }
+var charStep = (k, op) => ({ chars: { [k]: [{ op, v: 1 }] } });
+var GENERIC = {
+  hit: [["gen:bs+1", "+1 BS", { hitOn: -1 }], ["gen:bs-1", "\u22121 BS", { hitOn: 1 }], ["gen:hit+1", "+1 to hit", { hit: 1 }], ["gen:hit-1", "\u22121 to hit", { hit: -1 }]],
+  wound: [
+    ["gen:s+1", "+1 S", charStep("S", "add")],
+    ["gen:s-1", "\u22121 S", charStep("S", "sub")],
+    ["gen:t+1", "+1 T", charStep("T", "add")],
+    ["gen:t-1", "\u22121 T", charStep("T", "sub")],
+    ["gen:wound+1", "+1 to wound", { wound: 1 }],
+    ["gen:wound-1", "\u22121 to wound", { wound: -1 }]
+  ]
+};
 
 // js/engine/state.js
 var APP_NAME = "Grim Dark Battles";

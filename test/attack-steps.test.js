@@ -196,7 +196,7 @@ test("each change shows on its step as a sum: base, the rules' parts, the value"
 });
 test("the app passes the weapon and target characteristics and draws their sums", async () => {
   const src = appSource();
-  assert.match(src, /weapon: \{ A: A\.stat\.A \?\? A\.w\.A/);
+  assert.match(src, /weapon: \{ A: A\.w\.A/);
   assert.match(src, /\.char\b/);
   assert.match(src, /rulesBox\("damage"\)/);
 });
@@ -368,10 +368,10 @@ test("the Damage value can be typed over on the Damage step, as a number or dice
   assert.match(src, /E\.parseDice\(v\)/);
 });
 
-test("the characteristics the card works from can be set on the attack", async () => {
+test("the card works from the weapon's and the target's characteristics as the datasheets give them", async () => {
   const src = appSource();
-  for (const re of [/S: A\.stat\.S \?\? A\.w\.S/, /T: A\.stat\.T \?\? A\.setup\.T/, /A: A\.stat\.A \?\? A\.w\.A/, /instances: A\.stat\.N \?\? A\.setup\.instances/,
-    /AP: A\.stat\.AP \?\? A\.w\.AP/, /Sv: A\.stat\.Sv \?\? A\.setup\.Sv/, /invuln: A\.stat\.Inv \?\? A\.setup\.invuln/]) assert.match(src, re);
+  for (const re of [/S: A\.w\.S/, /T: A\.setup\.T/, /A: A\.w\.A/, /instances: A\.setup\.instances/,
+    /AP: A\.w\.AP/, /Sv: A\.setup\.Sv/, /invuln: A\.setup\.invuln/]) assert.match(src, re);
   assert.doesNotMatch(src, /class: "ac-st"/);
 });
 
@@ -395,4 +395,37 @@ test("every render re-reads the game's corrections, so local undo and redo resto
   const src = appSource();
   assert.ok(/window\.render = function \(\) \{[^\n]*syncCorrections\(\);[^\n]*baseRender\(\)/.test(src));
   assert.ok(/function syncCorrections\(\)[^\n]*fixesKey[^\n]*applySheets\(\)/.test(src));
+});
+
+/* ---------- the Hit and Wound tabs: start numbers, rule rows and the generic modifiers ---------- */
+const gen = (step, id, n = 1) => ({ ...E.genericModifiers(step).find((g) => g.id === id), id: id + "#" + n, on: true });
+test("+1 BS makes BS one better and is not capped; +1 to hit is capped at one", () => {
+  const bs = E.attackSteps(base({ bs: 4, conds: [gen("hit", "gen:bs+1", 1), gen("hit", "gen:bs+1", 2)] })).hit;
+  assert.deepEqual([bs.need, bs.capped], [2, false]);
+  const hit = E.attackSteps(base({ bs: 4, conds: [gen("hit", "gen:hit+1", 1), gen("hit", "gen:hit+1", 2)] })).hit;
+  assert.deepEqual([hit.need, hit.capped], [3, true]);
+  assert.equal(E.attackSteps(base({ bs: 2, conds: [gen("hit", "gen:bs+1"), gen("hit", "gen:hit+1")] })).hit.need, 2, "never better than 2+");
+  assert.equal(E.attackSteps(base({ bs: 6, conds: [gen("hit", "gen:bs-1"), gen("hit", "gen:hit-1")] })).hit.need, 6, "never worse than 6+");
+});
+test("+1 S and +1 T change the wound table", () => {
+  const at = (conds) => E.attackSteps(base({ weapon: { A: 2, S: 4, AP: 0, D: 1, instances: 1 }, target: { T: 4, Sv: 3 }, conds })).wound;
+  assert.equal(at([]).need, 4);
+  const s = at([gen("wound", "gen:s+1")]);
+  assert.deepEqual([s.need, s.S, s.char?.value], [3, 5, 5]);
+  const t = at([gen("wound", "gen:t+1")]);
+  assert.deepEqual([t.need, t.T, t.charT?.value], [5, 5, 5]);
+  assert.equal(at([gen("wound", "gen:wound+1", 1), gen("wound", "gen:wound+1", 2)]).need, 3, "wound-roll modifiers count at most +1");
+  assert.equal(at([gen("wound", "gen:s-1"), gen("wound", "gen:t-1")]).need, 4);
+});
+test("the Hit and Wound tabs change only through rules and + others: no typed target and no − / + on them", () => {
+  const src = appSource();
+  assert.ok(src.includes('"+ others"'));
+  assert.match(src, /E\.genericModifiers\(/);
+  const from = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const lines = from("const startLine = ", "const tapOne = ");
+  assert.ok(lines.length > 200, "the start and result lines are found");
+  assert.doesNotMatch(lines, /typed\(|ac-box|A\.(?:set|adj)\b|btn\("[−+]"/);
+  assert.match(lines, /holdable|shown\(/, "the start numbers are datasheet values a long press corrects");
+  assert.match(src, /key === "save" \? targetLine\(/, "the typed target stays on the Save tab only");
+  assert.doesNotMatch(src, /A\.stat\b/, "nothing types the characteristics any more");
 });

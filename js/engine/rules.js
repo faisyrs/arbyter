@@ -732,6 +732,16 @@ export function weaponOptions({ melee, autoHit = false, targetKeywords = [], hav
   const rolled = (x) => !autoHit || x.step !== "hit";
   return { likely: likely.filter(rolled), others: others.filter(rolled) };
 }
+/* The generic modifiers a player can add to an attack's hit or wound step when no listed rule covers a change: one
+   better or worse BS (a characteristic, not capped), one to the hit roll (capped at ±1 with the others), one more or
+   less Strength or Toughness (through the wound table), one to the wound roll (capped at ±1). The card adds each as a
+   switched-on condition and may add the same one more than once. */
+const charStep = (k, op) => ({ chars: { [k]: [{ op, v: 1 }] } });
+const GENERIC = {
+  hit: [["gen:bs+1", "+1 BS", { hitOn: -1 }], ["gen:bs-1", "−1 BS", { hitOn: 1 }], ["gen:hit+1", "+1 to hit", { hit: 1 }], ["gen:hit-1", "−1 to hit", { hit: -1 }]],
+  wound: [["gen:s+1", "+1 S", charStep("S", "add")], ["gen:s-1", "−1 S", charStep("S", "sub")], ["gen:t+1", "+1 T", charStep("T", "add")], ["gen:t-1", "−1 T", charStep("T", "sub")],
+    ["gen:wound+1", "+1 to wound", { wound: 1 }], ["gen:wound-1", "−1 to wound", { wound: -1 }]] };
+export const genericModifiers = (step) => (GENERIC[step] || []).map(([id, label, effect]) => ({ id, label, effect: structuredClone(effect) }));
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
   const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null,
