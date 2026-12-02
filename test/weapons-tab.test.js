@@ -195,3 +195,13 @@ test("on the Targets and Shoot tabs the unit's name and each target's name open 
   assert.match(src, /onclick: \(\) => openSheet\(W\.attacker, sheetFor\(W\.attacker\)\)/);
   assert.match(src, /onclick: \(\) => openSheet\(t, sheetFor\(t\)\)/);
 });
+
+test("while choosing who takes an attack's damage, models already slain are grey and can't be picked", () => {
+  const src = readFileSync(new URL("../js/card/pickers.js", import.meta.url), "utf8");
+  assert.match(src, /export const choosingDamage = \(\) =>/);
+  const draw = src.slice(src.indexOf("function drawPickOf("));
+  assert.match(draw, /if \(m\.slain && choosingDamage\(\)\)/, "a slain model gets a grey number and no order mark");
+  const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const slain = hud.slice(hud.indexOf("function drawSlain("));
+  assert.match(slain, /choosingDamage\(\) \? "#8a8a8a" : "#ff4d4d"/, "earlier casualties' crosses turn grey");
+});

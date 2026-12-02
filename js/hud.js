@@ -7,7 +7,7 @@ import { connect } from "./ui/bridge.js";
 import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
-import { startPick, endPick, drawPick, listenForPicks } from "./card/pickers.js";
+import { startPick, endPick, drawPick, listenForPicks, choosingDamage } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
 connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sheetFor: (u) => sheetFor(u), membersOf: (u) => membersOf(u),
@@ -1581,7 +1581,7 @@ function drawSlain() {
       const poly = polys[i], c = poly.reduce((a, q) => [a[0] + q[0] / poly.length, a[1] + q[1] / poly.length], [0, 0]);
       const r = Math.max(0.3, Math.min(...poly.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])))) * Sx;
       ctx.fillStyle = "#000a"; ctx.beginPath(); poly.forEach(([x, y], k) => (k ? ctx.lineTo(x * Sx, y * Sx) : ctx.moveTo(x * Sx, y * Sx))); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = "#ff4d4d"; ctx.lineWidth = 3; ctx.beginPath();
+      ctx.strokeStyle = choosingDamage() ? "#8a8a8a" : "#ff4d4d"; ctx.lineWidth = 3; ctx.beginPath();
       ctx.moveTo(c[0] * Sx - r * 0.8, c[1] * Sx - r * 0.8); ctx.lineTo(c[0] * Sx + r * 0.8, c[1] * Sx + r * 0.8); ctx.moveTo(c[0] * Sx + r * 0.8, c[1] * Sx - r * 0.8); ctx.lineTo(c[0] * Sx - r * 0.8, c[1] * Sx + r * 0.8); ctx.stroke();
     });
   }

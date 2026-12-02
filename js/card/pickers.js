@@ -13,6 +13,8 @@ const woundsText = (v, m) => { const W = E.maxWounds(v, m); return W > 1 ? " · 
 const hurtCls = (v, m) => { const W = E.maxWounds(v, m); return W && (m.wounds ?? W) < W ? " hurt" : ""; };
 export let picking = null; // { id, mids: Set } removing casualties, or { id, order: [mids], alloc } allocating an attack's damage
 export function setPicking(p) { picking = p; }
+// Choosing who takes an attack's damage (not removing casualties): models already slain are shown grey, out of play.
+export const choosingDamage = () => !!(picking && (picking.alloc || picking.orderPick || picking.modelPick));
 export const pickUnit = () => picking && units().find((v) => v.id === picking.id);
 // The units whose models the picker shows: the whole target unit when allocating damage, else the one unit.
 const pickUnits = () => { const u = pickUnit(); return !u ? [] : picking.alloc || picking.orderPick || picking.modelPick ? membersOf(u).filter((v) => E.isOnTable(v)) : [u]; };
@@ -152,6 +154,13 @@ function drawPickOf(u) {
   u.models.forEach((m, i) => {
     const poly = polys[i], c = poly.reduce((a, q) => [a[0] + q[0] / poly.length, a[1] + q[1] / poly.length], [0, 0]);
     const r = Math.max(0.35, Math.min(...poly.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])))) * Sx;
+    if (m.slain && choosingDamage()) { // an earlier casualty: a grey number, nothing to tap
+      const fs = Math.max(13, r * 1.1);
+      ctx.fillStyle = "#000b"; ctx.beginPath(); ctx.arc(c[0] * Sx, c[1] * Sx, fs * 0.72, 0, Math.PI * 2); ctx.fill();
+      ctx.font = "bold " + fs + "px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#777";
+      ctx.fillText(String(m.mid), c[0] * Sx, c[1] * Sx + 1); ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+      return;
+    }
     const ord = picking.alloc || picking.modelPick ? picking.order.indexOf(pickKey(u, m)) : picking.orderPick ? picking.order.indexOf(groupOfKey(pickKey(u, m))) : -1;
     if (ord >= 0) { ctx.strokeStyle = "#ffd45c"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c[0] * Sx, c[1] * Sx, r + 3, 0, Math.PI * 2); ctx.stroke(); ctx.font = "bold 12px system-ui"; ctx.fillStyle = "#ffd45c"; ctx.fillText((ord + 1) + "▸", c[0] * Sx + r, c[1] * Sx - r); }
     if (picking.mids?.has(m.mid) || doomed?.has(pickKey(u, m))) { // marked to remove, or slain by the chosen allocation
