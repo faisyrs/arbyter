@@ -301,3 +301,8 @@ test("the card passes the target's groups to the engine and has an order picker"
   assert.match(src, /picking\.orderPick/);
   assert.equal(E.allocationGroups([{ id: 1, name: "X", models: [{ mid: 1 }] }], () => null), null); // no datasheet: one save target, as before
 });
+
+test("the Damage step applies the resolved hits directly, with no second picker", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /function applyHits\(A\)[\s\S]{0,600}act\(\{ type: "attack", unit: [^,]+, hits: /);
+});

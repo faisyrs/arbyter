@@ -1993,7 +1993,29 @@ function openAttackCard(A) {
     out.push(el("button", { class: "ac-next", disabled: b.disabled, onclick: b.act === "roll" ? roll : go }, b.label));
     return out;
   };
+  // With allocation groups: which model takes each failed save and each mortal wound, applied exactly as shown.
+  const groupedDamage = (c) => {
+    const d = c.steps.damage, res = c.steps.save.resolution, gs = c.steps.save.groups, out = [], fixed = E.diceFixed(A.damage) != null;
+    const num = Object.fromEntries(gs.map((g, i) => [g.id, i + 1])), slain = res.slain.length;
+    if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
+    out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound",
+      !fixed && A.dmg?.length ? el("button", { class: "ac-roll", onclick: () => { A.dmg = null; A.ignoreDice = null; draw(); } }, "Roll again") : null));
+    if (A.ignoreOn) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreDice = null; })));
+    const p = d.pending;
+    if (p?.damage) out.push(el("div", { class: "ac-line" }, el("button", { class: "ac-roll", onclick: () => { A.dmg = [...(A.dmg || []), ...Array.from({ length: p.damage }, () => E.rollExpr(A.damage))]; draw(); } }, "Roll " + p.damage + " damage")));
+    if (p?.ignore) out.push(el("div", { class: "ac-line" }, el("button", { class: "ac-roll", onclick: () => { A.ignoreDice = [...(A.ignoreDice || []), ...E.rollDice(p.ignore)]; draw(); } }, "Roll " + p.ignore + " ignore-wounds")));
+    const who = (x) => { const v = unitById(x.unit), m = v?.models.find((mm) => mm.mid === x.mid); return (v?.name || "") + " " + (v && m ? E.modelLabel(v, m) : ""); };
+    const line = (x, what) => el("div", { class: "ac-bk " + (x.lost ? "miss" : "hit") }, el("span", { class: "n" }, what + " · group " + num[x.group]),
+      el("span", {}, who(x) + " takes " + x.lost + (x.ignored ? " (" + x.ignored + " ignored)" : "") + (res.slain.some((y) => y.unit === x.unit && y.mid === x.mid) && x.lost ? " → slain" : "")));
+    const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, "Save " + x.die)), ...res.mortal.map((x) => line(x, "Mortal"))];
+    out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through."),
+      el("div", { class: "ac-tally" }, el("div", { class: "ac-t" }, el("b", {}, d.dealt), el("span", {}, "Damage dealt")), el("div", { class: "ac-t" }, el("b", {}, slain), el("span", {}, "Slain")), el("div", { class: "ac-t" }, el("b", {}, d.ignored), el("span", {}, "Ignored")))));
+    out.push(el("button", { class: "ac-next", disabled: !!p, onclick: () => { close(); applyHits(A); } },
+      p ? "Roll the dice above first" : !d.hits.length ? "Log the attack (no damage) ▸" : "Apply: " + d.dealt + " damage, " + slain + " slain ▸"));
+    return out;
+  };
   const damageParts = (c) => {
+    if (c.steps.save.resolution) return groupedDamage(c);
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
     if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
     out.push(el("div", { class: "ac-line" }, d.char ? [charSum(d.char), " per unsaved wound"] : "Damage " + A.damage + " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
@@ -2154,6 +2176,16 @@ function allocateAttack(A) {
   const tv = units.find((x) => x.id === A.v.id) || A.v;
   picking = { id: tv.id, mids: new Set(), order: [], alloc: { A, chunks, mortal: c.mortal, total: c.total, precision: !!A.setup.rules?.precision } };
   pickBar(); render();
+}
+// Apply a grouped resolution exactly as the card shows it: each hit on its model, the save dice and their groups logged.
+function applyHits(A) {
+  const c = attackCalc(A), res = c.steps.save.resolution, d = c.steps.damage, gs = c.steps.save.groups;
+  const label = Object.fromEntries(gs.map((g, i) => [g.id, (i + 1) + ". " + g.label]));
+  snap();
+  const r = act({ type: "attack", unit: A.v.id, hits: d.hits, entry: attackLog(A, c, { saveGroups: res.rows.map((x) => ({ die: x.die, group: x.group == null ? null : label[x.group], saved: x.saved })) }) }).applied[0];
+  const boomAt = A.cinema ? (r.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
+  commit("damage", A.w.name + " → " + A.v.name + ": " + d.dealt + " damage · " + r.slain + " slain (marked; removed after the activation)" + (r.wiped ? " · whole unit slain" : ""));
+  if (boomAt?.length) cinemaFinale(boomAt, r.slain, r.wiped, () => attackBack(A)); else attackBack(A);
 }
 function applyAllocation() {
   const P = picking, { A, chunks } = P.alloc, c = attackCalc(A);
