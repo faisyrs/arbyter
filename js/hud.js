@@ -1985,10 +1985,10 @@ function openAttackCard(A) {
             st.short ? "Roll " + st.short + " more" : "Roll again") : null));
     }
     out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? (key === "save" && st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
-    const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1], ns = c.steps[nk];
+    const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1];
     const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
-    const go = () => { ui.step = nk; ui.folded = true; ui.more = false; if (!auto && nk !== "damage" && ns.count && !(Array.isArray(A[nk]) && A[nk].length) && !(nk === "save" && ns.need >= 7)) attackRoll(A, nk); draw(); };
-    const b = E.stepButton(c.steps, key, { has, nextHas: Array.isArray(A[nk]) && A[nk].length > 0, autoHit: auto });
+    const go = () => { ui.step = nk; ui.folded = true; ui.more = false; draw(); }; // the next step's dice are rolled there
+    const b = E.stepButton(c.steps, key, { has, autoHit: auto });
     const roll = () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); };
     out.push(el("button", { class: "ac-next", disabled: b.disabled, onclick: b.act === "roll" ? roll : go }, b.label));
     return out;
