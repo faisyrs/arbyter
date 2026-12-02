@@ -20,7 +20,7 @@ choice, and full information and control where they do. Ease of use matters more
    fails (is saved) when the roll modified by AP reaches the group's Sv, or the unmodified roll reaches its InSv.
    Otherwise it inflicts damage on a model of that group. When the group's last model is destroyed, the next group
    becomes current for the rolls still to resolve.
-5. **Damage.** A failed save inflicts the weapon's Damage on the model it was allocated to. Feel No Pain is rolled
+5. **Damage.** A failed save inflicts the weapon's Damage on the model it was allocated to. Ignore-wounds rolls are made
    here, per wound. Destroyed models stay on the table until the attacking unit's attacks are resolved.
 6. **Precision** is left as it is today: the attacker may make a visible character's group the current allocation
    group.
@@ -45,7 +45,7 @@ Given an order and the dice, nothing is left to choose, so the engine can do ste
   wounds, which are destroyed, and when the next group takes over. With a dice Damage (D3, D6+1), "Roll damage" rolls
   one die per failed save, in the order the saves were resolved. If a group change means another die is needed, the
   card asks for one more.
-- **Mortal wounds** from critical wounds (Devastating Wounds) are allocated after the normal damage, to the current
+- **Mortal wounds** from critical wounds (the weapon ability that turns them into mortal wounds) are allocated after the normal damage, to the current
   group in the same order. Each can destroy at most one model, and the excess is lost.
 - **Apply.** The Damage step's button applies the result to the table exactly as shown, with no second picker.
 - **The log** records each save die with its group, and the damage each model took.
