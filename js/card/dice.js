@@ -135,7 +135,7 @@ export function diceArea(A, key, st, { draw, box }) {
   const extra = Array.from({ length: st.extra || 0 }, () => el("span", { class: "die d-ok", title: "An extra hit from a crit" }, "✓"));
   const surplus = st.dropped.map((i) => el("span", { class: "die d-surplus", "data-die": key + ":" + i, title: "More dice than the step needs: not counted" }, String(dice[i])));
   const row = el("div", { class: "ac-rolled" }, rolled, extra, surplus.length ? [...surplus, el("span", { class: "ac-surplus" }, "extra")] : null,
-    !rolled.length && !surplus.length ? el("span", { class: "ac-src" }, st.count ? "Dice land here." : "No dice to roll.") : null);
+    !rolled.length && !surplus.length ? el("span", { class: "ac-src" }, key === "wound" && !st.count ? "No hits, so no wound rolls." : st.count ? "Dice land here." : "No dice to roll.") : null);
   const notes = [];
   if (st.rows.unsorted?.length) notes.push(el("span", { class: "ac-src" }, "No target number yet: the dice are not sorted."));
   if (rolled.length) notes.push(el("span", { class: "ac-src" }, st.rerollAllowed ? "Hold a die, or drag it to the d6s, to roll it again (each die once)." : "No re-rolls: snap shooting allows none."));

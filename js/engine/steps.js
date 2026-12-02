@@ -234,7 +234,7 @@ export function stepButton(S, key, { has = false, autoHit = false } = {}) {
   const toRoll = has ? (st.short || 0) + (st.unrolled || 0) : st.count;
   if (key === "hit" && autoHit && !st.rolled) return { label: "Wound rolls ▸", act: "next", disabled: true };
   if (!(key === "hit" && autoHit) && rollable && toRoll > 0) return { label: "Roll " + toRoll + ROLL_WORD[key] + " ▸", act: "roll", disabled: false };
-  if (key === "save") return { label: st.decided.n + " unsaved ▸", act: "next", disabled: !st.rolled };
+  if (key === "save") return { label: (st.decided.n === 1 ? "1 injury" : st.decided.n + " injuries") + " ▸", act: "next", disabled: !st.rolled }; // an injury: a hit that got through
   const word = (n, [one, many]) => n + " " + (n === 1 ? one : many);
   const [rolls, auto] = CARRY[key], parts = [st.toRoll.n ? word(st.toRoll.n, rolls) : null, st.decided.n ? word(st.decided.n, auto) : null].filter(Boolean);
   return { label: (parts.join(" + ") || word(0, rolls)) + " ▸", act: "next", disabled: !st.rolled };

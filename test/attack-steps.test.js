@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 import { appSource } from "./app-source.js";
+import { readFileSync } from "node:fs";
 // The attack count defaults to the hit dice given, so a test rolls exactly what the attack needs.
 const base = (x = {}) => ({ attacks: x.dice?.hit?.length ?? 6, autoHit: false, bs: 4, woundOn: 4, critWoundOn: 6, saveOn: 4, damage: "1", ignoreOn: null,
   conds: [], set: {}, adj: {}, over: {}, dice: {}, ...x });
@@ -224,11 +225,11 @@ test("a step with dice to roll and none rolled offers to roll them on its main b
   const rolled = E.attackSteps(base({ dice: { hit: [1, 4, 4, 5, 6, 6], wound: [1, 4, 4, 5, 6] } }));
   assert.deepEqual(E.stepButton(rolled, "hit", { has: true }), { label: "5 wound rolls ▸", act: "next", disabled: false });
   assert.deepEqual(E.stepButton(rolled, "wound", { has: true }), { label: "4 saves ▸", act: "next", disabled: false });
-  // No save possible: nothing to roll, the button carries the wounds on as unsaved.
+  // No save possible: nothing to roll, the button carries the wounds on as injuries.
   const noSave = E.attackSteps(base({ saveOn: 7, dice: { hit: [6, 6], wound: [6, 6] } }));
-  assert.deepEqual(E.stepButton(noSave, "save"), { label: "2 unsaved ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(noSave, "save"), { label: "2 injuries ▸", act: "next", disabled: false });
   const one = E.attackSteps(base({ dice: { hit: [6], wound: [6], save: [1] } }));
-  assert.deepEqual(E.stepButton(one, "save", { has: true }), { label: "1 unsaved ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(one, "save", { has: true }), { label: "1 injury ▸", act: "next", disabled: false });
   // Attack count not known yet: nothing to roll, and the button waits.
   const unknown = E.attackSteps(base({ attacks: null }));
   assert.equal(E.stepButton(unknown, "hit").disabled, true);
@@ -522,4 +523,29 @@ test("while a weapon's dice attacks are still to roll, the Hit tab offers only R
   const src = appSource();
   assert.match(src, /else if \(needAtk\) out\.push\(el\("div", \{ class: "ac-zone" \}, el\("div", \{ class: "ac-src" \}, "Roll the attacks first\."\)\)\);\s*else out\.push\(el\("div", \{ class: "ac-zone" \}, diceArea\(/);
   assert.match(src, /disabled: b\.disabled \|\| needAtk,/);
+});
+
+test("the Damage tab counts injuries, damage and casualties", () => {
+  const src = appSource();
+  assert.match(src, / per injury"/);
+  assert.doesNotMatch(src, /per unsaved wound/);
+  assert.match(src, /"Injuries"/);
+  assert.match(src, /"Casualties"/);
+  assert.doesNotMatch(src, /el\("span", \{\}, "Slain"\)/);
+  assert.match(src, / casualties ▸"/);
+});
+
+test("a step with nothing to roll can still be carried on", () => {
+  const s = E.attackSteps(base({ dice: { hit: [1, 2, 3] } }));
+  assert.deepEqual(E.stepButton(s, "hit", { has: true }), { label: "0 wound rolls ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(s, "wound"), { label: "0 saves ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(s, "save"), { label: "0 injuries ▸", act: "next", disabled: false });
+});
+
+test("the Wound and Save tabs say when there is nothing to roll, and dice can still be added", () => {
+  const dice = readFileSync(new URL("../js/card/dice.js", import.meta.url), "utf8");
+  assert.match(dice, /key === "wound" && !st\.count \? "No hits, so no wound rolls\."/);
+  assert.match(dice, /"One more die"/);
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /!st\.count \? el\("div", \{ class: "ac-src" \}, "No wounds, so no saves\."\)/);
 });

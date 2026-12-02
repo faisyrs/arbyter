@@ -212,7 +212,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 const onStep = (x, key) => (x.steps?.length ? x.steps : [x.step]).includes(key); // a rule changing two characteristics shows on both steps
 const SOURCE_NAME = { core: "Core rule", army: "Army rule", detachment: "Detachment rule", ability: "Unit ability", stratagem: "Stratagem" };
 const STEP_LABEL = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
-const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Unsaved", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
+const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Injuries", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
 // The A.over key each counter corrects (none: the counter follows from the others).
 const COUNTER_OVER = { hit: { decided: "autoWounds", toRoll: "woundRolls" }, wound: { decided: "dev", toRoll: "saveRolls" }, save: { decided: "unsaved" } };
 // What a rule does, in short; `skill` is the hit roll's characteristic (WS in melee).
@@ -456,7 +456,7 @@ export function openAttackCard(A) {
         st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")
           : has ? el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
             st.short ? "Roll " + st.short + " more" : "Roll again") : null));
-      out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? (st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
+      out.push(el("div", { class: "ac-zone" }, !st.count ? el("div", { class: "ac-src" }, "No wounds, so no saves.") : null, has || st.rolled ? [...(has ? (st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
     } else if (key === "hit" && A.setup.rules?.autoHit) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "No hit roll: every attack hits.")));
     else if (needAtk) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "Roll the attacks first.")));
     else out.push(el("div", { class: "ac-zone" }, diceArea(A, key, st, { draw, box }),
@@ -474,7 +474,7 @@ export function openAttackCard(A) {
     const d = c.steps.damage, res = c.steps.save.resolution, gs = c.steps.save.groups, out = [], fixed = E.diceFixed(A.damage) != null;
     const num = Object.fromEntries(gs.map((g, i) => [g.id, i + 1])), slain = res.slain.length;
     if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
-    out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per unsaved wound",
+    out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per injury",
       !fixed && A.dmg?.length ? el("button", { class: "ac-roll", onclick: () => { A.dmg = null; A.ignoreDice = null; draw(); } }, "Roll again") : null));
     if (A.ignoreOn) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreDice = null; })));
     const p = d.pending;
@@ -485,24 +485,26 @@ export function openAttackCard(A) {
       x.waiting ? el("span", { class: "ac-src" }, "waits for its damage roll") : el("span", {}, who(x) + " takes " + x.lost + (x.ignored ? " (" + x.ignored + " ignored)" : "") + (res.slain.some((y) => y.unit === x.unit && y.mid === x.mid) && x.lost ? " → slain" : "")));
     const rows = [...res.rows.filter((x) => x.saved === false).map((x) => line(x, "Save " + x.die)), ...res.mortal.map((x) => line(x, "Mortal"))];
     out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, "Nothing got through."),
-      el("div", { class: "ac-tally" }, el("div", { class: "ac-t" }, el("b", {}, d.dealt), el("span", {}, "Damage dealt")), el("div", { class: "ac-t" }, el("b", {}, slain), el("span", {}, "Slain")), el("div", { class: "ac-t" }, el("b", {}, d.ignored), el("span", {}, "Ignored")))));
+      el("div", { class: "ac-tally" }, tallyBox(c.failed + c.devN, "Injuries"), tallyBox(d.dealt, "Damage dealt"), tallyBox(slain, "Casualties"), A.ignoreOn ? tallyBox(d.ignored, "Ignored") : null)));
     if (d.hits.length) out.push(el("div", { class: "ac-line" }, el("span", { class: "ac-src" }, A.alloc?.prefer?.length ? "Models chosen by the target player" : "First models of each group take it"),
       btn("Choose models ▸", () => { close(); startModelPick(A); }, { title: "Show the board and tap which of a group's models take the damage, in order (a wounded model always goes first)" })));
     out.push(el("button", { class: "ac-next", disabled: !!p, onclick: () => { close(); applyHits(A); } },
-      p ? "Roll the dice above first" : !d.hits.length ? "Log the attack (no damage) ▸" : "Apply: " + d.dealt + " damage, " + slain + " slain ▸"));
+      p ? "Roll the dice above first" : !d.hits.length ? "Log the attack (no damage) ▸" : "Apply: " + d.dealt + " damage, " + slain + (slain === 1 ? " casualty ▸" : " casualties ▸")));
     return out;
   };
+  // An injury is a hit that got through (a failed save or a mortal wound); a casualty is a model reduced to 0 wounds.
+  const tallyBox = (n, label) => el("div", { class: "ac-t" }, el("b", {}, n), el("span", {}, label));
   const damageParts = (c) => {
     if (c.steps.save.resolution) return groupedDamage(c);
     const d = c.steps.damage, out = [], fixed = E.diceFixed(A.damage) != null;
     if (A.conds.some((x) => onStep(x, "damage"))) out.push(el("div", { class: "ac-lbl" }, "Rules for the damage"), rulesBox("damage"));
-    out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per unsaved wound", d.count ? el("span", { class: "ac-src" }, "· " + d.count + " unsaved" + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
+    out.push(el("div", { class: "ac-line" }, "Damage ", typedDamage(), d.char ? [" → ", charSum(d.char)] : null, " per injury", d.count ? el("span", { class: "ac-src" }, "· " + d.count + (d.count === 1 ? " injury" : " injuries") + (c.devN ? " (" + c.devN + " mortal)" : "")) : null,
       !fixed && d.count ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "damage"); draw(); } }, A.dmg ? "Roll again" : "Roll damage") : null));
     if (A.ignoreOn && c.split) out.push(el("div", { class: "ac-line" }, "Ignore wounds on", typed(A.ignoreOn + "+", "", "Tap to type it", (v) => { A.ignoreOn = v; A.ignoreRoll = null; }),
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "ignoreOn"); draw(); } }, A.ignoreRoll ? "Roll again" : "Roll ignore-wounds")));
     const rows = (c.split ? [...c.split.saves, ...c.split.dev] : []).map((n, k) => el("div", { class: "ac-bk hit" }, el("span", { class: "n" }, "Wound " + (k + 1)), el("div", { class: "dice" }, el("span", { class: "die" }, n))));
     out.push(el("div", { class: "ac-zone" }, rows.length ? rows : el("div", { class: "ac-src" }, d.count ? "Roll the damage." : "Nothing got through."),
-      el("div", { class: "ac-tally" }, el("div", { class: "ac-t" }, el("b", {}, c.total + c.mortal), el("span", {}, "Damage dealt")), el("div", { class: "ac-t" }, el("b", {}, d.ignored), el("span", {}, "Ignored")))));
+      el("div", { class: "ac-tally" }, tallyBox(d.count || 0, "Injuries"), tallyBox(c.total + c.mortal, "Damage dealt"), A.ignoreOn ? tallyBox(d.ignored, "Ignored") : null)));
     out.push(el("button", { class: "ac-next", disabled: !!d.count && !c.split, onclick: () => { close(); allocateAttack(A); } },
       !c.total && !c.mortal ? "Log the attack (no damage) ▸" : "Choose who takes " + c.total + (c.mortal ? " + " + c.mortal + " mortal" : "") + " ▸"));
     return out;
