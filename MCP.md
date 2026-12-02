@@ -187,6 +187,10 @@ Catalog: the `stratagems` table (core + each army's detachments), deployed from 
 (`target_any` groups, `A+B` = both; `target_none`), short paraphrased WHEN/TARGET/effect and judgement-call tags
 (`offensive`/`defensive`/`utility`). Detachment per army is saved in the game setup as `orkDetachment` / `daDetachment`.
 
+Datasheet corrections: the content's editor (a user listed in `content_editors`, which no client can read or write) can write one characteristic of a
+profile or weapon to the shared `datasheets` table with `datasheet_correct(slug, part, name, key, value)`, where part is `profiles`, `ranged` or `melee`.
+`is_content_editor()` tells the app whether to offer it. Everyone else gets an error.
+
 ## Actions
 Every change to a game is an action applied by the engine (`js/engine/actions.js`): `E.apply(state, action, world)` and
 `E.applyAll(state, actions, world)` return `{ state, events, warnings, applied }`. They are pure (the input is cloned)
