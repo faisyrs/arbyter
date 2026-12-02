@@ -127,3 +127,31 @@ test("an added extra-attacks row says what it does", () => {
   const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
   assert.match(card, /if \(e\.extraAttacks\) out\.push\(/);
 });
+
+test("a unit that has shot reopens its card, and a fired weapon reopens its attack read-only", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  assert.match(src, /const kept = new Map\(\)/);
+  assert.doesNotMatch(src, /let current/);
+  const reopen = src.slice(src.indexOf("export function reopenWeapons("), src.indexOf("\n}\n", src.indexOf("export function reopenWeapons(")));
+  assert.match(reopen, /if \(!W \|\| !W\.done\.size\) return null/, "nothing fired: the double tap starts targeting");
+  assert.match(reopen, /W\.tab = "attack"/);
+  const back = src.slice(src.indexOf("export function backToWeapons("), src.indexOf("export function weaponsTab("));
+  assert.match(back, /W\.appliedBy\.set\(/);
+  assert.match(src, /const done = W\.appliedBy\.get\([\s\S]{0,160}openAttackCard\(done\)/);
+  const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(hud, /if \(!reopenWeapons\(repOf\(hit\)\)\) enterTargeting\(hit\)/);
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /box\.classList\.toggle\("ro", !!A\.applied\)/);
+  assert.match(card, /"Applied: use Undo to change it\."/);
+  assert.match(card, /#attackCard\.ro \.ac-body\{pointer-events:none/);
+  assert.match(card, /disabled: !A\.applied && firstOpen >= 0 && i > firstOpen/, "every step of an applied attack can be viewed");
+});
+
+test("an applied attack shows the results it was applied with, not ones worked out again from the table", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /const c = A\.applied && A\.shown \? A\.shown : attackCalc\(A\)/);
+  for (const fn of ["export function allocateAttack(", "export function applyHits(", "export function applyAllocation("]) {
+    const body = card.slice(card.indexOf(fn), card.indexOf("\n}\n", card.indexOf(fn)));
+    assert.match(body, /A\.shown = c;/, fn);
+  }
+});

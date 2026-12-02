@@ -6,7 +6,7 @@ import { $, el, btn, toast, toastEl, sheet } from "./ui/dom.js";
 import { connect } from "./ui/bridge.js";
 import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
-import { weaponsFor } from "./card/weapons.js";
+import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { startPick, endPick, drawPick, listenForPicks } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
@@ -1403,7 +1403,8 @@ canvas.addEventListener("pointerdown", (e) => {
   if (lastTap.id === hit.id && now - lastTap.t < 350) {
     clearTimeout(cardTimer); lastTap = { id: null, t: 0 };
     e.stopImmediatePropagation(); e.preventDefault();
-    tapState = { kind: "swallow" }; enterTargeting(hit);
+    tapState = { kind: "swallow" };
+    if (!reopenWeapons(repOf(hit))) enterTargeting(hit); // a unit that has shot this phase reopens its card
     return;
   }
   lastTap = { id: hit.id, t: now };

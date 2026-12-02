@@ -220,6 +220,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-tally{display:flex;gap:8px;border-top:1px solid #ffffff1a;padding-top:6px}#attackCard .ac-t{flex:1;display:flex;flex-direction:column;align-items:center;background:#1b2c36;border-radius:8px;padding:4px}
 #attackCard .ac-t .adj{display:flex;align-items:center;gap:6px}#attackCard .ac-t b{font:800 22px system-ui;color:#5cff8a}#attackCard .ac-t span{font:700 12px system-ui}#attackCard .ac-t button{padding:0 8px}
 #attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
+#attackCard.ro .ac-body{pointer-events:none}#attackCard .ac-ro{font:700 12px system-ui;color:#ffd45c;padding:3px 8px;border:1px solid #ffd45c55;border-radius:6px}
 #attackCard .ac-undo{border:1px solid #9fd3ff;background:#1b2c36;color:#fff;border-radius:9px;font:800 18px system-ui;padding:0 9px;height:32px}#attackCard .ac-undo:disabled{opacity:.35}
 #attackCard .ac-x{border:none;background:none;color:#cfe3ee;font-size:18px;padding:0 4px}`));
 
@@ -292,7 +293,7 @@ export function openAttackCard(A) {
     return null;
   };
   const draw = () => {
-    const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
+    const c = A.applied && A.shown ? A.shown : attackCalc(A), S = c.steps, ui = A.ui, step = ui.step; // applied: as it was applied
     if (!A.applied) recordUndo(A); // after attackCalc, which fills in the allocation the first time
     const order = ["attacks", ...S.order], firstOpen = order.findIndex((k) => k !== "damage" && !S[k].rolled);
     const { models, weapon } = headCounts(A.from ? A.from.labels.filter((l) => A.fired?.includes(l.id)) : null, A.q);
@@ -308,9 +309,12 @@ export function openAttackCard(A) {
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
     const strip = el("div", { class: "ac-steps" }, A.from ? [el("button", { onclick: () => { close(); attackBack(A, "targets"); } }, "Targets"),
-      el("button", { onclick: () => { close(); attackBack(A, "attack"); } }, A.opts.melee ? "Fight" : "Shoot")] : null, order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: firstOpen >= 0 && i > firstOpen,
+      el("button", { onclick: () => { close(); attackBack(A, "attack"); } }, A.opts.melee ? "Fight" : "Shoot")] : null, order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: !A.applied && firstOpen >= 0 && i > firstOpen,
       onclick: () => { ui.step = k; ui.folded = true; draw(); } }, STEP_LABEL[k] || k)));
-    box.replaceChildren(head, strip, ...(step === "damage" ? damageParts(c) : step === "attacks" ? attacksParts(c) : stepParts(c, step)));
+        // An applied attack is shown read-only: every step can be looked at, nothing in it changes.
+    box.classList.toggle("ro", !!A.applied);
+    const body = step === "damage" ? damageParts(c) : step === "attacks" ? attacksParts(c) : stepParts(c, step);
+    box.replaceChildren(head, strip, A.applied ? el("div", { class: "ac-ro" }, "Applied: use Undo to change it.") : null, el("div", { class: "ac-body", style: "display:contents" }, body));
   };
   // The rules for one step: a switch, the name (tap for its text, in place), what it does.
   // Under snap shooting, hit crits and hit re-rolls are off unless the player forces a rule back on.
@@ -566,6 +570,7 @@ export function attackLog(A, c, extra = {}) {
 export function allocateAttack(A) {
   const c = attackCalc(A), chunks = [...c.left.filter((x) => x > 0), ...c.devLeft.filter((x) => x > 0)];
   if (!chunks.length) { // nothing to allocate: the attack is still logged with its dice
+    A.shown = c;
     snap();
     const e = act({ type: "attack", unit: A.v.id, chunks: [], entry: attackLog(A, c, {}) }).events.find((x) => x.kind === "attack");
     commit("damage", E.entryText(e, gs()));
@@ -581,6 +586,7 @@ export function allocateAttack(A) {
 export function applyHits(A) {
   const c = attackCalc(A), res = c.steps.save.resolution, d = c.steps.damage, gs = c.steps.save.groups;
   const label = Object.fromEntries(gs.map((g, i) => [g.id, (i + 1) + ". " + g.label]));
+  A.shown = c;
   snap();
   const r = act({ type: "attack", unit: A.v.id, hits: d.hits, entry: attackLog(A, c, { saveGroups: res.rows.map((x) => ({ die: x.die, group: x.group == null ? null : label[x.group], saved: x.saved })) }) }).applied[0];
   const boomAt = A.cinema ? (r.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
@@ -590,6 +596,7 @@ export function applyHits(A) {
 }
 export function applyAllocation() {
   const P = picking, { A, chunks } = P.alloc, c = attackCalc(A);
+  A.shown = c;
   snap();
   const tv0 = units().find((x) => x.id === A.v.id) || A.v;
   const order = P.order.map((k) => { const [unit, mid] = k.split(":"); return { unit: units().find((v) => String(v.id) === unit)?.id ?? unit, mid: Number(mid) }; });

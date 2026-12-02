@@ -12,12 +12,15 @@ document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;o
 #attackCard .wa.tgt>.wa-h b{color:#ffd45c}#attackCard .wls{display:flex;flex-wrap:wrap;gap:5px}
 #attackCard .wl{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;font:600 13px system-ui;white-space:nowrap}
 #attackCard .wl b{color:#ffd45c;margin-left:4px}#attackCard .wl.fire{cursor:pointer;border-color:#5cff8a;background:#1f3a2c}#attackCard .wl.off{opacity:.45;cursor:default}
-#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
+#attackCard .wl.done.seen{cursor:pointer}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
 #attackCard .wt-foot{display:flex;gap:6px;align-items:center}#attackCard .wt-foot .ac-next{flex:1}#attackCard .wt-link{background:none;border:none;color:#9fd3ff;text-decoration:underline;font-size:12px;padding:0 4px}
 .wl-fly{box-sizing:border-box;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;color:#e8f1f6;font:600 13px system-ui;white-space:nowrap}.wl-fly b{color:#ffd45c;margin-left:4px}
 .wghost{position:fixed;z-index:50;pointer-events:none;transform:translate(-50%,-120%);padding:4px 8px;border-radius:7px;background:#ffd45c;color:#111;font:700 13px system-ui;box-shadow:0 4px 14px #000a}`));
 
-let current = null; // the Weapons tab last opened: reopening it for the same unit in the same phase keeps its placements and ticks
+// Each unit's card for this phase (by unit and melee): reopening it keeps its placements, ticks and fired attacks.
+const kept = new Map();
+let keptTurn = null;
+const keptFor = (u, melee) => { if (keptTurn !== turnKey()) { kept.clear(); keptTurn = turnKey(); } return kept.get(u.id + "|" + melee) || null; };
 const turnKey = () => { const t = gs().turn || {}; return [t.round, t.active, t.phase].join("|"); };
 const liveUnit = (u) => units().find((x) => x.id === u.id) || u;
 const kindOf = (l) => l.unit.id + "|" + l.weapon;
@@ -28,13 +31,23 @@ const membersOn = (t) => membersOf(t).filter((v) => E.isOnTable(v));
     again on every open (the table may have changed); placements and ticks carry over for the same unit and phase. */
 export function weaponsFor(attacker, targets, melee = false) {
   const labels = E.weaponLabels({ group: groupOf(attacker), targets, melee, ctx: terrain(), sheetOf: sheetFor, membersOf: membersOn });
-  const same = current && current.attacker.id === attacker.id && current.melee === melee && current.turn === turnKey();
-  const W = same ? current : { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), split: new Set(), rolled: {}, pending: new Map(), opened: new Set() };
+  const W = keptFor(attacker, melee) || { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), split: new Set(), rolled: {}, pending: new Map(), opened: new Set(), appliedBy: new Map() };
   const ids = new Set(targets.map((t) => String(t.id))), have = new Set(labels.map((l) => l.id));
   for (const id of Object.keys(W.placed)) if (!have.has(id) || (W.placed[id] != null && !ids.has(String(W.placed[id])))) { delete W.placed[id]; delete W.precise[id]; }
   Object.assign(W, { attacker, targets, labels, tab: "targets", profiles: new Map() });
-  current = W;
+  kept.set(attacker.id + "|" + melee, W);
   return weaponsTab(W);
+}
+
+/** Reopen a unit's card on the Shoot (Fight) tab, with its targets, placements and fired weapons, when it has fired
+    something this phase; null otherwise (the caller picks targets instead). */
+export function reopenWeapons(u, melee = false) {
+  const W = keptFor(u, melee);
+  if (!W || !W.done.size) return null;
+  const box = weaponsFor(u, W.targets.map(liveUnit), melee);
+  W.tab = "attack";
+  W.draw();
+  return box;
 }
 
 // The weapon's profile, as the label's unit carries it.
@@ -94,7 +107,7 @@ export function backToWeapons(A, tab = "attack") {
   W.tab = tab;
   // The attack dice as the card left them (an undone roll is gone), kept per weapon label.
   if (!A.applied) (A.fired || []).forEach((id, i) => { const d = A.atkDice?.[i]; if (d && !A.atkBack?.includes(i)) W.rolled[id] = { total: A.atkTotals[i], dice: d }; else delete W.rolled[id]; });
-  if (A.applied) { for (const id of A.fired || []) W.done.add(id); W.pending.delete(A.pendingKey); }
+  if (A.applied) { for (const id of A.fired || []) { W.done.add(id); W.appliedBy.set(id, A); } W.pending.delete(A.pendingKey); }
   // Slain models are only marked until the activation ends: a member counts as gone once none of its models lives.
   const alive = (v) => ({ ...v, models: (v.models || []).filter((m) => !m.slain) });
   const before = { ...W.placed };
@@ -127,11 +140,15 @@ export function weaponsTab(W) {
       const n = g.labels.length, a = String(g.attacks).replace(/D/g, "d"), rs = g.labels.map((l) => W.rolled[l.id]?.total);
       const sum = rs.every((r) => r != null) ? "=" + rs.reduce((x, r) => x + r, 0) : "";
       const who = g.single || n === 1 ? g.unit.name + " · model " + g.labels[0].mid : g.unit.name + " · " + n + " weapons";
-      const tip = who + (g.done ? " · fired" : firing ? (t ? " · tap to " + verb.toLowerCase() : " · not firing") : g.single ? " · hold to regroup" : n > 1 ? " · hold to split" : "");
+      const tip = who + (g.done ? " · fired: tap to see the attack" : firing ? (t ? " · tap to " + verb.toLowerCase() : " · not firing") : g.single ? " · hold to regroup" : n > 1 ? " · hold to split" : "");
       const off = firing && !g.done && !t;
       const node = el("span", { class: "wl" + (g.done ? " done" : "") + (off ? " off" : "") + (firing && t && !g.done ? " fire" : ""), "data-id": g.labels[0].id, "data-ids": g.labels.map((l) => l.id).join(","), title: tip },
         (g.done ? "✓ " : "") + g.weapon + (n > 1 ? " ×" + n : ""), el("b", {}, a + sum));
-      if (g.done) return node;
+      if (g.done) { // a fired weapon: its attack, read-only, with its dice and results
+        const done = W.appliedBy.get(g.labels[0].id);
+        if (done) { node.classList.add("seen"); node.addEventListener("click", () => openAttackCard(done)); }
+        return node;
+      }
       if (!firing) node.addEventListener("pointerdown", (e) => dragLabel(W, e, g));
       else if (t) node.addEventListener("click", () => {
         const k = kindsOn(W, t).find((x) => x.unit.id === g.unit.id && x.weapon === g.weapon && (x.precision || null) === (g.precise || null));
