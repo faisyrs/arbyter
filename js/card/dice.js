@@ -1,10 +1,10 @@
-// The Hit and Wound tabs' dice area: the dice still to roll as "d6" chips with a [+], the rolled dice sorted by value
+// The Hit, Wound and Save tabs' dice area: the dice still to roll as "d6" chips with a [+], the rolled dice sorted by value
 // and coloured by result, and a rolled die dragged (or held) back to the d6s to be rolled again.
 import * as E from "../engine.js";
 import { el, toast, holdable } from "../ui/dom.js";
 
 // The count each step's [+] and a removed d6 change (A.over): it stays until that step is set up again.
-const COUNT_OVER = { hit: "attacks", wound: "woundRolls" };
+const COUNT_OVER = { hit: "attacks", wound: "woundRolls", save: "saveRolls" };
 
 document.head.append(el("style", {}, `#attackCard .ac-unrolled{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-height:32px;padding:3px 4px;border:1px dashed #9fd3ff55;border-radius:8px}
 #attackCard .ac-unrolled.over{background:#226c8955;border-color:#9fd3ff}#attackCard .ac-unrolled .lbl{font:700 10.5px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8fb0c2;margin-right:4px}
@@ -12,7 +12,7 @@ document.head.append(el("style", {}, `#attackCard .ac-unrolled{display:flex;alig
 #attackCard .ac-rolled{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-height:30px}
 #attackCard .die{touch-action:none}#attackCard .die.d6{background:none;border:1px dashed #9fd3ff;color:#9fd3ff;font:700 11px system-ui;box-sizing:border-box}
 #attackCard .die.d-crit{background:#ffd45c;color:#111}#attackCard .die.d-ok{background:#f4f7f9;color:#111}#attackCard .die.d-fail{background:#4a565e;color:#9aa7af}
-#attackCard .die.d-surplus{opacity:.3}#attackCard .die.lifted{opacity:.25}#attackCard .ac-surplus{font:700 11px system-ui;color:#8fb0c2;opacity:.6}
+#attackCard .die.d-surplus,#attackCard .die.d-spare{opacity:.3}#attackCard .die.lifted{opacity:.25}#attackCard .ac-surplus{font:700 11px system-ui;color:#8fb0c2;opacity:.6}
 #attackCard .die.re{outline:2px solid #9fd3ff}
 .ac-ghost{position:fixed;z-index:99;width:26px;height:26px;border-radius:6px;display:grid;place-items:center;font:800 14px system-ui;pointer-events:none;box-shadow:0 4px 12px #000a}`));
 
@@ -24,6 +24,7 @@ function sorted(A, key, st) {
   for (const i of st.rows.hit || []) cls[i] = "d-ok";
   for (const i of st.rows.miss || []) cls[i] = "d-fail";
   for (const i of st.rows.unsorted || []) cls[i] = "";
+  for (const i of st.rows.spare || []) cls[i] = "d-spare"; // a save die past the target's last model
   return Object.keys(cls).map(Number).map((i) => ({ i, v: A[key][i], cls: cls[i] })).sort((x, y) => y.v - x.v || x.i - y.i);
 }
 
@@ -135,7 +136,7 @@ export function diceArea(A, key, st, { draw, box }) {
   const extra = Array.from({ length: st.extra || 0 }, () => el("span", { class: "die d-ok", title: "An extra hit from a crit" }, "✓"));
   const surplus = st.dropped.map((i) => el("span", { class: "die d-surplus", "data-die": key + ":" + i, title: "More dice than the step needs: not counted" }, String(dice[i])));
   const row = el("div", { class: "ac-rolled" }, rolled, extra, surplus.length ? [...surplus, el("span", { class: "ac-surplus" }, "extra")] : null,
-    !rolled.length && !surplus.length ? el("span", { class: "ac-src" }, key === "wound" && !st.count ? "No hits, so no wound rolls." : st.count ? "Dice land here." : "No dice to roll.") : null);
+    !rolled.length && !surplus.length ? el("span", { class: "ac-src" }, key === "save" && st.need >= 7 ? "No save possible: every wound gets through." : key === "save" && !st.count ? "No wounds, so no saves." : key === "wound" && !st.count ? "No hits, so no wound rolls." : st.count ? "Dice land here." : "No dice to roll.") : null);
   const notes = [];
   if (st.rows.unsorted?.length) notes.push(el("span", { class: "ac-src" }, "No target number yet: the dice are not sorted."));
   if (rolled.length) notes.push(el("span", { class: "ac-src" }, st.rerollAllowed ? "Hold a die, or drag it to the d6s, to roll it again (each die once)." : "No re-rolls: snap shooting allows none."));

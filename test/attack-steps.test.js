@@ -135,7 +135,7 @@ test("dice rolled before the target number is known are listed unsorted", () => 
 });
 test("the card honours the engine: re-roll blocked when not allowed, unsorted dice drawn, forced rules, auto-hit attack roll", async () => {
   const src = appSource();
-  assert.match(src, /st\.rerollAllowed \? rerollBtn/);
+  assert.match(src, /st\.rerollAllowed \? "Hold a die/);
   assert.match(src, /rows\.unsorted/);
   assert.match(src, /\.force = /);
   assert.match(src, /needAtk = key === "hit" && !c\.steps\.attacks\.rolled/);
@@ -423,7 +423,7 @@ test("the Hit and Wound tabs change only through rules and + others: no typed ta
   assert.ok(src.includes('"+ others"'));
   assert.match(src, /E\.genericModifiers\(/);
   const from = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-  const lines = from("const startLine = ", "const tapOne = ");
+  const lines = from("const startLine = ", "// The Save step's allocation groups");
   assert.ok(lines.length > 200, "the start and result lines are found");
   assert.doesNotMatch(lines, /typed\(|ac-box|A\.(?:set|adj)\b|btn\("[−+]"/);
   assert.match(lines, /holdable|shown\(/, "the start numbers are datasheet values a long press corrects");
@@ -486,18 +486,15 @@ test("a die can be sent back once, and never under snap shooting", () => {
   assert.equal(snapped.ok, false);
   assert.match(snapped.reason, /snap shooting/);
 });
-test("the Hit and Wound tabs show the d6 area: no counters, no Re-roll dice… or Drop dice…, no − / + count", () => {
+test("the Hit, Wound and Save tabs show the d6 area: no counters, no Re-roll dice… or Drop dice…, no − / + count", () => {
   const src = appSource();
   const from = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const parts = from("const stepParts = ", "const groupedDamage = ");
   assert.ok(parts.length > 500, "the step's parts are found");
-  // The counters, the dice count's − / + and the dice rows stay on the Save tab only.
-  const save = from('if (key === "save") {', '} else if (key === "hit" && A.setup.rules?.autoHit)');
-  assert.ok(save.length > 100, "the Save tab's controls are found");
-  const rest = parts.replace(save, "");
+  const rest = parts;
   assert.doesNotMatch(rest, /tally\(|rowsFor\(|btn\("[−+]"|rerollHint\(/);
   assert.match(rest, /diceArea\(A, key, st,/);
-  assert.doesNotMatch(from("const resultLine = ", "const tapOne = "), /diceTools/, "no Re-roll dice… or Drop dice… on Hit and Wound");
+  assert.doesNotMatch(src, /diceTools/, "no Re-roll dice… or Drop dice…");
   // The dice area: d6s with a [+], a tap removes one; dragging or holding a die sends it back when the engine allows.
   assert.match(src, /E\.canSendBack\(\{ rerolled, index: i, rerollAllowed: st\.rerollAllowed \}\)/);
   assert.match(src, /holdable\(n, back\)/);
@@ -547,7 +544,6 @@ test("the Wound and Save tabs say when there is nothing to roll, and dice can st
   assert.match(dice, /key === "wound" && !st\.count \? "No hits, so no wound rolls\."/);
   assert.match(dice, /"One more die"/);
   const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
-  assert.match(card, /!st\.count \? el\("div", \{ class: "ac-src" \}, "No wounds, so no saves\."\)/);
 });
 
 test("extra attacks add to the total after per-model changes", () => {
@@ -556,4 +552,16 @@ test("extra attacks add to the total after per-model changes", () => {
   assert.deepEqual([s.attacks.count, s.attacks.extra, s.attacks.rolled, s.hit.count], [15, 6, true, 15]);
   const r = E.attackSteps(base({ attacks: null, weapon: { A: "D6", S: 4, AP: 0, D: 1, instances: 2, bonus: 0 } }));
   assert.deepEqual([r.attacks.count, r.attacks.rolled], [null, false]);
+});
+
+test("the Save tab rolls with the same dice area as Hit and Wound", () => {
+  const dice = readFileSync(new URL("../js/card/dice.js", import.meta.url), "utf8");
+  assert.match(dice, /const COUNT_OVER = \{ hit: "attacks", wound: "woundRolls", save: "saveRolls" \}/);
+  assert.match(dice, /key === "save" && !st\.count \? "No wounds, so no saves\."/);
+  assert.match(dice, /for \(const i of st\.rows\.spare \|\| \[\]\) cls\[i\] = "d-spare"/, "dice past the last model show faded");
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  const parts = card.slice(card.indexOf("const stepParts = "), card.indexOf("const groupedDamage = "));
+  assert.doesNotMatch(parts, /"Dice", btn\("−"/, "no − / + dice counter");
+  assert.match(parts, /diceArea\(A, key, st, \{ draw, box \}\)/);
+  assert.match(parts, /key === "save" && st\.sorted && st\.groups\.length > 1 \? sortedRows\(st\)/, "several groups: which group each die reached");
 });

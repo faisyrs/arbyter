@@ -49,7 +49,7 @@ export function newAttack(attacker, m, w, v, q, opts = {}) {
     set: {}, adj: {}, drop: {},
     attacks: setup.attacks, atkRoll: null, hitOn: setup.bs, critHitOn: 6, woundOn: setup.woundOn, critWoundOn: setup.critWoundOn,
     saveOn: setup.saveOn, damage: setup.damage, ignoreOn: setup.ignoreOn,
-    hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null, pickRe: null,
+    hit: null, hitFirst: null, hitRe: [], wound: null, woundFirst: null, woundRe: [], save: null, saveFirst: null, saveRe: [], dmg: null, ignoreRoll: null,
     over: {}, fresh: null, genN: 0, alloc: { order: null, auto: true, precision: null } };
 }
 /** Re-read the weapon (by name) and the target's profile from the corrected datasheets and work the base numbers out
@@ -143,20 +143,8 @@ export function attackRoll(A, step) {
   if (step === "save") { rollStep(A, "save", S.save, null); delete A.over.unsaved; }
   if (step === "damage") { A.dmg = Array.from({ length: c.failed + c.devN }, () => E.rollExpr(A.damage)); A.ignoreRoll = null; }
   if (step === "ignoreOn" && c.split) A.ignoreRoll = { saves: E.applyIgnoreWounds(c.split.saves, A.ignoreOn), dev: E.applyIgnoreWounds(c.split.dev, A.ignoreOn) };
-  A.fresh = step; A.pickRe = null;
+  A.fresh = step;
 }
-// Tap a die: in re-roll mode it is re-rolled (each die once); otherwise its value steps up by one.
-export function tapDie(A, key, i, nv, redraw) {
-  if (A.pickRe === key) {
-    const r = E.rerollDie({ dice: A[key], first: A[key + "First"], re: A[key + "Re"] }, i, d6s(1)[0]);
-    if (!r) return toast("That die has already been re-rolled.");
-    A[key] = r.dice; A[key + "First"] = r.first; A[key + "Re"] = r.re;
-  } else A[key][i] = nv;
-  redraw();
-}
-const rerollBtn = (A, key, redraw) => btn(A.pickRe === key ? "✓ Done re-rolling" : "Re-roll dice…", () => { A.pickRe = A.pickRe === key ? null : key; redraw(); },
-  { cls: A.pickRe === key ? "primary" : "", title: "Then tap each die to re-roll it" });
-const rerollHint = (A, key) => (A.pickRe === key ? el("span", { class: "muted", style: "font-size:11px" }, "Tap the dice to re-roll; each die once.") : null);
 /* "+ others": a menu of the weapon rules for this step not already listed, then the generic modifiers (+1 / −1). A
    weapon rule joins the list switched on; a generic modifier is added as its own row (id "<id>#<n>", so the same one
    can be added again) that can be switched off or removed. A weapon that hits automatically has no hit-roll modifiers. */
@@ -228,9 +216,6 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 const onStep = (x, key) => (x.steps?.length ? x.steps : [x.step]).includes(key); // a rule changing two characteristics shows on both steps
 const SOURCE_NAME = { core: "Core rule", army: "Army rule", detachment: "Detachment rule", ability: "Unit ability", stratagem: "Stratagem" };
 const STEP_LABEL = { attacks: "Attacks", hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
-const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Injuries", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
-// The A.over key each counter corrects (none: the counter follows from the others).
-const COUNTER_OVER = { hit: { decided: "autoWounds", toRoll: "woundRolls" }, wound: { decided: "dev", toRoll: "saveRolls" }, save: { decided: "unsaved" } };
 // What a rule does, in short; `skill` is the hit roll's characteristic (WS in melee).
 const ruleFx = (c, skill = "BS") => {
   const e = c.effect || {}, sg = (v) => (v > 0 ? "+" : "") + v, out = [];
@@ -264,7 +249,7 @@ export function openAttackCard(A) {
   document.getElementById("attackCard")?.remove();
   const box = el("div", { id: "attackCard" });
   document.getElementById("boardArea")?.append(box);
-  A.ui = A.ui || { step: "attacks", open: new Set(), more: false, folded: true, pickDrop: null, d6: null };
+  A.ui = A.ui || { step: "attacks", open: new Set(), more: false, folded: true, d6: null };
   const close = () => box.remove();
   // Where a characteristic shown on the card lives in the datasheets: the weapon's BS or WS, S and AP on the firing
   // unit's datasheet, the target's T, Sv and invulnerable save on the profile E.attackSetup reads (the sheet's first).
@@ -370,8 +355,6 @@ export function openAttackCard(A) {
     return b;
   };
   // The re-roll and drop buttons on a step's target line once its dice are rolled.
-  const diceTools = (key, st) => el("span", { style: "margin-left:auto;display:flex;gap:4px" }, st.rerollAllowed ? rerollBtn(A, key, draw) : btn("No re-rolls", null, { disabled: true, title: "Re-rolls are not allowed here (snap shooting)" }),
-    btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" }));
   // The Save tab's target: the sum of its modifiers, a number that can be typed over, and − / + for one easier or harder.
   const targetLine = (c, key, st, after) => {
     // One group (or no groups): its Sv (and Inv) against the weapon's AP. Several: each group's comparison is in the list
@@ -388,7 +371,7 @@ export function openAttackCard(A) {
       st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : null,
       btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: "One easier armour save (an invulnerable save is never modified)" }),
       btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: "One harder armour save (an invulnerable save is never modified)" }),
-      after ? diceTools(key, st) : null);
+      null);
   };
   /* The Hit and Wound tabs' start line: the datasheet's BS (or WS), or S against T and the wound table's target, each
      value a long press corrects; rules that change S or T show as a sum. A weapon that hits automatically says so
@@ -405,34 +388,6 @@ export function openAttackCard(A) {
       st.fixed ? el("span", { class: "ac-src" }, key === "hit" && c.eff.snapShot ? "(snap shooting: 6s only)" : "(fixed)") : st.capped ? el("span", { class: "ac-src", title: "Modifiers to the roll count at most +1 or −1 in total" }, "(max ±1)") : null,
       st.critOn != null && st.critOn !== 6 ? el("span", { class: "ac-src" }, "crit on " + st.critOn + "+") : null);
   };
-  const tapOne = (key, i, v) => {
-    if (A.ui.pickDrop === key) {
-      const st = attackCalc(A).steps[key], cur = new Set(st.dropped);
-      cur.has(i) ? cur.delete(i) : cur.add(i); A.drop[key] = [...cur].sort((a, b) => a - b); draw(); return;
-    }
-    tapDie(A, key, i, (v % 6) + 1, draw);
-  };
-  const dieEl = (key, i, extraCls = "") => { const v = A[key][i], re = (A[key + "Re"] || []).includes(i);
-    return el("span", { class: "die" + (re ? " re" : "") + (A.ui.pickDrop === key || A.pickRe === key ? " pick" : "") + extraCls, title: re ? "Re-rolled from " + A[key + "First"]?.[i] : "Tap to change", onclick: () => tapOne(key, i, v) }, String(v)); };
-  const rowsFor = (key, st) => {
-    const out = [], names = key === "save" ? { miss: "Failed", hit: "Saved" } : { miss: "Miss", hit: key === "wound" ? "Wound" : "Hit", crit: "Crit" };
-    if (st.rows.unsorted?.length) out.push(el("div", { class: "ac-bk" }, el("span", { class: "n" }, "Rolled " + st.rows.unsorted.length),
-      el("div", { class: "dice" }, st.rows.unsorted.map((i) => dieEl(key, i))), el("span", { class: "ac-src" }, key === "save" ? "type the target number to sort them" : "no target number yet")));
-    for (const r of key === "save" ? ["miss", "hit"] : ["miss", "hit", "crit"]) {
-      const idx = st.rows[r], extra = r === "hit" ? st.extra : 0;
-      out.push(el("div", { class: "ac-bk " + r }, el("span", { class: "n" }, names[r] + " " + (idx.length + extra)),
-        el("div", { class: "dice" }, idx.map((i) => dieEl(key, i)), Array.from({ length: extra }, () => el("span", { class: "die extra", title: "An extra hit from a crit" }, "✓")))));
-    }
-    if (st.dropped.length) out.push(el("div", { class: "ac-bk drop" }, el("span", { class: "n" }, "Dropped " + st.dropped.length),
-      el("div", { class: "dice" }, st.dropped.map((i) => dieEl(key, i))), el("span", { class: "ac-src" }, st.suggested ? "suggested: tap Drop dice… to change" : "")));
-    if (st.critRules.length && key !== "save") out.push(el("div", { class: "ac-crits" }, "Crits: ", st.critRules.flatMap((n, k) => [k ? " · " : "", el("u", { onclick: () => openRule(n.split(":")[0]) }, n.split(" — ")[0])])));
-    return out;
-  };
-  const tally = (key, st) => el("div", { class: "ac-tally" }, ["decided", "toRoll"].map((w) => {
-    const ov = COUNTER_OVER[key]?.[w], n = st[w].n;
-    return el("div", { class: "ac-t" }, el("div", { class: "adj" }, ov ? btn("−", () => { A.over[ov] = Math.max(0, n - 1); draw(); }) : null, el("b", {}, n), ov ? btn("+", () => { A.over[ov] = n + 1; draw(); }) : null),
-      el("span", {}, COUNTER_LABEL[st[w].key] || st[w].key));
-  }));
   // The Save step's allocation groups, in order, with Auto, the order picker and (for a precision weapon) the switch.
   // AP after the rules that change it, as the datasheet writes it ("-1").
   let saveChar = null; // the save step's AP (set by targetLine, drawn before the group list)
@@ -457,10 +412,9 @@ export function openAttackCard(A) {
     const num = Object.fromEntries(st.groups.map((g, i) => [g.id, i + 1]));
     return [el("div", { class: "ac-bk" }, el("span", { class: "n" }, "Lowest first"),
       el("div", { class: "dice" }, st.sorted.map((x) => el("span", { class: "ac-gd " + (x.group == null ? "spare" : x.saved ? "hit" : "miss"),
-        title: x.group == null ? "No models left" : (x.saved ? "Saved" : "Failed") + " · group " + num[x.group] }, dieEl("save", x.at), el("small", {}, x.group == null ? "–" : num[x.group] + (x.saved ? "✓" : "✗")))))),
-      st.dropped.length ? el("div", { class: "ac-bk drop" }, el("span", { class: "n" }, "Dropped " + st.dropped.length), el("div", { class: "dice" }, st.dropped.map((i) => dieEl("save", i)))) : null];
+        title: x.group == null ? "No models left" : (x.saved ? "Saved" : "Failed") + " · group " + num[x.group] }, el("span", { class: "die" }, String(x.die)), el("small", {}, x.group == null ? "–" : num[x.group] + (x.saved ? "✓" : "✗")))))),
+    ];
   };
-  const COUNT_OVER = { hit: "attacks", wound: "woundRolls", save: "saveRolls" };
   const stepParts = (c, key) => {
     const st = c.steps[key], has = Array.isArray(A[key]) && A[key].length > 0, ui = A.ui, out = [];
     const after = has && ui.folded;
@@ -475,22 +429,16 @@ export function openAttackCard(A) {
     const needAtk = key === "hit" && !c.steps.attacks.rolled;
     // A weapon with a dice number of attacks rolls them first.
     // The Save tab: the dice count with − / +, the dice in rows and the counters. The Hit and Wound tabs: the d6 area.
-    if (key === "save") {
-      const ov = COUNT_OVER[key];
-      out.push(el("div", { class: "ac-line" }, "Dice", btn("−", () => { A.over[ov] = Math.max(0, st.count - 1); draw(); }), el("b", {}, st.count), btn("+", () => { A.over[ov] = st.count + 1; draw(); }),
-        st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")
-          : has ? el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
-            st.short ? "Roll " + st.short + " more" : "Roll again") : null));
-      out.push(el("div", { class: "ac-zone" }, !st.count ? el("div", { class: "ac-src" }, "No wounds, so no saves.") : null, has || st.rolled ? [...(has ? (st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
-    } else if (key === "hit" && A.setup.rules?.autoHit) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "No hit roll: every attack hits.")));
+    if (key === "hit" && A.setup.rules?.autoHit) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "No hit roll: every attack hits.")));
     else if (needAtk) out.push(el("div", { class: "ac-zone" }, el("div", { class: "ac-src" }, "Roll the attacks first (Attacks tab).")));
     else out.push(el("div", { class: "ac-zone" }, diceArea(A, key, st, { draw, box }),
+      key === "save" && st.sorted && st.groups.length > 1 ? sortedRows(st) : null, // several groups: which group each die reached
       st.critRules.length ? el("div", { class: "ac-crits" }, "Crits: ", st.critRules.flatMap((n, k) => [k ? " · " : "", el("u", { onclick: () => openRule(n.split(":")[0]) }, n.split(" — ")[0])])) : null));
     const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1];
     const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
     const go = () => { ui.step = nk; ui.folded = true; ui.more = false; draw(); }; // the next step's dice are rolled there
     const b = E.stepButton(c.steps, key, { has, autoHit: auto });
-    const roll = () => animated(box, () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); });
+    const roll = () => animated(box, () => { attackRoll(A, key); ui.folded = true; draw(); });
     out.push(el("button", { class: "ac-next", disabled: b.disabled || needAtk, onclick: b.act === "roll" ? roll : go }, b.label));
     return out;
   };
