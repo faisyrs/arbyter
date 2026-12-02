@@ -153,17 +153,20 @@ export function attackSteps(a = {}) {
   let failed = 0;
   // Saves per allocation group (05.04): once every save die is rolled, each is resolved against the group it reaches.
   const al = a.alloc;
-  const res = al?.groups?.length && w && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : ks.short === 0)
-    ? resolveSaves({ groups: al.groups, order: al.order || [], precision: al.precision ?? null, saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
-      saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dev: wound.decided.n,
-      damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] })
-    : null;
-  if (al?.groups?.length && w) save.groups = (res?.order || al.order || []).map((id) => al.groups.find((g) => g.id === id)).filter(Boolean)
-    .map((g) => ({ ...g, need: res ? res.needs[g.id] : null }));
+  const grouped = !!(al?.groups?.length && w);
+  const rArgs = grouped && { groups: al.groups, order: al.order || [], precision: al.precision ?? null, saves: ks.kept, pen: penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP),
+    saveMod: Number(eff.save) || 0, set: set.save ?? null, adj: adj.save ?? 0, damage: w.D ?? "1", dChanges: chars.D, dev: wound.decided.n,
+    damageDice: (dice.damage || []).map((d) => (typeof d === "number" ? d : d?.total)), ignoreOn: a.ignoreOn ?? null, ignoreDice: dice.ignoreDice || [] };
+  const res = grouped && over.unsaved == null && (save.count === 0 ? wound.rolled || over.saveRolls != null : ks.short === 0) ? resolveSaves(rArgs) : null;
+  if (grouped) { // each group's save target, known before any die is rolled
+    const probe = res || resolveSaves({ ...rArgs, saves: [], dev: 0 });
+    save.groups = probe.order.map((id) => al.groups.find((g) => g.id === id)).map((g) => ({ ...g, need: probe.needs[g.id] }));
+  }
   if (res) {
     save.resolution = res;
     save.need = res.needs[res.order[0]] ?? save.need;
     const at = (rw) => ks.idx[rw.index];
+    save.sorted = res.rows.map((x) => ({ ...x, at: at(x) })); // lowest first, each with its place in the roll
     save.rows = { miss: res.rows.filter((x) => x.saved === false).map(at), hit: res.rows.filter((x) => x.saved).map(at), crit: [], spare: res.rows.filter((x) => x.group == null).map(at) };
     save.rolled = true;
   }

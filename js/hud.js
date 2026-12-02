@@ -1692,11 +1692,22 @@ function attackInput(A) {
     saveOn: A.saveOn ?? 7, damage: A.damage, ignoreOn: A.ignoreOn, conds: A.conds,
     set: { ...A.set, ...(A.critHitOn !== 6 ? { critHit: A.critHitOn } : {}) }, adj: A.adj,
     over: { attacks: o.attacks, autoWounds: o.autoWounds, woundRolls: o.woundRolls, dev: o.dev, saveRolls: o.saveRolls, unsaved: o.unsaved },
-    dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll }, drop: A.drop,
+    dice: { hit: A.hit, wound: A.wound, save: A.save, damage: A.dmg, ignore: A.ignoreRoll, ignoreDice: A.ignoreDice }, drop: A.drop, alloc: allocFor(A),
     // The characteristics the rules change: A per model (rolled totals for dice A), S against T, AP against the armour
     // save (not the invulnerable one), and D (with any half-range bonus already in it).
     weapon: { A: A.w.A, S: A.w.S, AP: A.w.AP, D: A.damage, instances: A.setup.instances, bonus: A.setup.bonus, rolledA: A.atkTotals },
     target: { T: A.setup.T, Sv: A.setup.Sv, invuln: A.setup.invuln } };
+}
+// The target's allocation groups (core rules 05.03) from the table as it is now, and their order: Auto unless the
+// player set one. undefined when a member has no datasheet or Sv: the card then keeps one save target.
+function allocFor(A) {
+  const tv = units.find((x) => x.id === A.v.id) || A.v, ms = membersOf(tv).filter((v) => E.isOnTable(v));
+  const groups = E.allocationGroups(ms.length ? ms : [tv], sheetFor);
+  if (!groups?.length) return undefined;
+  A.alloc ??= { order: null, auto: true, precision: null };
+  const auto = E.autoOrder(groups), chosen = A.alloc.auto ? [] : (A.alloc.order || []).filter((id) => groups.some((g) => g.id === id));
+  const precision = A.setup.rules?.precision && groups.some((g) => g.id === A.alloc.precision) ? A.alloc.precision : null;
+  return { groups, order: [...chosen, ...auto.filter((id) => !chosen.includes(id))], precision };
 }
 // Every step of the attack, from the engine, in the shape the views and the log read.
 function attackCalc(A) {
@@ -1776,6 +1787,8 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
 #attackCard .ac-lbl{font:700 10.5px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8fb0c2}
 #attackCard .ac-rules{height:170px;flex:none;overflow-y:auto;border:1px solid #ffffff1a;border-radius:8px;padding:3px}
+#attackCard .ac-groups{border:1px solid #ffffff1a;border-radius:8px;padding:3px 6px;margin:2px 0}#attackCard .ac-gh{display:flex;gap:6px;align-items:center;font:700 11px system-ui;color:#8fb0c2}#attackCard .ac-gh span{flex:1}
+#attackCard .ac-grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:2px 0;font-size:12px}#attackCard .ac-gd{display:inline-flex;flex-direction:column;align-items:center;margin:0 2px}#attackCard .ac-gd small{font:700 10px system-ui}#attackCard .ac-gd.miss small{color:#ff8080}#attackCard .ac-gd.hit small{color:#5cff8a}#attackCard .ac-gd.spare{opacity:.5}
 #attackCard .ac-rule{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:7px;margin:2px 0;border:1px solid var(--src);border-left-width:4px}#attackCard .ac-rule.src-core{--src:#8a99a6aa}#attackCard .ac-rule.src-army{--src:#e3b341}#attackCard .ac-rule.src-detachment{--src:#b48cff;border-style:dashed;border-left-style:solid}#attackCard .ac-rule.src-ability{--src:#4fb6e0}#attackCard .ac-rule.src-stratagem{--src:#ff7a59}#attackCard .ac-rule.on{background:#1f3a2c}#attackCard .ac-rule.hint{opacity:.6}
 #attackCard .ac-sw{width:28px;height:15px;border-radius:9px;background:#4a5a64;position:relative;flex:none;border:none;padding:0}#attackCard .ac-sw::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#12202a}
 #attackCard .ac-sw.on{background:#5cff8a}#attackCard .ac-sw.on::after{left:auto;right:2px}
@@ -1887,6 +1900,7 @@ function openAttackCard(A) {
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? [st.char ? charSum(st.char) : "S " + (A.w.S ?? "?"), " v ", st.charT ? charSum(st.charT) : "T " + (A.setup.T ?? "?")]
+      : st.groups ? "Group 1 saves on" // each group's own target is in the list below; − / + and a typed number apply to all
       : st.invuln ? "InSv " + A.setup.invuln + "+ (ignores AP)"
       : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
@@ -1928,6 +1942,28 @@ function openAttackCard(A) {
     return el("div", { class: "ac-t" }, el("div", { class: "adj" }, ov ? btn("−", () => { A.over[ov] = Math.max(0, n - 1); draw(); }) : null, el("b", {}, n), ov ? btn("+", () => { A.over[ov] = n + 1; draw(); }) : null),
       el("span", {}, COUNTER_LABEL[st[w].key] || st[w].key));
   }));
+  // The Save step's allocation groups, in order, with Auto, the order picker and (for a precision weapon) the switch.
+  const needText = (g) => (g.invuln != null && g.invuln <= g.need ? "InSv " + g.invuln + "+ (ignores AP)"
+    : (g.need >= 7 ? "no armour save" : "Sv " + g.Sv + "+ → " + g.need + "+") + (g.invuln != null ? " · InSv " + g.invuln + "+" : ""));
+  const groupList = (st) => el("div", { class: "ac-groups" },
+    el("div", { class: "ac-gh" }, el("span", {}, "Allocation order"),
+      btn(A.alloc?.auto !== false ? "Auto ✓" : "Auto", () => { A.alloc.auto = true; draw(); }, { title: "A legal order that favours the target" }),
+      btn("Change order", () => { close(); startOrderPick(A, st.groups); }, { title: "Tap models on the board in the order their groups take attacks" })),
+    st.groups.map((g, i) => {
+      const lost = g.models.reduce((n, m) => n + (m.max - m.wounds), 0);
+      return el("div", { class: "ac-grp" }, el("b", {}, (i + 1) + "."), el("span", {}, g.label + (g.character ? " (character)" : "") + " ×" + g.models.length + " · W" + g.W),
+        el("span", { class: "ac-src" }, needText(g) + (lost ? " · " + lost + " lost" : "")),
+        A.setup.rules?.precision && g.character ? el("button", { class: "ac-sw" + (A.alloc.precision === g.id ? " on" : ""), title: "Precision: this character's group takes the attacks first",
+          onclick: () => { A.alloc.precision = A.alloc.precision === g.id ? null : g.id; draw(); } }) : null);
+    }));
+  // The save dice lowest first, each tagged with its group's number and whether it was saved.
+  const sortedRows = (st) => {
+    const num = Object.fromEntries(st.groups.map((g, i) => [g.id, i + 1]));
+    return [el("div", { class: "ac-bk" }, el("span", { class: "n" }, "Lowest first"),
+      el("div", { class: "dice" }, st.sorted.map((x) => el("span", { class: "ac-gd " + (x.group == null ? "spare" : x.saved ? "hit" : "miss"),
+        title: x.group == null ? "No models left" : (x.saved ? "Saved" : "Failed") + " · group " + num[x.group] }, dieEl("save", x.at), el("small", {}, x.group == null ? "–" : num[x.group] + (x.saved ? "✓" : "✗")))))),
+      st.dropped.length ? el("div", { class: "ac-bk drop" }, el("span", { class: "n" }, "Dropped " + st.dropped.length), el("div", { class: "dice" }, st.dropped.map((i) => dieEl("save", i)))) : null];
+  };
   const COUNT_OVER = { hit: "attacks", wound: "woundRolls", save: "saveRolls" };
   const stepParts = (c, key) => {
     const st = c.steps[key], has = Array.isArray(A[key]) && A[key].length > 0, ui = A.ui, out = [];
@@ -1936,6 +1972,7 @@ function openAttackCard(A) {
     else out.push(foldedLine(key));
     if (key === "hit" && st.char) out.push(el("div", { class: "ac-line" }, charSum(st.char), el("span", { class: "ac-src" }, "per model")));
     out.push(targetLine(c, key, st, after));
+    if (key === "save" && st.groups) out.push(groupList(st));
     const needAtk = key === "hit" && A.setup.attacksExpr && A.attacks == null && A.over.attacks == null;
     if (key === "hit" && A.setup.rules?.autoHit && needAtk) out.push(el("div", { class: "ac-line" }, "Attacks",
       el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")));
@@ -1947,7 +1984,7 @@ function openAttackCard(A) {
           : has ? el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
             st.short ? "Roll " + st.short + " more" : "Roll again") : null));
     }
-    out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? rowsFor(key, st) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
+    out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? (key === "save" && st.sorted ? sortedRows(st) : rowsFor(key, st)) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
     const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1], ns = c.steps[nk];
     const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
     const go = () => { ui.step = nk; ui.folded = true; ui.more = false; if (!auto && nk !== "damage" && ns.count && !(Array.isArray(A[nk]) && A[nk].length) && !(nk === "save" && ns.need >= 7)) attackRoll(A, nk); draw(); };
@@ -2615,8 +2652,15 @@ canvas.addEventListener("pointerup", () => { const u = selUnit(); if (u && !drag
 let picking = null; // { id, mids: Set } removing casualties, or { id, order: [mids], alloc } allocating an attack's damage
 const pickUnit = () => picking && units.find((v) => v.id === picking.id);
 // The units whose models the picker shows: the whole target unit when allocating damage, else the one unit.
-const pickUnits = () => { const u = pickUnit(); return !u ? [] : picking.alloc ? membersOf(u).filter((v) => E.isOnTable(v)) : [u]; };
-const pickKey = (v, m) => (picking?.alloc ? v.id + ":" + m.mid : m.mid);
+const pickUnits = () => { const u = pickUnit(); return !u ? [] : picking.alloc || picking.orderPick ? membersOf(u).filter((v) => E.isOnTable(v)) : [u]; };
+const pickKey = (v, m) => (picking?.alloc || picking?.orderPick ? v.id + ":" + m.mid : m.mid);
+// Choosing the allocation order (picking.orderPick): a tapped model puts its group next.
+const groupOfKey = (k) => picking?.orderPick?.groups.find((g) => g.models.some((m) => m.unit + ":" + m.mid === k))?.id;
+function startOrderPick(A, groups) {
+  const tv = units.find((x) => x.id === A.v.id) || A.v;
+  picking = { id: tv.id, mids: new Set(), order: [], orderPick: { A, groups } };
+  pickBar(); render();
+}
 // While allocating: the bodyguard takes damage before its characters, unless the attack can pick them out (precision).
 // A character may still be put later in the order when the damage outnumbers the bodyguard's living models: it takes
 // whatever is left once they fall (the engine skips it until then).
@@ -2635,6 +2679,15 @@ function startPick(u) {
 function endPick() { picking = null; document.getElementById("pickBar")?.remove(); render(); }
 function togglePick(mid) {
   if (!picking) return;
+  if (picking.orderPick) {
+    const P = picking, gs = P.orderPick.groups, gid = groupOfKey(mid);
+    if (!gid) return;
+    const k = P.order.indexOf(gid);
+    if (k >= 0) P.order.splice(k); // untapping a group takes it and those after it out
+    else if (E.canAppend(gs, P.order, gid)) P.order.push(gid);
+    else toast(E.orderProblem(gs, [...P.order, gid, ...E.autoOrder(gs.filter((g) => ![...P.order, gid].includes(g.id)))]) || "That group can't go next.");
+    pickBar(); render(); return;
+  }
   if (picking.alloc) { const k = picking.order.indexOf(mid); if (k >= 0) picking.order.splice(k, 1); else picking.order.push(mid); }
   else picking.mids.has(mid) ? picking.mids.delete(mid) : picking.mids.add(mid);
   pickBar(); render();
@@ -2647,6 +2700,19 @@ function pickBar() {
   const n = picking.mids.size;
   bar.classList.toggle("top", Number(u.y) > 30); // keep the unit's models in view
   const W = (m) => (E.maxWounds(u, m) ? " · " + (m.wounds ?? E.maxWounds(u, m)) + "/" + E.maxWounds(u, m) + "W" : "");
+  if (picking.orderPick) {
+    const P = picking, { A, groups } = P.orderPick, ms = pickUnits(), ordOf = (v, m) => P.order.indexOf(groupOfKey(pickKey(v, m)));
+    const finish = (order) => { A.alloc = { ...(A.alloc || {}), order, auto: !order }; endPick(); openAttackCard(A); };
+    return bar.replaceChildren(
+      el("div", { class: "head" }, el("b", {}, unitTitle(u)), el("span", { class: "muted" }, " · tap models in the order their groups take attacks (a group with a wounded model first, characters last)")),
+      el("div", { class: "list" }, ms.flatMap((v) => v.models.filter((m) => !m.slain).map((m) => {
+        const k = pickKey(v, m), o = ordOf(v, m);
+        return btn((o >= 0 ? (o + 1) + "▸ " : "") + (ms.length > 1 ? v.name + " " : "") + E.modelLabel(v, m), () => togglePick(k), { cls: o >= 0 ? "on" : "", disabled: o < 0 && !E.canAppend(groups, P.order, groupOfKey(k)) });
+      }))),
+      el("div", { class: "btns" }, btn("Auto", () => finish(null), { title: "A legal order that favours the target" }),
+        btn("◂ Attack", () => finish(P.order.length ? [...P.order, ...E.autoOrder(groups.filter((g) => !P.order.includes(g.id)))] : A.alloc?.auto === false ? A.alloc.order : null), { cls: "primary" }),
+        btn("Cancel", () => { endPick(); openAttackCard(A); })));
+  }
   if (picking.alloc) {
     const P = picking, { chunks, A } = P.alloc, ord = (k) => P.order.indexOf(k), ms = pickUnits();
     const Wv = (v, m) => (E.maxWounds(v, m) ? " · " + (m.wounds ?? E.maxWounds(v, m)) + "/" + E.maxWounds(v, m) + "W" : "");
@@ -2694,7 +2760,7 @@ function drawPickOf(u) {
   u.models.forEach((m, i) => {
     const poly = polys[i], c = poly.reduce((a, q) => [a[0] + q[0] / poly.length, a[1] + q[1] / poly.length], [0, 0]);
     const r = Math.max(0.35, Math.min(...poly.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])))) * Sx;
-    const ord = picking.alloc ? picking.order.indexOf(pickKey(u, m)) : -1;
+    const ord = picking.alloc ? picking.order.indexOf(pickKey(u, m)) : picking.orderPick ? picking.order.indexOf(groupOfKey(pickKey(u, m))) : -1;
     if (ord >= 0) { ctx.strokeStyle = "#ffd45c"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c[0] * Sx, c[1] * Sx, r + 3, 0, Math.PI * 2); ctx.stroke(); ctx.font = "bold 12px system-ui"; ctx.fillStyle = "#ffd45c"; ctx.fillText((ord + 1) + "▸", c[0] * Sx + r, c[1] * Sx - r); }
     if (picking.mids?.has(m.mid)) {
       ctx.strokeStyle = "#ff4d4d"; ctx.lineWidth = 3;

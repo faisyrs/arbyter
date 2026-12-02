@@ -287,3 +287,17 @@ test("without groups the save step is unchanged", () => {
   const s = E.attackSteps(base({ over: { attacks: 2, woundRolls: 2, saveRolls: 2 }, dice: { save: [1, 6] } }));
   assert.deepEqual([s.save.need, s.save.decided.n, s.save.resolution, s.damage.hits], [4, 1, undefined, undefined]);
 });
+
+test("each group's save target is known before the dice are rolled, and each sorted die keeps its place in the roll", () => {
+  const before = E.attackSteps(base({ weapon: { A: 5, S: 4, AP: -1, D: 1, instances: 1 }, target: { T: 3, Sv: 2, invuln: 4 }, alloc: alloc05(), over: { attacks: 5, woundRolls: 5, saveRolls: 5 } }));
+  assert.deepEqual(before.save.groups.map((g) => g.need), [3, 4, 3]);
+  const after = E.attackSteps(grouped());
+  assert.deepEqual(after.save.sorted.map((x) => [x.at, x.die]), [[2, 1], [4, 1], [1, 3], [3, 4], [0, 6]]);
+});
+
+test("the card passes the target's groups to the engine and has an order picker", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /alloc: allocFor\(A\)/);
+  assert.match(src, /picking\.orderPick/);
+  assert.equal(E.allocationGroups([{ id: 1, name: "X", models: [{ mid: 1 }] }], () => null), null); // no datasheet: one save target, as before
+});
