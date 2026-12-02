@@ -33,9 +33,10 @@ Given an order and the dice, nothing is left to choose, so the engine can do ste
 - **Groups on the Save step.** The Save step lists the target's groups in allocation order. Each row shows the
   group's name and model count, its W, its save target against this weapon (for example "Sv 3+, AP -1 → 4+" and
   "InSv 5+"), and how many wounds it has lost.
-- **Order, with Auto.** The order starts as Auto. Auto is a legal order that favours the defender: a wounded
-  non-CHARACTER group first, then the other non-CHARACTER groups from best save to worst, then the CHARACTER groups,
-  wounded first. "Change order" opens the standard model picker on the board. Tapping a model puts its group next.
+- **Order, with Auto.** The order starts as Auto. Auto is a legal order the way players usually soak attacks:
+  a wounded non-CHARACTER group first, then the other non-CHARACTER groups unit by unit (the bodyguard's first, a
+  unit's biggest group first, so a bodyguard with no save still screens a better-saved model), then the CHARACTER
+  groups, wounded first. Save modifiers change armour saves only; an invulnerable save is never modified. "Change order" opens the standard model picker on the board. Tapping a model puts its group next.
   The picker refuses an order that breaks a constraint, and its Auto button restores the Auto order. "◂ Attack"
   returns to the card.
 - **One roll, resolved lowest first.** "Roll N saves" rolls one die per wounding attack. The dice are then shown

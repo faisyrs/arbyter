@@ -30,12 +30,13 @@ test("a target without Sv on a profile has no groups", () => {
   assert.equal(E.allocationGroups([guard([model(1, "Trooper", 1)])], () => null), null);
 });
 
-test("Auto puts a wounded non-character group first, then the others from best save, then characters, wounded first", () => {
+const ms = (unit, n) => Array.from({ length: n }, (_, i) => ({ unit, mid: i + 1 }));
+test("Auto puts wounded non-character groups first, then the bodyguard's groups (biggest first), then attached units', then characters, wounded first", () => {
   const gs = [
-    { id: "a", character: false, Sv: 4, invuln: null, wounded: false }, { id: "b", character: false, Sv: 3, invuln: 5, wounded: false },
-    { id: "c", character: true, Sv: 2, invuln: null, wounded: false }, { id: "d", character: false, Sv: 5, invuln: null, wounded: true },
-    { id: "e", character: true, Sv: 3, invuln: null, wounded: true }];
-  assert.deepEqual(E.autoOrder(gs), ["d", "b", "a", "e", "c"]);
+    { id: "a", character: false, Sv: 3, wounded: false, models: ms("guard", 2) }, { id: "b", character: false, Sv: 7, wounded: false, models: ms("guard", 5) },
+    { id: "c", character: true, Sv: 2, wounded: false, models: ms("boss", 1) }, { id: "h", character: false, Sv: 4, wounded: false, models: ms("herder", 1) },
+    { id: "e", character: true, Sv: 3, wounded: true, models: ms("boss2", 1) }, { id: "w", character: false, Sv: 4, wounded: true, models: ms("herder", 1) }];
+  assert.deepEqual(E.autoOrder(gs), ["w", "b", "a", "h", "e", "c"]);
 });
 
 test("the order check names the first broken constraint", () => {
@@ -78,9 +79,9 @@ test("a 1 always fails", () => {
   assert.equal(r.rows[0].saved, false);
 });
 
-test("a typed save target applies to every group", () => {
-  const r = E.resolveSaves({ ...base05(), saves: [5, 5], set: 6 });
-  assert.deepEqual(r.rows.map((x) => x.saved), [false, false]);
+test("a typed save target sets every group's armour save; an invulnerable save still counts", () => {
+  const r = E.resolveSaves({ ...base05(), saves: [5, 3], set: 6 });
+  assert.deepEqual(r.rows.map((x) => [x.die, x.saved]), [[3, false], [5, true]]);
 });
 
 test("each failed save's damage goes to one model; the excess is lost", () => {
@@ -135,7 +136,7 @@ test("ignore-wounds dice are asked for all at once", () => {
   assert.equal(r.pending.ignore, 10);
 });
 
-test("the player's one-harder or one-easier reaches the invulnerable save too", () => {
-  const at = (adj, die) => E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 3, 4)], order: ["A"], saves: [die], pen: 3, adj }).rows[0].saved;
-  assert.deepEqual([at(1, 4), at(1, 5), at(-1, 3)], [false, true, true]);
+test("an invulnerable save is never modified: one harder, one easier and save bonuses change only the armour save", () => {
+  const at = (adj, die, saveMod = 0) => E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 3, 4)], order: ["A"], saves: [die], pen: 3, adj, saveMod }).rows[0].saved;
+  assert.deepEqual([at(1, 4), at(-1, 3), at(0, 3, 2)], [true, false, false]);
 });

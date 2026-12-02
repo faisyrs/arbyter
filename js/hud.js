@@ -1900,7 +1900,7 @@ function openAttackCard(A) {
   const targetLine = (c, key, st, after) => {
     const base = key === "hit" ? "BS " + (A.hitOn ?? "?") + "+"
       : key === "wound" ? [st.char ? charSum(st.char) : "S " + (A.w.S ?? "?"), " v ", st.charT ? charSum(st.charT) : "T " + (A.setup.T ?? "?")]
-      : st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number apply to all
+      : st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number change every group's armour save
       : st.invuln ? "InSv " + A.setup.invuln + "+ (ignores AP)"
       : st.char ? ["Sv " + (A.setup.Sv == null ? "–" : A.setup.Sv + "+") + " ", charSum(st.char)] : "Sv " + (A.saveOn >= 7 ? "–" : A.saveOn + "+");
     const setKey = key, critKey = key === "hit" ? "critHit" : "critWound";
@@ -1910,7 +1910,8 @@ function openAttackCard(A) {
       after ? null : st.parts.map((p) => el("span", { title: p.label }, (p.delta > 0 ? "+" : "−") + Math.abs(p.delta))),
       "=", typed(need, "", "Tap to type the number", (v) => { if (v == null) delete A.set[setKey]; else A.set[setKey] = v; }),
       st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : st.capped ? el("span", { class: "ac-src" }, "(max ±1)") : null,
-      btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: "One easier" }), btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: "One harder" }),
+      btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: key === "save" ? "One easier armour save (an invulnerable save is never modified)" : "One easier" }),
+      btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: key === "save" ? "One harder armour save (an invulnerable save is never modified)" : "One harder" }),
       st.critOn != null ? ["crit on", typed(st.critOn, "crit", "Tap to type the crit number", (v) => { if (v == null) delete A.set[critKey]; else A.set[critKey] = v; })] : null,
       after ? el("span", { style: "margin-left:auto;display:flex;gap:4px" }, st.rerollAllowed ? rerollBtn(A, key, draw) : btn("No re-rolls", null, { disabled: true, title: "Re-rolls are not allowed here (snap shooting)" }), btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" })) : null);
   };

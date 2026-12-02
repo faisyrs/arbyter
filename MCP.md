@@ -119,11 +119,12 @@ one entry per row the engine can apply, each `applies: "if the D6 roll gives 1-2
 ## Saves and allocation
 When the target's members all have a datasheet with Sv, the card resolves saves by core rules 05.03 and 05.04
 (paraphrased). `E.allocationGroups` splits the unit into groups: one per CHARACTER model, and one for all other models
-sharing W, Sv and InSv. The order starts as `E.autoOrder` (wounded non-character groups first, then the others from best
-save, then characters, wounded first); the player can change it in the model picker, which offers only groups that keep
+sharing W, Sv and InSv. The order starts as `E.autoOrder` (wounded non-character groups first, then the other non-character
+groups unit by unit, the bodyguard's first and a unit's biggest group first, then characters, wounded first); the player can change it in the model picker, which offers only groups that keep
 it legal (`E.canAppend`, `E.orderProblem`). `E.resolveSaves` takes the save dice lowest first, each against the current
 group (the first with a model left, or the precision group): saved when it isn't a 1 and, modified by AP, reaches Sv, or
-unmodified reaches InSv. A failed save's Damage goes to one model of that group, a wounded one first, and the excess is
+unmodified reaches InSv. Save modifiers and the player's one easier / harder change the armour save only; an
+invulnerable save is never modified. A failed save's Damage goes to one model of that group, a wounded one first, and the excess is
 lost; critical-wound mortal wounds follow, one model each. Damage and ignore-wounds dice are used in order, and the card
 asks for more only when they run out. The result is applied with the `attack` action's `hits` (`[{unit, mid, damage}]`),
 logged as `allocation`, with each save die's group in `saveGroups`. A target without that data keeps one save target and

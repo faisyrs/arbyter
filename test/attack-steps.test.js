@@ -327,3 +327,10 @@ test("for the log, a grouped attack reports the damage each model lost and only 
   const s = E.attackSteps(grouped({ D: "D3", damage: [3, 2, 1, 3, 3] }));
   assert.deepEqual(s.damage.logged, { damage: [1, 1, 1], mortal: 0, dmgDice: [3, 2, 1], ignoreDice: [] });
 });
+
+test("without groups, modifiers change the armour save but never the invulnerable save", () => {
+  const s = E.attackSteps(base({ weapon: { A: 2, S: 4, AP: -3, D: 1, instances: 1 }, target: { T: 4, Sv: 3, invuln: 4 }, adj: { save: 1 } })).save;
+  assert.equal(s.need, 4);
+  const easier = E.attackSteps(base({ weapon: { A: 2, S: 4, AP: -1, D: 1, instances: 1 }, target: { T: 4, Sv: 3, invuln: 4 }, adj: { save: -1 } })).save;
+  assert.equal(easier.need, 3); // armour 4+ made one easier beats the 4++
+});

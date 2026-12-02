@@ -33,12 +33,15 @@ export function allocationGroups(members, sheetOf) {
   return groups.map(({ units, ...g }) => ({ ...g, label: units.join(" + ") }));
 }
 
-const best = (g) => Math.min(g.Sv ?? 7, g.invuln ?? 7);
-/** The Auto order (group ids): wounded non-character groups, the other non-character groups from best save to worst,
- * then character groups, wounded first. Ties keep the groups' order. */
+/** The Auto order (group ids), the way players usually soak attacks: wounded non-character groups (the rules put them
+ * first), then the other non-character groups unit by unit, the bodyguard's first and the biggest group of a unit
+ * first, so a bodyguard with no save still screens a better-saved attached model; then character groups, wounded
+ * first. Groups come in member order (bodyguard first), which sets the unit order. Ties keep the groups' order. */
 export function autoOrder(groups) {
   const rank = (g) => (g.character ? 2 : 0) + (g.wounded ? 0 : 1);
-  return groups.map((g, i) => [g, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || (a.character ? 0 : best(a) - best(b)) || i - j).map(([g]) => g.id);
+  const unitOf = (g) => String(g.models?.[0]?.unit), units = [...new Set(groups.map(unitOf))];
+  return groups.map((g, i) => [g, i]).sort(([a, i], [b, j]) => rank(a) - rank(b)
+    || (a.character ? 0 : units.indexOf(unitOf(a)) - units.indexOf(unitOf(b)) || (b.models?.length || 0) - (a.models?.length || 0)) || i - j).map(([g]) => g.id);
 }
 
 /** The first constraint an allocation order breaks, in words, or null when it is legal. */
@@ -74,8 +77,9 @@ export function resolveSaves(r) {
   const alive = (g) => g.models.some((m) => m.wounds > 0);
   const current = () => { const p = r.precision && groups.find((g) => g.id === r.precision); return p && alive(p) ? p : order.find(alive) || null; };
   const needOf = (g) => (r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0));
-  // The player's own one-harder / one-easier (adj) moves the invulnerable save too; AP and rules' save modifiers don't.
-  const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || (r.set == null && g.invuln != null && die >= g.invuln + (r.adj || 0)));
+  // An invulnerable save is never modified: AP, save bonuses, the player's one easier / harder and a typed number all
+  // change the armour save only.
+  const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || (g.invuln != null && die >= g.invuln));
   const fixed = diceFixed(r.damage), dmgQ = r.damageDice || [], igQ = r.ignoreDice || [];
   let usedDamage = 0, usedIgnore = 0, pending = null, stalled = null, stuckPoints = 0;
   const rows = [], mortal = [], hits = [], slain = [];

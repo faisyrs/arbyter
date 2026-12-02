@@ -138,16 +138,19 @@ export function attackSteps(a = {}) {
   const save = { count: wound.toRoll.n, need: null, fixed: set.save != null, parts: sMods.map((p) => ({ ...p, capped: false })), capped: false, critOn: null, rerollAllowed: true, rolled: false, extra: 0, critRules: [] };
   save.char = chr.AP ?? null;
   // AP worsens the armour save only; an invulnerable save ignores it.
+  // Save modifiers (rules' bonuses, the player's one easier / harder) change the armour save; an invulnerable save is
+  // never modified.
+  const sMod = (adj.save ?? 0) - (Number(eff.save) || 0);
   let saveOn = a.saveOn;
   if (w && tg.Sv != null) {
     const pen = penOf(w.AP) == null ? 0 : modifyCharacteristic(penOf(w.AP), chars.AP, lim.AP), sv = numOf(tg.Sv), inv = numOf(tg.invuln);
-    const armour = sv == null || sv >= 7 ? 7 : Math.min(7, sv + pen);
+    const armour = sv == null || sv >= 7 ? 7 : Math.min(7, sv + pen), armourNeed = sv == null || sv >= 7 ? 7 : clamp(2, 7, sv + pen + sMod);
     saveOn = Math.min(armour, inv ?? 7);
-    save.invuln = inv != null && inv < armour; // the invulnerable save set the number
-  }
+    save.invuln = inv != null && inv < armourNeed; // the invulnerable save set the number
+    save.need = set.save ?? Math.min(armourNeed, inv ?? 7);
+  } else save.need = set.save ?? clamp(2, 7, (saveOn ?? 7) + sMod);
   save.invuln ??= false;
   save.base = saveOn ?? 7;
-  save.need = set.save ?? clamp(2, 7, (saveOn ?? 7) - (Number(eff.save) || 0) + (adj.save ?? 0));
   const ks = keep(dice.save, save.count, drop.save);
   Object.assign(save, blank(ks));
   let failed = 0;
@@ -163,7 +166,7 @@ export function attackSteps(a = {}) {
     save.groups = probe.order.map((id) => al.groups.find((g) => g.id === id)).map((g) => ({ ...g, need: probe.needs[g.id] }));
     // The step's number is the best target any group has, so a group that can save (a character's invulnerable
     // save behind a bodyguard with none) still gets its dice; each die is then judged against its own group.
-    save.need = Math.min(...save.groups.map((g) => Math.min(g.need, g.invuln == null || set.save != null ? 7 : g.invuln + (adj.save ?? 0))));
+    save.need = Math.min(...save.groups.map((g) => Math.min(g.need, g.invuln ?? 7)));
   }
   if (res) {
     save.resolution = res;
