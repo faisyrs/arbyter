@@ -145,7 +145,32 @@
 - [ ] **Step 4:** `npm test` → all pass.
 - [ ] **Step 5:** Commit "A unit that has shot reopens its card on a double tap, and a fired weapon reopens its attack, read-only, with its dice and results".
 
-### Task 7: Browser check and release
+### Task 7: Invalid targets are allowed, with a warning
+
+A weapon dropped on a target it can't reach (out of range, not seen, not engaged), on a character area without
+Precision, or while the same model has another profile of that weapon placed, is placed anyway: the rules data or the
+positions may be wrong, or the player may be copying a real game. The label turns orange and a toast says why.
+
+**Files:**
+- Modify: `js/engine/firing.js` (`fireQuery` counts every placed label; new `labelWarnings`; `labelGroups` option `warn`), `js/engine/datasheets.js` (export `profileBase`), `js/engine.js` (export `labelWarnings`), `test/fixtures/engine-exports.json`, `js/card/weapons.js` (`drop`, `kindsOn`, footer check, label class)
+- Test: `test/firing.test.js`, `test/weapons-tab.test.js`
+
+**Interfaces:**
+- `labelWarnings(labels, placed, precise = {}, precisionOf = () => true): Record<labelId, string>`: for each placed label, the first that applies of: its reach reason (`reach[t].reason`), `"no Precision"` (in a character area without it), `"other profile used"` (the same model, `unit.id` and `mid`, has a label of a different profile with the same `profileBase` placed on any target).
+- `labelGroups(..., { warn })`: a label in `warn` groups apart from unwarned ones (key gets `"!"`); groups carry `warn: string | null` (the reason when every member shares it, else `"<n> of <m>: <reason>"`).
+- `fireQuery` no longer drops labels whose reach is not ok; they count as shots with no half range and no cover.
+
+- [ ] **Step 1: Tests:**
+  - `firing.test.js` "an unreachable placement still fires": in the existing fireQuery test's setup, a label placed on a target its `reach` marks not ok counts in `shots` (update the comment "Refused placements don't count" in `firing.js`).
+  - "warnings name why a placement breaks the rules": labels `a` (reach to 5 not ok, reason "out of range (14\" of 12\")"), `b1` "Gun - short" and `b2` "Gun - long" on the same model, both placed → `labelWarnings` gives `{ a: "out of range (14\" of 12\")", b1: "other profile used", b2: "other profile used" }`; with only `b1` placed, `b1` has no warning; a label in a character area (`precise`) with `precisionOf` false → `"no Precision"`.
+  - "warned labels group apart": `labelGroups` with `warn: { r1: "out of range" }` over r1..r3 on one target → two groups, the warned one with `warn: "out of range"`.
+  - `weapons-tab.test.js`: `drop` has no `refused.push` and always sets `W.placed[l.id]`; it toasts `"Invalid target: "`; labels with a warning get class `warn` (`#attackCard .wl.warn{` in the stylesheet, orange); `kindsOn` has no `reach[t.id]?.ok` filter.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. `drop` places every label, then computes warnings for the moved ones and toasts once: `"Invalid target: out of range"` for one label, `"<k> of <n> Flamer: invalid target: out of range"` for part of a group (reasons shortened as now when several). The Targets tab passes `warn` to `labelGroups`; the Attack tab combines regardless and marks the group orange when any member is warned, with the reasons in its title.
+- [ ] **Step 4:** `npm test` → all pass.
+- [ ] **Step 5:** Commit "A weapon can be put on any target: one out of range, unseen, or using a second profile of the same weapon turns orange with a warning instead of being refused".
+
+### Task 8: Browser check and release
 
 - [ ] Browser check by the recipe (debug copy, fresh port, `window.battlefieldHud.wt`): drag Rifle ×3 onto Scouts and split one onto Tank; Attack tab shows one Rifle per target with the combine animation; tap fires straight to Hit; roll, undo (dice back to d6), roll, go to Attack tab and back (undo still available); all misses → Wound says "No hits, so no wound rolls."; apply; ✓ tap opens read-only; double tap path via `reopenWeapons`. No page errors.
 - [ ] `npm test`; fast-forward main; push `main` and `main:release`; if `dist/` changed, pin and deploy the MCP function by the release recipe.

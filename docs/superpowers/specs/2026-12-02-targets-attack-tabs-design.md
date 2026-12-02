@@ -24,6 +24,12 @@ The strip becomes `Targets | Attack | Hit | Wound | Save | Damage`.
 - From Hit to Damage, the Targets and Attack tabs are live: going back keeps the attack unapplied and pending, as now,
   so it reopens where it was.
 
+### Invalid targets are allowed, with a warning
+A weapon can be dropped on any target. When the engine thinks the placement breaks the rules (out of range, not
+seen, not engaged, a character area without Precision, or a second profile of the same weapon on one model, since a
+model uses one profile at a time), the label turns orange and a toast says "Invalid target: out of range" (or the
+other reason). It still fires: the rules data or the positions may be wrong, or the player may be copying a real game.
+
 ### Reopening what has been fired
 - **A unit that has shot this phase**: double-tapping it opens its card on the Attack tab, with its placements and
   fired (✓) groups as they were. The card is kept per unit for the phase (today only the last unit's is kept).
