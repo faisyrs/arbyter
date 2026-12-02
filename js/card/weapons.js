@@ -1,0 +1,207 @@
+// The attack card's Weapons tab: every weapon of the attacking unit as a label per model, dragged from "No target" onto
+// the targets it fires at, then fired target by target. Each attack opened from here returns here (attackBack), with
+// the labels it fired ticked.
+import * as E from "../engine.js";
+import { el, btn, toast } from "../ui/dom.js";
+import { units, gs, sheetFor, membersOf, groupOf, terrain, openShootCard, openFightCard, finishUnit } from "../ui/bridge.js";
+import { newAttack, openAttackCard, attackCalc, attackRoll } from "./card.js";
+
+document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+#attackCard .wa{border:1px dashed #9fb6c366;border-radius:10px;padding:6px;min-height:40px}#attackCard .wa.tgt{border-style:solid;border-color:#ffd45c88}#attackCard .wa.chr{margin:6px 0 0 14px;border-color:#ff9f6b88}
+#attackCard .wa.over{background:#226c8955;border-color:#9fd3ff}#attackCard .wa-h{display:flex;align-items:center;gap:6px;font:700 12px system-ui;color:#8fb0c2;margin-bottom:4px}#attackCard .wa-h b{flex:1;color:#e8f1f6;font-size:14px}
+#attackCard .wa.tgt>.wa-h b{color:#ffd45c}#attackCard .wls{display:flex;flex-wrap:wrap;gap:5px}#attackCard .wa-pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#attackCard .wl{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;font:600 13px system-ui;white-space:nowrap}
+#attackCard .wl b{color:#ffd45c;margin-left:4px}#attackCard .wl.lift{outline:2px solid #ffd45c}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
+#attackCard .wt-foot{display:flex;gap:6px;align-items:center}#attackCard .wt-foot .ac-next{flex:1}#attackCard .wt-link{background:none;border:none;color:#9fd3ff;text-decoration:underline;font-size:12px;padding:0 4px}
+.wghost{position:fixed;z-index:50;pointer-events:none;transform:translate(-50%,-120%);padding:4px 8px;border-radius:7px;background:#ffd45c;color:#111;font:700 13px system-ui;box-shadow:0 4px 14px #000a}`));
+
+let current = null; // the Weapons tab last opened: reopening it for the same unit in the same phase keeps its placements and ticks
+const turnKey = () => { const t = gs().turn || {}; return [t.round, t.active, t.phase].join("|"); };
+const liveUnit = (u) => units().find((x) => x.id === u.id) || u;
+const kindOf = (l) => l.unit.id + "|" + l.weapon;
+
+/** Open the Weapons tab for a unit and its targets (melee: the enemies it is engaged with). The labels are worked out
+    again on every open (the table may have changed); placements and ticks carry over for the same unit and phase. */
+export function weaponsFor(attacker, targets, melee = false) {
+  const labels = E.weaponLabels({ group: groupOf(attacker), targets, melee, ctx: terrain(), sheetOf: sheetFor });
+  const same = current && current.attacker.id === attacker.id && current.melee === melee && current.turn === turnKey();
+  const W = same ? current : { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), rolled: {} };
+  const ids = new Set(targets.map((t) => String(t.id))), have = new Set(labels.map((l) => l.id));
+  for (const id of Object.keys(W.placed)) if (!have.has(id) || (W.placed[id] != null && !ids.has(String(W.placed[id])))) { delete W.placed[id]; delete W.precise[id]; }
+  Object.assign(W, { attacker, targets, labels, shooting: false, pick: null, profiles: new Map() });
+  current = W;
+  return weaponsTab(W);
+}
+
+// The weapon's profile, as the label's unit carries it.
+function profileOf(W, l) {
+  const k = kindOf(l);
+  if (!W.profiles.has(k)) W.profiles.set(k, E.equippedProfiles(sheetFor(l.unit), l.unit, W.melee ? "melee" : "ranged").find((w) => w.name === l.weapon) || null);
+  return W.profiles.get(k);
+}
+const hasPrecision = (W, l) => !!E.weaponRules(profileOf(W, l) || {}, []).precision;
+// A target's character models, each its own area, when one of the weapons can pick them out (Precision).
+function characterAreas(W, t) {
+  if (!W.labels.some((l) => hasPrecision(W, l))) return [];
+  const ms = membersOf(t).filter((v) => E.isOnTable(v));
+  return (E.allocationGroups(ms.length ? ms : [t], sheetFor) || []).filter((g) => g.character);
+}
+const placedOn = (W, l, tid) => W.placed[l.id] != null && String(W.placed[l.id]) === String(tid);
+// What fires at a target: its labels not yet fired, grouped by the unit carrying the weapon, the weapon, and the
+// character it picks out (Precision); each group is one attack.
+function kindsOn(W, t) {
+  const out = new Map();
+  for (const l of W.labels) {
+    if (W.done.has(l.id) || !placedOn(W, l, t.id) || !l.reach[t.id]?.ok) continue;
+    const key = kindOf(l) + "|" + (W.precise[l.id] || "");
+    if (!out.has(key)) out.set(key, { key, unit: l.unit, weapon: l.weapon, precision: W.precise[l.id] || null, labels: [] });
+    out.get(key).labels.push(l);
+  }
+  return [...out.values()];
+}
+
+/** Fire one kind at a target: the attack from the engine's count of its labels, any dice for the number of attacks
+    rolled once per label, then "N attacks ▸" opens it on the Hit tab. */
+function fire(W, t, kind) {
+  const w = profileOf(W, kind.labels[0]);
+  if (!w) return toast("No profile for " + kind.weapon + " on the datasheet.");
+  const q = E.fireQuery(kind.labels, W.placed, t.id, kind.weapon);
+  const A = newAttack(W.attacker, liveUnit(kind.unit), w, t, q, W.melee ? { melee: true } : {});
+  A.from = W;
+  A.fired = kind.labels.map((l) => l.id);
+  if (kind.precision) A.alloc = { order: null, auto: true, precision: kind.precision };
+  if (A.setup.attacksExpr) {
+    attackRoll(A, "attacks");
+    A.fresh = null;
+    kind.labels.forEach((l, i) => (W.rolled[l.id] = A.atkTotals[i]));
+  }
+  W.pick = { target: t.id, kind: kind.key, A };
+  W.draw();
+}
+
+/** Back from an attack: an applied attack ticks the labels it fired; labels on a target with no model left go back to
+    No target. */
+export function backToWeapons(A) {
+  const W = A.from;
+  if (A.applied) { for (const id of A.fired || []) W.done.add(id); W.pick = null; }
+  const live = W.targets.map((t) => { const v = liveUnit(t); return { ...v, models: (v.models || []).filter((m) => !m.slain) }; });
+  W.placed = E.unplaceDestroyed(W.placed, W.labels, live);
+  for (const id of Object.keys(W.precise)) if (W.placed[id] == null) delete W.precise[id];
+  if (W.pick && (!W.pick.A || W.placed[W.pick.A.fired?.[0]] == null)) W.pick = null;
+  return weaponsTab(W);
+}
+
+export function weaponsTab(W) {
+  document.querySelector("dialog.hud")?.close();
+  document.getElementById("attackCard")?.remove();
+  const box = el("div", { id: "attackCard" });
+  document.getElementById("boardArea")?.append(box);
+  const verb = W.melee ? "Fight" : "Shoot";
+  const close = () => box.remove();
+  const draw = () => {
+    W.targets = W.targets.map(liveUnit);
+    const order = new Map(); W.labels.forEach((l) => order.has(kindOf(l)) || order.set(kindOf(l), order.size));
+    const sorted = [...W.labels].sort((a, b) => order.get(kindOf(a)) - order.get(kindOf(b)));
+    const label = (l) => {
+      const done = W.done.has(l.id), a = String(l.attacks).replace(/D/g, "d"), r = W.rolled[l.id];
+      const n = el("span", { class: "wl" + (done ? " done" : ""), "data-id": l.id, title: l.unit.name + " · model " + l.mid + (done ? " · fired" : "") }, (done ? "✓ " : "") + l.weapon, el("b", {}, r != null ? a + "=" + r : a));
+      if (!done) n.addEventListener("pointerdown", (e) => dragLabel(W, e, l));
+      return n;
+    };
+    const area = (title, attrs, ls, extra = []) => el("div", attrs, el("div", { class: "wa-h" }, title, ...extra), el("div", { class: "wls" }, ls.map(label)));
+    const none = area(el("b", {}, "No target"), { class: "wa", "data-area": "none" }, sorted.filter((l) => W.placed[l.id] == null));
+    const tAreas = W.targets.map((t) => {
+      const chars = characterAreas(W, t), gids = new Set(chars.map((g) => g.id));
+      for (const l of W.labels) if (W.precise[l.id] && placedOn(W, l, t.id) && !gids.has(W.precise[l.id])) delete W.precise[l.id];
+      const here = sorted.filter((l) => placedOn(W, l, t.id));
+      const kinds = kindsOn(W, t), pick = W.pick?.target === t.id ? W.pick : null;
+      const shootBtn = W.shooting && kinds.length ? btn(verb, () => { W.pick = { target: t.id }; if (kinds.length === 1) fire(W, t, kinds[0]); else draw(); }, { cls: "primary" }) : null;
+      const node = area(el("b", {}, t.name), { class: "wa tgt", "data-area": t.id }, here.filter((l) => !W.precise[l.id]), [shootBtn]);
+      for (const g of chars) node.append(area(el("b", {}, "🎯 " + g.label), { class: "wa chr", "data-area": t.id, "data-char": g.id, title: "Precision: attacks dropped here pick out this character" }, here.filter((l) => W.precise[l.id] === g.id)));
+      if (pick) {
+        const row = el("div", { class: "wa-pick" });
+        if (pick.A) {
+          const c = attackCalc(pick.A), dice = pick.A.atkTotals?.length ? " (" + pick.A.atkTotals.join(" + ") + ")" : "";
+          row.append(el("span", {}, pick.A.w.name + dice), el("button", { class: "ac-next", onclick: () => openAttackCard(pick.A) }, c.nAtk + " attacks ▸"));
+        } else {
+          const name = (k) => k.weapon + " ×" + k.labels.length + (k.precision ? " → " + (chars.find((g) => g.id === k.precision)?.label || "character") : "") + (new Set(kinds.map((x) => x.unit.id)).size > 1 ? " (" + k.unit.name + ")" : "");
+          row.append(el("span", { class: "muted" }, "Which weapon?"), ...kinds.map((k) => btn(name(k), () => fire(W, t, k))));
+        }
+        node.append(row);
+      }
+      return node;
+    });
+    const placed = W.labels.some((l) => !W.done.has(l.id) && W.targets.some((t) => placedOn(W, l, t.id) && l.reach[t.id]?.ok));
+    const fired = W.done.size > 0;
+    const head = el("div", { class: "ac-head" },
+      el("div", { class: "ac-title" }, el("small", {}, W.melee ? "Fight" : "Shooting"), el("span", { class: "wpn" }, W.attacker.name)),
+      el("button", { class: "wt-link", title: "The unit's stratagems, abilities and detachment rules", onclick: () => (W.melee ? openFightCard : openShootCard)(W.attacker, { rulesOnly: true }) }, "Rules & stratagems"),
+      el("button", { class: "ac-x", title: "Close", onclick: close }, "✕"));
+    const strip = el("div", { class: "ac-steps" }, el("button", { class: "cur" }, "Weapons"), ["Hit", "Wound", "Save", "Damage"].map((k) => el("button", { disabled: true }, k)));
+    const zone = el("div", { class: "wt-zone" }, none, ...tAreas,
+      !W.labels.length ? el("p", { class: "muted" }, "No " + (W.melee ? "melee" : "ranged") + " weapons (link a datasheet or import the army list).") : null,
+      !W.targets.length ? el("p", { class: "muted" }, "No targets.") : null);
+    const hint = el("span", { class: "muted", style: "font-size:12px" }, W.shooting ? "Pick a target's " + verb + " button." : "Drag weapons onto targets; hold a label to move all of that weapon.");
+    const foot = el("div", { class: "wt-foot" },
+      W.shooting ? btn("◂ Move weapons", () => { W.shooting = false; W.pick = null; draw(); }) : el("button", { class: "ac-next", disabled: !placed, onclick: () => { W.shooting = true; draw(); } }, verb),
+      !placed && fired ? btn("Done ✓", () => { close(); finishUnit(W.attacker, W.melee); }, { cls: "primary", title: "Every placed weapon has fired" }) : null);
+    box.replaceChildren(head, strip, zone, hint, foot);
+  };
+  W.draw = draw;
+  draw();
+  return box;
+}
+
+/* ---------- dragging a label (or, after a long press, every label of that weapon) to another area ---------- */
+function dragLabel(W, e, l) {
+  if (!e.isPrimary) return;
+  e.preventDefault();
+  const x0 = e.clientX, y0 = e.clientY, card = document.getElementById("attackCard");
+  let moving = null, all = false, ghost = null, over = null;
+  const lift = (on) => card?.querySelectorAll(".wl").forEach((n) => { const x = W.labels.find((y) => y.id === n.dataset.id); n.classList.toggle("lift", on && !!x && kindOf(x) === kindOf(l) && !W.done.has(x.id)); });
+  const timer = setTimeout(() => { all = true; navigator.vibrate?.(25); lift(true); }, 450);
+  const areaAt = (ev) => document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#attackCard [data-area]") || null;
+  const move = (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    if (!moving && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+    clearTimeout(timer);
+    if (!moving) {
+      moving = all ? W.labels.filter((x) => kindOf(x) === kindOf(l) && !W.done.has(x.id)) : [l];
+      ghost = el("div", { class: "wghost" }, l.weapon + (moving.length > 1 ? " ×" + moving.length : ""));
+      document.body.append(ghost);
+    }
+    ghost.style.left = ev.clientX + "px"; ghost.style.top = ev.clientY + "px";
+    const a = areaAt(ev);
+    if (a !== over) { over?.classList.remove("over"); a?.classList.add("over"); over = a; }
+  };
+  const up = (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    clearTimeout(timer);
+    for (const [t, f] of handlers) window.removeEventListener(t, f);
+    ghost?.remove(); over?.classList.remove("over"); lift(false);
+    if (moving && ev.type === "pointerup") drop(W, moving, areaAt(ev));
+  };
+  const handlers = [["pointermove", move], ["pointerup", up], ["pointercancel", up]];
+  for (const [t, f] of handlers) window.addEventListener(t, f);
+}
+
+/** Drop labels on an area: No target always takes them; a target only those that can reach it (in range and seen, or
+    engaged), and a character's area only those with Precision. Refused labels stay where they were, with the reason. */
+function drop(W, moving, a) {
+  if (!a) return;
+  const tid = a.dataset.area, gid = a.dataset.char || null, refused = [];
+  for (const l of moving) {
+    if (tid === "none") { W.placed[l.id] = null; delete W.precise[l.id]; delete W.rolled[l.id]; continue; }
+    const t = W.targets.find((x) => String(x.id) === tid), r = t && l.reach[t.id];
+    if (!r?.ok) { refused.push(r?.reason || "can't reach that target"); continue; }
+    if (gid && !hasPrecision(W, l)) { refused.push("no Precision: it can't pick out a character"); continue; }
+    W.placed[l.id] = t.id; delete W.rolled[l.id];
+    if (gid) W.precise[l.id] = gid; else delete W.precise[l.id];
+  }
+  if (refused.length) {
+    const why = [...new Set(refused)];
+    toast((refused.length < moving.length ? refused.length + " of " + moving.length + " " : moving.length > 1 ? "All " + moving.length + " " : "") + moving[0].weapon + ": " + why.join("; "));
+  }
+  W.pick = null;
+  W.draw();
+}

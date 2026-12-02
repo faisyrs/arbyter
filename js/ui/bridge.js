@@ -34,6 +34,10 @@ export const logDice = (...a) => hud.logDice(...a);
 export const cinemaFinale = (...a) => hud.cinemaFinale(...a);
 export const openShootCard = (...a) => hud.openShootCard(...a);
 export const openFightCard = (...a) => hud.openFightCard(...a);
+export const groupOf = (...a) => hud.groupOf(...a);
+export const terrain = (...a) => hud.terrain(...a);
+// The attacking unit has finished: it is marked as having shot (or fought) and its targets are cleared.
+export const finishUnit = (...a) => hud.finishUnit(...a);
 // The HUD's state, as it is now: the rules and stratagem content (null until loaded), the unit firing ({ id, targets }
 // or null) and the replay (null unless one is open).
 export const rules = () => hud.rules();

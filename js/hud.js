@@ -6,13 +6,15 @@ import { $, el, btn, toast, toastEl, sheet } from "./ui/dom.js";
 import { connect } from "./ui/bridge.js";
 import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
+import { weaponsFor } from "./card/weapons.js";
 import { startPick, endPick, drawPick, listenForPicks } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
 connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sheetFor: (u) => sheetFor(u), membersOf: (u) => membersOf(u),
   unitById: (id) => unitById(id), unitTitle: (u) => unitTitle(u), visTo: (u, v) => visTo(u, v), factionOf: (u, s) => factionOf(u, s),
   loadRules: () => loadRules(), loadStrats: () => loadStrats(), logDice: (...a) => logDice(...a), cinemaFinale: (...a) => cinemaFinale(...a),
-  openShootCard: (u) => openShootCard(u), openFightCard: (u) => openFightCard(u),
+  openShootCard: (u, o) => openShootCard(u, o), openFightCard: (u, o) => openFightCard(u, o),
+  groupOf: (u) => groupOf(u), terrain: () => terrain(), finishUnit: (u, melee) => finishUnit(u, melee),
   rules: () => rules, strats: () => strats, shooter: () => shooter, replay: () => replay });
 
 const SIDE_SHORT = { p1: "P1", p2: "P2" }, SIDE_NAME = { p1: "Player 1", p2: "Player 2" }; // refreshed from the game (imported lists / names set in Deployment)
@@ -833,7 +835,7 @@ function updatePhaseBar() {
     kids.push(btn("Targets", () => openTargets(u, 12), { disabled: !onTable }));
   }
   if (t.phase === "fight") {
-    kids.push(btn("⚔️ Fight", () => { openFightCard(u); ruleEvent("select_to_fight", u); }, { cls: "primary", disabled: !onTable, title: "Melee attacks against engaged enemies, like the shooting card" }));
+    kids.push(btn("⚔️ Fight", () => { openWeapons(u, true); ruleEvent("select_to_fight", u); }, { cls: "primary", disabled: !onTable, title: "Melee attacks against engaged enemies, like the shooting card" }));
     kids.push(btn("Pile in 3″", () => { pileIn(u, "Pile in"); ruleEvent(["pile_in", "select_to_fight"], u); }, { disabled: !onTable }));
     kids.push(btn("Consolidate 3″", () => { pileIn(u, "Consolidate"); ruleEvent("consolidate", u); }, { disabled: !onTable }));
     kids.push(btn("Fought ✓", () => tag(u, "Fought"), { disabled: !onTable }));
@@ -1317,14 +1319,30 @@ function eligibleTargets(u) {
 function enterTargeting(u) {
   u = repOf(u);
   if (shooter && shooter.id !== u.id) shooter = null; // only one unit fires at a time
+  closeCard();
   targeting = { id: u.id, eligible: eligibleTargets(u), picks: [], multi: false };
   selected = u.id; targetBar(); render(); ruleEvent("select_to_shoot", u);
 }
 function finishTargeting(commitPicks = true) {
   if (!targeting) return;
-  if (commitPicks && targeting.picks.length) shooter = { id: targeting.id, targets: [...targeting.picks] };
+  const picked = commitPicks && targeting.picks.length, u = units.find((v) => v.id === targeting.id);
+  if (picked) shooter = { id: targeting.id, targets: [...targeting.picks] };
   targeting = null; targetBar(); render();
+  if (picked && u && shooter?.id === u.id) openWeapons(u);
 }
+/* The attack card's Weapons tab for a unit: shooting at the targets picked on the board, or fighting the enemies it is
+   engaged with. With nobody engaged, the fight sheet says how far the nearest enemy is. */
+function openWeapons(u, melee = false) {
+  const targets = melee ? fightTargets(u) : (shooter?.id === u.id ? shooter.targets : []).map((id) => units.find((v) => v.id === id)).filter((v) => v && E.isOnTable(v));
+  if (melee && !targets.length) return openFightCard(u);
+  return weaponsFor(u, targets, melee);
+}
+function fightTargets(u) {
+  const group = groupOf(u), seen = new Set();
+  return units.filter((v) => v.side !== u.side && E.isOnTable(v) && group.some((m) => E.meleeReach(m, v).engaged)).map(repOf).filter((v) => !seen.has(v.id) && seen.add(v.id));
+}
+const closeCard = () => document.getElementById("attackCard")?.remove();
+function finishUnit(u, melee) { if (!melee) { shooter = null; targetBar(); } tag(u, melee ? "Fought" : "Shot"); render(); }
 function targetBar() {
   let bar = document.getElementById("targetBar");
   if (!targeting && !shooter) { bar?.remove(); return; }
@@ -1351,11 +1369,11 @@ function targetBar() {
   bar.replaceChildren(
     el("span", {}, "🎯 " + u.name + " → " + shooter.targets.map(name).join(", ")),
     ...snapWarn(u.id, shooter.targets),
-    btn("Weapons", () => openShootCard(u)),
+    btn("Weapons", () => openWeapons(u)),
     btn("Retarget", () => enterTargeting(u)),
-    btn("Done ✓", () => { shooter = null; targetBar(); tag(u, "Shot"); render(); }, { cls: "primary", title: "Finish this unit's shooting" }));
+    btn("Done ✓", () => { closeCard(); finishUnit(u, false); }, { cls: "primary", title: "Finish this unit's shooting" }));
 }
-document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (targeting) finishTargeting(false); else if (shooter) { shooter = null; targetBar(); render(); } });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (targeting) finishTargeting(false); else if (shooter) { shooter = null; closeCard(); targetBar(); render(); } });
 
 canvas.addEventListener("pointerdown", (e) => {
   if (!e.isPrimary || !inBattle()) return;
@@ -1407,7 +1425,7 @@ canvas.addEventListener("pointerup", (e) => {
     if (Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8 || performance.now() - st.t > 450) return;
     if (shooter?.id !== st.id || !shooter.targets.length) return;
     clearTimeout(cardTimer);
-    cardTimer = setTimeout(() => { const u = units.find((v) => v.id === st.id); if (u) openShootCard(u); }, 330);
+    cardTimer = setTimeout(() => { const u = units.find((v) => v.id === st.id); if (u) openWeapons(u); }, 330);
   }
 }, { capture: true });
 
@@ -1468,13 +1486,15 @@ function stratCard(x) {
 function ruleCard(name, summary, tag) {
   return el("div", { class: "strat either" }, tag ? el("span", { class: "meta" }, tag) : null, el("b", {}, name), el("div", {}, ruleText(summary, { self: name })));
 }
-function openShootCard(u) {
+// The unit's shooting sheet: its targets, stratagems, abilities and rules, and (unless rulesOnly, as the Weapons tab
+// opens it) its weapon table.
+function openShootCard(u, { rulesOnly = false } = {}) {
   const d = sheet("🎯 " + u.name + " — shooting", (b, rebuild) => {
     if (!strats || !rules) { b.append(el("p", { class: "muted" }, "Loading…")); Promise.all([loadStrats(), loadRules()]).then(rebuild); return; }
     const st = gs(), group = groupOf(u), targets = (shooter?.id === u.id ? shooter.targets : []).map((id) => units.find((v) => v.id === id)).filter((v) => v && E.isOnTable(v));
     const s = sheetFor(u), faction = factionOf(u, s), det = E.playerSetup(st, u.side).detachment || null;
     // Targets
-    b.append(el("div", { class: "btns" }, btn("Retarget", () => { d.close(); enterTargeting(u); }), btn("Clear targets", () => { shooter = null; targetBar(); d.close(); render(); })));
+    b.append(el("div", { class: "btns" }, btn("Retarget", () => { d.close(); enterTargeting(u); }), btn("Clear targets", () => { shooter = null; closeCard(); targetBar(); d.close(); render(); })));
     const pend = casualtyNotice(rebuild); if (pend) b.append(pend);
     for (const v of targets) {
       const per = group.map((m) => [m, visTo(m, v)]);
@@ -1484,9 +1504,9 @@ function openShootCard(u) {
         el("div", {}, fire + "/" + tot + " models can fire" + (cover ? " · some shots into cover" : "") + " · sees " + per[0][1].targetModelsVisible + "/" + per[0][1].targetModelsTotal + " models")));
     }
     // Weapons
-    b.append(el("h3", {}, "Ranged weapons"));
+    if (!rulesOnly) b.append(el("h3", {}, "Ranged weapons"));
     const cols = ["range", "A", "BS", "S", "AP", "D"];
-    for (const m of group) {
+    for (const m of rulesOnly ? [] : group) {
       const ms = sheetFor(m), profs = E.equippedProfiles(ms, m, "ranged");
       if (!profs.length) continue;
       const vis = targets.map((v) => visTo(m, v));
@@ -1498,7 +1518,7 @@ function openShootCard(u) {
           cols.map((c) => el("td", {}, w[c] ?? "")),
           vis.map((x, ti) => { const q = x.weapons.find((y) => y.name === w.name) || {}; const n = q.models || 0; return el("td", { title: n ? n + " model(s) can fire " + (q.shots || n) + " of these" : "none in range/visible" }, n ? btn("Fire ×" + (q.shots || n), () => openAttack(u, m, w, targets[ti], q), { cls: "fire" }) : el("span", { style: "opacity:.5" }, "—")); })))));
     }
-    if (!group.some((m) => E.equippedProfiles(sheetFor(m), m, "ranged").length)) b.append(el("p", { class: "muted" }, "No ranged weapons (link a datasheet or import your army list)."));
+    if (!rulesOnly && !group.some((m) => E.equippedProfiles(sheetFor(m), m, "ranged").length)) b.append(el("p", { class: "muted" }, "No ranged weapons (link a datasheet or import your army list)."));
     // Stratagems
     const sList = E.filterStratagems(strats, { sheet: s, unit: u, faction, detachment: det, phase: "shooting", turn: "yours" });
     b.append(el("h3", {}, "Stratagems" + (det ? " · " + det : " · all detachments")));
@@ -1569,7 +1589,7 @@ function drawSlain() {
    of a unit attached to it); each melee weapon gets a Fight button per target with the attacks its models in range
    bring (E.meleeReach), and the same attack sequence as shooting. ---------- */
 const FIGHT_RE = /fight|melee|charge|pile|consolidat|close combat|engagement/i;
-function openFightCard(u) {
+function openFightCard(u, { rulesOnly = false } = {}) {
   const d = sheet("⚔️ " + u.name + " — fight", (b, rebuild) => {
     if (!strats || !rules) { b.append(el("p", { class: "muted" }, "Loading…")); Promise.all([loadStrats(), loadRules()]).then(rebuild); return; }
     const st = gs(), group = groupOf(u), s = sheetFor(u), faction = factionOf(u, s), det = E.playerSetup(st, u.side).detachment || null;
@@ -1577,7 +1597,7 @@ function openFightCard(u) {
     const reach = (m, v) => E.meleeReach(m, v, E.equippedProfiles(sheetFor(m), m, "melee"));
     const rows = foes.map((v) => ({ v, per: group.map((m) => [m, reach(m, v)]) })).map((x) => ({ ...x, engaged: x.per.some(([, r]) => r.engaged), dist: Math.min(...x.per.map(([, r]) => r.distance)) })).sort((a, b) => a.dist - b.dist);
     const targets = rows.filter((x) => x.engaged);
-    b.append(el("div", { class: "btns" }, btn("Pile in 3″", () => { d.close(); pileIn(u, "Pile in"); }), btn("Consolidate 3″", () => { d.close(); pileIn(u, "Consolidate"); }), btn("Fought ✓", () => { d.close(); tag(u, "Fought"); })));
+    b.append(el("div", { class: "btns" }, btn("Pile in 3″", () => { d.close(); closeCard(); pileIn(u, "Pile in"); }), btn("Consolidate 3″", () => { d.close(); closeCard(); pileIn(u, "Consolidate"); }), btn("Fought ✓", () => { d.close(); closeCard(); finishUnit(u, true); })));
     const pend = casualtyNotice(rebuild); if (pend) b.append(pend);
     b.append(el("h3", {}, "Engaged enemies"));
     if (!targets.length) b.append(el("p", { class: "muted" }, "No enemy within engagement range (" + E.ENGAGEMENT_RANGE + "″)." + (rows[0] ? " Nearest: " + rows[0].v.name + " " + rows[0].dist.toFixed(1) + "″ — pile in first?" : "")));
@@ -1586,9 +1606,9 @@ function openFightCard(u) {
       b.append(el("div", { class: "strat opponents" }, el("span", { class: "meta" }, x.dist.toFixed(1) + "″"), el("b", {}, "⚔ " + x.v.name), el("div", {}, n + "/" + tot + " models within " + E.ENGAGEMENT_RANGE + "″")));
     }
     // Melee weapons
-    b.append(el("h3", {}, "Melee weapons"));
+    if (!rulesOnly) b.append(el("h3", {}, "Melee weapons"));
     const cols = ["A", "WS", "S", "AP", "D"];
-    for (const m of group) {
+    for (const m of rulesOnly ? [] : group) {
       const ms = sheetFor(m), profs = E.equippedProfiles(ms, m, "melee");
       if (!profs.length) continue;
       const carried = (w) => m.models.reduce((k, y) => k + (Array.isArray(y.gear) ? y.gear.filter((g) => E.modelCarries({ gear: [g] }, w.name)).length : 1), 0);
@@ -1603,7 +1623,7 @@ function openFightCard(u) {
       const row = (w) => el("tr", {}, el("td", {}, el("div", {}, w.name), el("div", { class: "muted", style: "font-size:11px" }, kwLinks(w))), el("td", {}, carried(w)), cols.map((c) => el("td", {}, w[c] ?? "")), targets.map((x) => cell(w, x)));
       b.append(el("table", {}, head, profs.map(row)));
     }
-    if (!group.some((m) => E.equippedProfiles(sheetFor(m), m, "melee").length)) b.append(el("p", { class: "muted" }, "No melee weapons (link a datasheet or import your army list)."));
+    if (!rulesOnly && !group.some((m) => E.equippedProfiles(sheetFor(m), m, "melee").length)) b.append(el("p", { class: "muted" }, "No melee weapons (link a datasheet or import your army list)."));
     // Stratagems, abilities, rules for the fight phase
     const sList = E.filterStratagems(strats, { sheet: s, unit: u, faction, detachment: det, phase: "fight", turn: "either" });
     b.append(el("h3", {}, "Stratagems" + (det ? " · " + det : " · all detachments")));

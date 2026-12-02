@@ -5,6 +5,7 @@ import { el, btn, toast, holdable } from "../ui/dom.js";
 import { units, render, snap, gs, act, commit, sheetFor, membersOf, unitById, visTo, factionOf, rules, strats, loadStrats, shooter, logDice, cinemaFinale, openShootCard, openFightCard } from "../ui/bridge.js";
 import { openRule, openCorrection } from "./popups.js";
 import { picking, setPicking, pickBar, endPick, startModelPick, startOrderPick } from "./pickers.js";
+import { backToWeapons } from "./weapons.js";
 
 /* ---------- attack sequence: Fire → hit → wound → save → damage → ignored wounds; every number can be edited ---------- */
 export function diceRow(rolls, okFn, { critFn, onEdit, fresh } = {}) {
@@ -150,7 +151,8 @@ export function openAttack(shooterUnit, m, w, v, q, opts = {}) {
   const A = newAttack(shooterUnit, m, w, v, q, opts);
   return openAttackCard(A);
 }
-export const attackBack = (A) => (A.opts.melee ? openFightCard(A.attacker) : openShootCard(A.attacker));
+// Back from an attack: to the Weapons tab it was fired from (A.from), or else to the unit's shooting or fight sheet.
+export const attackBack = (A) => (A.from ? backToWeapons(A) : A.opts.melee ? openFightCard(A.attacker) : openShootCard(A.attacker));
 /* ---------- the attack card: one fixed-height card over the bottom of the board ----------
    One step at a time (hit, wound, save, damage, as the engine lists them). Before a step's roll: the rules for that
    step, each with a switch and a description that opens in place; the target as a sum; the dice count; Roll. After
@@ -238,7 +240,7 @@ export function openAttackCard(A) {
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
-    const strip = el("div", { class: "ac-steps" }, S.order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: firstOpen >= 0 && i > firstOpen,
+    const strip = el("div", { class: "ac-steps" }, A.from ? el("button", { onclick: () => { close(); attackBack(A); } }, "Weapons") : null, S.order.map((k, i) => el("button", { class: k === step ? "cur" : "", disabled: firstOpen >= 0 && i > firstOpen,
       onclick: () => { ui.step = k; ui.folded = true; draw(); } }, STEP_LABEL[k] || k)));
     box.replaceChildren(head, strip, ...(step === "damage" ? damageParts(c) : stepParts(c, step)));
   };
@@ -507,6 +509,7 @@ export function allocateAttack(A) {
     snap();
     const e = act({ type: "attack", unit: A.v.id, chunks: [], entry: attackLog(A, c, {}) }).events.find((x) => x.kind === "attack");
     commit("damage", E.entryText(e, gs()));
+    A.applied = true;
     attackBack(A);
     return;
   }
@@ -522,6 +525,7 @@ export function applyHits(A) {
   const r = act({ type: "attack", unit: A.v.id, hits: d.hits, entry: attackLog(A, c, { saveGroups: res.rows.map((x) => ({ die: x.die, group: x.group == null ? null : label[x.group], saved: x.saved })) }) }).applied[0];
   const boomAt = A.cinema ? (r.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
   commit("damage", A.w.name + " → " + A.v.name + ": " + d.dealt + " damage · " + r.slain + " slain (marked; removed after the activation)" + (r.wiped ? " · whole unit slain" : ""));
+  A.applied = true;
   if (boomAt?.length) cinemaFinale(boomAt, r.slain, r.wiped, () => attackBack(A)); else attackBack(A);
 }
 export function applyAllocation() {
@@ -534,5 +538,6 @@ export function applyAllocation() {
   const boomAt = A.cinema ? (res.slainModels || []).map((x) => { const v = unitById(x.unit), mm = v?.models.find((m) => m.mid === x.mid); return mm ? E.modelCenter(v, mm) : null; }).filter(Boolean) : null;
   endPick();
   commit("damage", A.w.name + " → " + A.v.name + ": " + c.total + " damage" + (c.mortal ? " + " + c.mortal + " mortal" : "") + " · " + removed + " slain (marked; removed after the activation)" + (destroyed ? " · whole unit slain" : ""));
+  A.applied = true;
   if (boomAt?.length) cinemaFinale(boomAt, removed, destroyed, () => attackBack(A)); else attackBack(A);
 }
