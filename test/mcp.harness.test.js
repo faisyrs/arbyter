@@ -510,7 +510,7 @@ test("find_targets lists a characteristic change on its step, and a D6 table as 
     const hr = t.attack_rules.find((r) => r.rule === "Heavy Rounds");
     assert.deepEqual([hr.step, hr.effect, hr.applies], ["wound", "+1 S", true], JSON.stringify(t.attack_rules));
     assert.deepEqual(t.attack_rules.filter((r) => r.rule === "Lucky Dial").map((r) => [r.step, r.effect, r.applies]),
-      [["hit", "+1 A", "if the D6 roll gives 1-3"], ["damage", "+1 D", "if the D6 roll gives 4-6"]]);
+      [["attacks", "+1 A", "if the D6 roll gives 1-3"], ["damage", "+1 D", "if the D6 roll gives 4-6"]]);
   } finally { db.datasheets = sheets; db.game.state.turn = turn; }
 });
 

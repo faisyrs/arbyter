@@ -20,7 +20,7 @@ test("a weapon's rolled number of attacks is kept until its attack is applied, a
   const fire = src.slice(src.indexOf("function fire("), src.indexOf("\n}\n", src.indexOf("function fire(")));
   assert.match(fire, /W\.pending\.get\(/, "firing again reopens the pending attack");
   assert.match(fire, /W\.rolled\[l\.id\]/, "a label's kept roll is reused");
-  assert.match(fire, /logDice\(/, "a new roll is logged");
+  assert.match(readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8"), /attackDice: A\.atkRoll/, "the attack dice are logged with the attack");
   const drop = src.slice(src.indexOf("function drop("));
   assert.doesNotMatch(drop, /delete W\.rolled/, "moving a label keeps its roll");
   assert.match(src, /E\.weaponLabels\(\{[^}]*membersOf/, "reach counts every member of the target unit");
@@ -106,4 +106,24 @@ test("the Weapons tab is two tabs: Targets to place weapons and Shoot (or Fight)
   assert.match(card, /attackBack\(A, "targets"\)/);
   assert.match(card, /attackBack\(A, "attack"\)/);
   assert.match(src, /export function backToWeapons\(A, tab = "attack"\)/);
+});
+
+test("the number of attacks has its own step before Hit, where the attack dice are rolled", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /attacks: "Attacks"/, "the strip names the step");
+  assert.match(card, /\["attacks", \.\.\.S\.order\]/, "it comes before the engine's steps");
+  assert.match(card, /step: "attacks"/, "a new attack opens on it");
+  assert.match(card, /plusOthers\(A, key, draw\)/);
+  assert.match(card, /key === "attacks" \|\| key === "hit" \|\| key === "wound" \? plusOthers/);
+  assert.match(card, /" attacks ▸"/);
+  assert.doesNotMatch(card, /"Roll attacks \(" \+ A\.setup\.attacksExpr/, "the Hit tab no longer rolls them");
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  const fire = src.slice(src.indexOf("function fire("), src.indexOf("\n}\n", src.indexOf("function fire(")));
+  assert.doesNotMatch(fire, /E\.rollExpr\(/, "firing no longer rolls the attacks");
+  assert.match(src.slice(src.indexOf("export function backToWeapons(")), /W\.rolled\[id\] = \{ total: A\.atkTotals\[i\]/, "the roll the card left is kept per weapon label");
+});
+
+test("an added extra-attacks row says what it does", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /if \(e\.extraAttacks\) out\.push\(/);
 });

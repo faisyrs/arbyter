@@ -138,7 +138,7 @@ test("the card honours the engine: re-roll blocked when not allowed, unsorted di
   assert.match(src, /st\.rerollAllowed \? rerollBtn/);
   assert.match(src, /rows\.unsorted/);
   assert.match(src, /\.force = /);
-  assert.match(src, /autoHit && needAtk/);
+  assert.match(src, /needAtk = key === "hit" && !c\.steps\.attacks\.rolled/);
   assert.match(src, /ignoreFits/);
 });
 
@@ -517,11 +517,11 @@ test("a tap on a rolled Hit or Wound die changes nothing: only hold or drag send
   assert.match(area, /onclick: \(\) => toast\("Hold a die, or drag it to the d6s, to roll it again\."\)/);
   assert.doesNotMatch(src, /diceArea\(A, key, st, \{[^}]*tapDie/, "the card wires no hand edit into the dice area");
 });
-test("while a weapon's dice attacks are still to roll, the Hit tab offers only Roll attacks", () => {
+test("while the attacks are still to roll, the Hit tab points to the Attacks tab and waits", () => {
   // Source check: the card needs the DOM. No d6s or [+] (which would set the attacks and hide Roll attacks for good),
   // and the main button waits.
   const src = appSource();
-  assert.match(src, /else if \(needAtk\) out\.push\(el\("div", \{ class: "ac-zone" \}, el\("div", \{ class: "ac-src" \}, "Roll the attacks first\."\)\)\);\s*else out\.push\(el\("div", \{ class: "ac-zone" \}, diceArea\(/);
+  assert.match(src, /else if \(needAtk\) out\.push\(el\("div", \{ class: "ac-zone" \}, el\("div", \{ class: "ac-src" \}, "Roll the attacks first \(Attacks tab\)\."\)\)\);\s*else out\.push\(el\("div", \{ class: "ac-zone" \}, diceArea\(/);
   assert.match(src, /disabled: b\.disabled \|\| needAtk,/);
 });
 
@@ -548,4 +548,12 @@ test("the Wound and Save tabs say when there is nothing to roll, and dice can st
   assert.match(dice, /"One more die"/);
   const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
   assert.match(card, /!st\.count \? el\("div", \{ class: "ac-src" \}, "No wounds, so no saves\."\)/);
+});
+
+test("extra attacks add to the total after per-model changes", () => {
+  const on = (effect) => ({ id: "x" + Math.random(), on: true, effect });
+  const s = E.attackSteps(base({ attacks: null, weapon: { A: 2, S: 4, AP: 0, D: 1, instances: 3, bonus: 0 }, conds: [on({ chars: { A: [{ op: "add", v: 1 }] } }), on({ extraAttacks: 6 })] }));
+  assert.deepEqual([s.attacks.count, s.attacks.extra, s.attacks.rolled, s.hit.count], [15, 6, true, 15]);
+  const r = E.attackSteps(base({ attacks: null, weapon: { A: "D6", S: 4, AP: 0, D: 1, instances: 2, bonus: 0 } }));
+  assert.deepEqual([r.attacks.count, r.attacks.rolled], [null, false]);
 });

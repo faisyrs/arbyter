@@ -3,8 +3,8 @@
 // fired with one tap. Each attack opened from here returns here (attackBack), with the labels it fired ticked.
 import * as E from "../engine.js";
 import { el, btn, toast } from "../ui/dom.js";
-import { units, gs, sheetFor, membersOf, groupOf, terrain, logDice, openShootCard, openFightCard, finishUnit, enterTargeting } from "../ui/bridge.js";
-import { newAttack, openAttackCard, refreshAttack } from "./card.js";
+import { units, gs, sheetFor, membersOf, groupOf, terrain, openShootCard, openFightCard, finishUnit, enterTargeting } from "../ui/bridge.js";
+import { newAttack, openAttackCard, refreshAttack, setAttackRolls } from "./card.js";
 
 document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
 #attackCard .wa{border:1px dashed #9fb6c366;border-radius:10px;padding:6px;min-height:40px}#attackCard .wa.tgt{flex:1 0 auto;border-style:solid;border-color:#ffd45c88}#attackCard .wa.chr{margin:6px 0 0 14px;border-color:#ff9f6b88}
@@ -78,15 +78,9 @@ function fire(W, t, kind) {
   A.fired = ids;
   A.pendingKey = key;
   if (kind.precision) A.alloc = { order: null, auto: true, precision: kind.precision };
-  const expr = A.setup.attacksExpr;
-  if (expr) {
-    const fresh = [];
-    for (const l of kind.labels) if (!W.rolled[l.id]) { const r = E.rollExpr(expr); W.rolled[l.id] = { total: r.total, dice: r.dice }; fresh.push(...r.dice); }
-    if (fresh.length) logDice(fresh); // the dice as rolled (a D3 is already 1 to 3)
-    const rs = kind.labels.map((l) => W.rolled[l.id]);
-    A.atkRoll = rs.flatMap((r) => r.dice); A.atkTotals = rs.map((r) => r.total);
-    A.attacks = rs.reduce((n, r) => n + r.total, 0) + (A.setup.bonus || 0);
-  }
+  // The attack dice are rolled on the card's Attacks step; labels that kept a roll (an attack left pending, then fired
+  // again) bring it back.
+  if (A.setup.attacksExpr && kind.labels.every((l) => W.rolled[l.id])) setAttackRolls(A, kind.labels.map((l) => W.rolled[l.id]));
   W.pending.set(key, A);
   for (const id of ids) W.opened.add(id);
   return openAttackCard(A);
@@ -98,6 +92,8 @@ export function backToWeapons(A, tab = "attack") {
   const W = A.from;
   W.profiles = new Map(); // a datasheet correction made during the attack reaches the next one
   W.tab = tab;
+  // The attack dice as the card left them (an undone roll is gone), kept per weapon label.
+  if (!A.applied) (A.fired || []).forEach((id, i) => { const d = A.atkDice?.[i]; if (d && !A.atkBack?.includes(i)) W.rolled[id] = { total: A.atkTotals[i], dice: d }; else delete W.rolled[id]; });
   if (A.applied) { for (const id of A.fired || []) W.done.add(id); W.pending.delete(A.pendingKey); }
   // Slain models are only marked until the activation ends: a member counts as gone once none of its models lives.
   const alive = (v) => ({ ...v, models: (v.models || []).filter((m) => !m.slain) });
@@ -191,7 +187,7 @@ function combine(box, before) {
       const g = Object.assign(b.node, { className: b.node.className + " wl-fly" });
       Object.assign(g.style, { position: "fixed", left: b.r.left + "px", top: b.r.top + "px", width: b.r.width + "px", margin: 0, zIndex: 60, pointerEvents: "none" });
       document.body.append(g);
-      g.animate([{ transform: "none", opacity: 1 }, { transform: "translate(" + (to.left - b.r.left) + "px," + (to.top - b.r.top) + "px)", opacity: 0.2 }], { duration: 320, easing: "ease-in-out" }).onfinish = () => g.remove();
+      g.animate([{ transform: "none", opacity: 1 }, { transform: "translate(" + (to.left - b.r.left) + "px," + (to.top - b.r.top) + "px)", opacity: 0.2 }], { duration: 320, easing: "ease-in-out" }); setTimeout(() => g.remove(), 360); // also when the page isn't drawing (a hidden tab)
     }
   }
 }

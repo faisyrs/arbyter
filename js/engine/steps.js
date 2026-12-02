@@ -85,7 +85,11 @@ export function attackSteps(a = {}) {
   /* hit */
   const hitMods = partsFor(conds, "hit"), rawHit = sum(hitMods.map((p) => p.delta));
   const hit = { count: 0, need: null, fixed: false, parts: [], capped: false, critOn: null, rerollAllowed: !snap || !!forced.rerollHit, rolled: false, extra: 0, critRules: [], ...blank() };
-  const known = over.attacks ?? fromWeapon ?? a.attacks, attacks = known ?? 0;
+  // The Attacks step: the weapons' attacks (each model's A changed per model, plus Blast and half-range bonus), then
+  // the attacks rules add to the total (extraAttacks). Unknown (null) until a random A is rolled.
+  const extra = Number(eff.extraAttacks) || 0, base = fromWeapon ?? a.attacks;
+  const known = over.attacks ?? (base == null ? null : Math.max(0, base + extra)), attacks = known ?? 0;
+  const attacksStep = { count: known, char: chr.A ?? null, bonus: Number(w?.bonus) || 0, extra, rolled: known != null };
   hit.char = chr.A ?? null;
   let autoWounds = 0, woundRolls = 0;
   if (a.autoHit) {
@@ -218,7 +222,7 @@ export function attackSteps(a = {}) {
       ignoreDice: (dice.ignoreDice || []).slice(0, res.usedIgnore) };
   }
 
-  return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };
+  return { eff, order: ["hit", "wound", "save", "damage"], attacks: attacksStep, hit, wound, save, damage };
 }
 
 /** The main button under a step of the attack card. A step with dice still to roll (none rolled yet, a die sent back,

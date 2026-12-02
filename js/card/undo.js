@@ -3,7 +3,7 @@
 // last. No DOM, so it is tested on its own.
 
 /** The attack's fields that undo takes back; the step shown (A.ui.step) is kept as `step`. */
-export const UNDO_KEYS = ["attacks", "atkRoll", "atkTotals", "hit", "hitFirst", "hitRe", "wound", "woundFirst", "woundRe", "save", "saveFirst", "saveRe",
+export const UNDO_KEYS = ["attacks", "atkRoll", "atkTotals", "atkDice", "atkBack", "atkRe", "hit", "hitFirst", "hitRe", "wound", "woundFirst", "woundRe", "save", "saveFirst", "saveRe",
   "dmg", "ignoreRoll", "ignoreDice", "over", "set", "adj", "drop", "reroll", "conds", "genN", "alloc", "damage", "ignoreOn", "critHitOn"];
 
 const snapshotOf = (A) => {

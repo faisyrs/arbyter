@@ -222,7 +222,7 @@ test("a D6 table becomes one switch per row the engine can apply, each off until
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [rule] });
   const rows = c.filter((x) => x.id.startsWith("text:Rule A:row:"));
   assert.deepEqual(rows.map((x) => [x.id.split(":row:")[1], x.on, x.step, x.when]),
-    [["1-2", false, "hit", "the D6 roll gives 1-2"], ["3-4", false, "wound", "the D6 roll gives 3-4"], ["5-6", false, "save", "the D6 roll gives 5-6"]]);
+    [["1-2", false, "attacks", "the D6 roll gives 1-2"], ["3-4", false, "wound", "the D6 roll gives 3-4"], ["5-6", false, "save", "the D6 roll gives 5-6"]]);
   assert.equal(c.filter((x) => x.source === "Rule A" && !x.id.includes(":row:")).length, 0);
 });
 test("a table row the engine can't apply is left out; the others still appear", () => {
@@ -264,7 +264,8 @@ test("a weapon that hits automatically shows that rule on the hit step, and no r
   try {
     const rules = [{ name: "Rule H", summary: "Ranged attacks get +1 to hit." }, { name: "Rule A", summary: "Its attacks get +1 Attacks." }, { name: "Rule S", summary: "Its weapons have +1 Strength." }];
     const c = E.attackConditions({ weapon: { name: "Spray Gun", kw: ["SPRAY", "SURE KILL"] }, attacker: {}, target: {}, cover: true, attackerRules: rules });
-    assert.deepEqual(c.filter((x) => x.step === "hit").map((x) => [x.id, x.label, x.on]), [["autoHit", "Spray", true], ["text:Rule A:chars", "Rule A: +1 A", true]]);
+    assert.deepEqual(c.filter((x) => x.step === "hit").map((x) => [x.id, x.label, x.on]), [["autoHit", "Spray", true]]);
+    assert.deepEqual(c.filter((x) => x.step === "attacks").map((x) => [x.id, x.label, x.on]), [["text:Rule A:chars", "Rule A: +1 A", true]]);
     assert.ok(c.some((x) => x.source === "Rule S"));
     const o = E.weaponOptions({ melee: false, autoHit: true, have: c });
     assert.deepEqual([...o.likely, ...o.others].filter((x) => x.step === "hit"), []);
@@ -320,7 +321,7 @@ test("a rule that offers a choice becomes one switch per option", () => {
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, detachmentRules: [{ name: "Pick", summary: "When this unit is selected to shoot, select one: +1 Attacks or +1 Strength." }] });
   const rows = c.filter((x) => x.source === "Pick");
   assert.deepEqual(rows.map((x) => [x.step, x.on, x.when, JSON.stringify(x.effect.chars)]), [
-    ["hit", false, "you select it", JSON.stringify({ A: [{ op: "add", v: 1 }] })], ["wound", false, "you select it", JSON.stringify({ S: [{ op: "add", v: 1 }] })]]);
+    ["attacks", false, "you select it", JSON.stringify({ A: [{ op: "add", v: 1 }] })], ["wound", false, "you select it", JSON.stringify({ S: [{ op: "add", v: 1 }] })]]);
 });
 
 test("a rule that changes two characteristics is listed on both steps it changes", () => {
@@ -393,4 +394,11 @@ test("genericModifiers lists the hit step's BS and hit-roll modifiers and the wo
     assert.equal(E.conditionStep(g.effect), step, g.id + " belongs to the " + step + " step");
   }
   assert.deepEqual(E.genericModifiers("save"), []);
+});
+
+test("changes to the number of attacks belong to the Attacks step", () => {
+  assert.equal(E.conditionStep({ chars: { A: [{ op: "add", v: 1 }] } }), "attacks");
+  assert.equal(E.conditionStep({ extraAttacks: 6 }), "attacks");
+  assert.equal(E.conditionEffects([{ on: true, effect: { extraAttacks: 2 } }, { on: true, effect: { extraAttacks: 4 } }, { on: false, effect: { extraAttacks: 9 } }]).extraAttacks, 6);
+  assert.deepEqual(E.genericModifiers("attacks").map((g) => g.id), ["gen:a+1", "gen:a-1", "gen:atk+1", "gen:atk-1"]);
 });

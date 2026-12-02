@@ -594,9 +594,9 @@ const EFFECT_TEXT = { hit: (v) => (v > 0 ? "+" : "") + v + " to hit", wound: (v)
 const effectText = (e) => Object.entries(e).filter(([k, v]) => v && EFFECT_TEXT[k]).map(([k, v]) => EFFECT_TEXT[k](v)).join(", ");
 /** The step a condition changes: hit, wound, save or damage. */
 /** Every step a condition changes, in attack order (a rule may change two characteristics). */
-export const conditionSteps = (e = {}) => [["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A],
+export const conditionSteps = (e = {}) => [["attacks", e.chars?.A || e.extraAttacks], ["hit", e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit],
   ["wound", e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T], ["save", e.save || e.chars?.AP], ["damage", e.chars?.D]].filter(([, x]) => x).map(([k]) => k);
-export const conditionStep = (e = {}) => (e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit || e.chars?.A ? "hit"
+export const conditionStep = (e = {}) => (e.chars?.A || e.extraAttacks ? "attacks" : e.autoHit || e.hit || e.hitOn || e.snapShot || e.rerollHit || e.critExtraHits || e.critAutoWound || e.critHit ? "hit"
   : e.wound || e.rerollWound || e.critMortals || e.chars?.S || e.chars?.T ? "wound" : e.save || e.chars?.AP ? "save" : e.chars?.D ? "damage" : null);
 
 /* Conditions on one attack: every rule that changes it, each {id, label, source, summary, kind, step, on, when, effect}.
@@ -738,6 +738,7 @@ export function weaponOptions({ melee, autoHit = false, targetKeywords = [], hav
    switched-on condition and may add the same one more than once. */
 const charStep = (k, op) => ({ chars: { [k]: [{ op, v: 1 }] } });
 const GENERIC = {
+  attacks: [["gen:a+1", "+1 A", charStep("A", "add")], ["gen:a-1", "−1 A", charStep("A", "sub")], ["gen:atk+1", "+1 attack", { extraAttacks: 1 }], ["gen:atk-1", "−1 attack", { extraAttacks: -1 }]],
   hit: [["gen:bs+1", "+1 BS", { hitOn: -1 }], ["gen:bs-1", "−1 BS", { hitOn: 1 }], ["gen:hit+1", "+1 to hit", { hit: 1 }], ["gen:hit-1", "−1 to hit", { hit: -1 }]],
   wound: [["gen:s+1", "+1 S", charStep("S", "add")], ["gen:s-1", "−1 S", charStep("S", "sub")], ["gen:t+1", "+1 T", charStep("T", "add")], ["gen:t-1", "−1 T", charStep("T", "sub")],
     ["gen:wound+1", "+1 to wound", { wound: 1 }], ["gen:wound-1", "−1 to wound", { wound: -1 }]] };
@@ -745,12 +746,12 @@ const GENERIC = {
 export const genericModifiers = (step, { melee = false } = {}) => (GENERIC[step] || []).map(([id, label, effect]) => ({ id, label: melee ? label.replace(/\bBS\b/, "WS") : label, effect: structuredClone(effect) }));
 /** The combined effect of the conditions switched on (modifiers summed; the caps apply when rolling). */
 export function conditionEffects(conds) {
-  const e = { hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null,
+  const e = { extraAttacks: 0, hit: 0, hitOn: 0, snapShot: false, wound: 0, save: 0, critExtraHits: null, critAutoWound: false, critMortals: false, rerollHit: null, rerollWound: null, critHit: null, critWound: null,
     chars: { A: [], S: [], T: [], AP: [], D: [] } };
   const better = (a, b) => (a === "fails" || b === "fails" ? "fails" : a || b);
   for (const c of conds || []) if (c.on) {
     const x = c.effect || {};
-    e.hit += Number(x.hit) || 0; e.hitOn += Number(x.hitOn) || 0; if (x.snapShot) e.snapShot = true; e.wound += Number(x.wound) || 0; e.save += Number(x.save) || 0;
+    e.extraAttacks += Number(x.extraAttacks) || 0; e.hit += Number(x.hit) || 0; e.hitOn += Number(x.hitOn) || 0; if (x.snapShot) e.snapShot = true; e.wound += Number(x.wound) || 0; e.save += Number(x.save) || 0;
     if (x.critExtraHits) e.critExtraHits = String(Math.max(Number(e.critExtraHits) || 0, Number(x.critExtraHits) || 1));
     if (x.critAutoWound) e.critAutoWound = true; if (x.critMortals) e.critMortals = true;
     if (x.rerollHit) e.rerollHit = better(e.rerollHit, x.rerollHit); if (x.rerollWound) e.rerollWound = better(e.rerollWound, x.rerollWound);
