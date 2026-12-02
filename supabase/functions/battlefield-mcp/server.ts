@@ -347,8 +347,8 @@ Deno.serve(async (req) => {
         const faction = ds ? E.stratFaction(ds) : E.sideFaction(g.state, u.side);
         const det = E.playerSetup(g.state, u.side).detachment || null;
         const RULES = await contentDoc("rules");
-        const armyRules = [...E.detachmentList(det).map((dn: string) => RULES?.detachments?.[faction]?.[dn]).filter(Boolean), ...(RULES?.factions?.[faction]?.army || [])];
-        const conds = E.attackConditions({ weapon: {}, attacker: u, attackerLeading: E.isLeading(g.state, u), target: {}, attackerSheet: ds, melee: false, attackerRules: armyRules, groupSheets,
+        const armyRules = RULES?.factions?.[faction]?.army || [], detachmentRules = E.detachmentList(det).map((dn: string) => RULES?.detachments?.[faction]?.[dn]).filter(Boolean);
+        const conds = E.attackConditions({ weapon: {}, attacker: u, attackerLeading: E.isLeading(g.state, u), target: {}, attackerSheet: ds, melee: false, attackerRules: armyRules, detachmentRules, groupSheets,
           stratagems: E.stratagemsUsedOn(g.state, group.map((x: any) => x.id), await allStrats()), turn: g.state.turn?.started ? g.state.turn : null });
         const attack_rules = conds.map((c: any) => ({ rule: c.source, kind: c.kind, step: c.step, effect: c.label.replace(/^[^:]*:\s*/, "").replace(/ — if .*$/, ""), applies: c.on ? true : "if " + (c.when || "it applies"), text: c.summary || undefined }));
         return reply(result({ unit: u.name, datasheet: ds?.name || null, weapons, melee: (ds?.melee || []).map((w: any) => w.name), targets: out, attack_rules,

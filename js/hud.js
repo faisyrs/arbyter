@@ -1666,13 +1666,13 @@ function newAttack(attacker, m, w, v, q, opts = {}) {
   const near = opts.melee ? E.meleeReach(m, v) : visTo(m, v);
   const setup = E.attackSetup(w, vs, v, { instances: q.shots || q.models || 1, halfInstances: q.halfShots || 0, cover: (q.coverShots || 0) > 0 && q.coverShots >= (q.shots || 0) });
   const faction = factionOf(m, ms), det = E.playerSetup(st, m.side).detachment || null;
-  const attackerRules = [...E.detachmentList(det).map((dn) => rules?.detachments?.[faction]?.[dn]).filter(Boolean), ...(rules?.factions?.[faction]?.army || [])];
+  const attackerRules = rules?.factions?.[faction]?.army || [], detachmentRules = E.detachmentList(det).map((dn) => rules?.detachments?.[faction]?.[dn]).filter(Boolean);
   // Units attached to the attacker (a leader and its bodyguard) bring their abilities; a leader's apply while it leads.
   const group = E.attachedGroup(st, m).filter((x) => x.id !== m.id).map((x) => ({ sheet: sheetFor(x), leading: E.isLeading(st, x) })).filter((g) => g.sheet);
   if (!strats) loadStrats();
   const used = E.stratagemsUsedOn(st, E.attachedGroup(st, m).map((x) => x.id), strats || []);
   const halfRange = opts.melee ? undefined : (q.halfShots || 0) >= (q.shots || 1) ? true : !q.halfShots ? false : undefined;
-  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange, cover: setup.cover });
+  const conds = E.attackConditions({ weapon: w, attacker: m, attackerLeading: E.isLeading(st, m), target: v, attackerSheet: ms, targetSheet: vs, melee: !!opts.melee, attackerRules, detachmentRules, groupSheets: group, stratagems: used, turn: st.turn?.started ? st.turn : null, halfRange, cover: setup.cover });
   // Weapon rules the player can switch on: the common ones listed (off) on their steps, the rest under "Other rules".
   const tk = [...(vs?.keywords || v.keywords || []), ...(vs?.faction_keywords || [])];
   const options = E.weaponOptions({ melee: !!opts.melee, autoHit: !!setup.rules?.autoHit, targetKeywords: tk, have: conds });
@@ -1776,7 +1776,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-steps{display:flex;gap:4px}#attackCard .ac-steps button{flex:1;font:700 11px system-ui;padding:3px;border-radius:6px;background:#1b2c36;color:#8fb0c2;border:none}#attackCard .ac-steps button.cur{background:#226c89;color:#fff}#attackCard .ac-steps button:disabled{opacity:.4}
 #attackCard .ac-lbl{font:700 10.5px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8fb0c2}
 #attackCard .ac-rules{height:170px;flex:none;overflow-y:auto;border:1px solid #ffffff1a;border-radius:8px;padding:3px}
-#attackCard .ac-rule{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:7px;margin:1px 0}#attackCard .ac-rule.on{background:#1f3a2c}#attackCard .ac-rule.hint{opacity:.6}
+#attackCard .ac-rule{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:7px;margin:2px 0;border:1px solid var(--src);border-left-width:4px}#attackCard .ac-rule.src-core{--src:#8a99a6aa}#attackCard .ac-rule.src-army{--src:#e3b341}#attackCard .ac-rule.src-detachment{--src:#b48cff;border-style:dashed;border-left-style:solid}#attackCard .ac-rule.src-ability{--src:#4fb6e0}#attackCard .ac-rule.src-stratagem{--src:#ff7a59}#attackCard .ac-rule.on{background:#1f3a2c}#attackCard .ac-rule.hint{opacity:.6}
 #attackCard .ac-sw{width:28px;height:15px;border-radius:9px;background:#4a5a64;position:relative;flex:none;border:none;padding:0}#attackCard .ac-sw::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#12202a}
 #attackCard .ac-sw.on{background:#5cff8a}#attackCard .ac-sw.on::after{left:auto;right:2px}
 #attackCard .ac-rn{flex:1;text-decoration:underline dotted;cursor:pointer;min-width:0}#attackCard .ac-fx{font:700 12px ui-monospace,monospace;color:#ffd45c;white-space:nowrap}#attackCard .ac-src{font-size:11px;color:#8fb0c2}
@@ -1798,6 +1798,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
 #attackCard .ac-x{border:none;background:none;color:#cfe3ee;font-size:18px;padding:0 4px}`));
 
+const SOURCE_NAME = { core: "Core rule", army: "Army rule", detachment: "Detachment rule", ability: "Unit ability", stratagem: "Stratagem" };
 const STEP_LABEL = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
 const COUNTER_LABEL = { wounds: "Wounds", woundRolls: "Wound rolls", unsaved: "Unsaved", saveRolls: "Save rolls", damageRolls: "Damage rolls", dealt: "Damage dealt", ignored: "Ignored" };
 // The A.over key each counter corrects (none: the counter follows from the others).
@@ -1860,7 +1861,7 @@ function openAttackCard(A) {
     for (const x of shown) {
       const fx = ruleFx(x), reminder = !fx;
       const lit = isOn(x), why = snapped(x) && !lit ? "off: snap shooting" : null;
-      rows.push(el("div", { class: "ac-rule" + (lit ? " on" : "") + (reminder ? " hint" : "") },
+      rows.push(el("div", { class: "ac-rule src-" + E.ruleSource(x.kind) + (lit ? " on" : "") + (reminder ? " hint" : ""), title: SOURCE_NAME[E.ruleSource(x.kind)] },
         el("button", { class: "ac-sw" + (lit ? " on" : ""), title: lit ? "Applied: tap to switch off" : why ? "Off under snap shooting: tap to apply it anyway" : "Tap to switch on", onclick: () => flip(x) }),
         el("span", { class: "ac-rn", onclick: () => { ui.open.has(x.id) ? ui.open.delete(x.id) : ui.open.add(x.id); draw(); } }, x.label.split(" — ")[0] + (ui.open.has(x.id) ? " ▾" : "")),
         why ? el("span", { class: "ac-src" }, why) : reminder ? el("span", { class: "ac-src" }, "reminder") : el("span", { class: "ac-fx" }, fx)));

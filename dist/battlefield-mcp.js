@@ -960,6 +960,7 @@ function attackConditions(ctx = {}) {
   const attackerKeywords = [...attackerSheet?.keywords || attacker.keywords || [], ...attackerSheet?.faction_keywords || [], attackerSheet?.name].filter(Boolean).map((x) => upper(x));
   fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null, attackerKeywords });
   for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading, attackerKeywords });
+  fromText(ctx.detachmentRules, "attacker", "detachment", { attackerKeywords });
   fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
@@ -3067,7 +3068,7 @@ Deno.serve(async (req) => {
         const faction = ds ? stratFaction(ds) : sideFaction(g.state, u.side);
         const det = playerSetup(g.state, u.side).detachment || null;
         const RULES = await contentDoc("rules");
-        const armyRules = [...detachmentList(det).map((dn) => RULES?.detachments?.[faction]?.[dn]).filter(Boolean), ...RULES?.factions?.[faction]?.army || []];
+        const armyRules = RULES?.factions?.[faction]?.army || [], detachmentRules = detachmentList(det).map((dn) => RULES?.detachments?.[faction]?.[dn]).filter(Boolean);
         const conds = attackConditions({
           weapon: {},
           attacker: u,
@@ -3076,6 +3077,7 @@ Deno.serve(async (req) => {
           attackerSheet: ds,
           melee: false,
           attackerRules: armyRules,
+          detachmentRules,
           groupSheets,
           stratagems: stratagemsUsedOn(g.state, group.map((x) => x.id), await allStrats()),
           turn: g.state.turn?.started ? g.state.turn : null

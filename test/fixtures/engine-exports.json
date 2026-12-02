@@ -169,6 +169,7 @@
  "round2",
  "ruleAttackEffect",
  "ruleCondition",
+ "ruleSource",
  "ruleTokens",
  "rulesForUnit",
  "saveStep",

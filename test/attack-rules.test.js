@@ -270,3 +270,16 @@ test("a weapon that hits automatically shows that rule on the hit step, and no r
     assert.deepEqual([...o.likely, ...o.others].filter((x) => x.step === "hit"), []);
   } finally { E.setVocabulary(null); }
 });
+
+test("each rule on an attack says where it comes from: a detachment rule is marked as one, apart from army rules", () => {
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {},
+    attackerRules: [{ name: "Army Rule", summary: "Weapons equipped by this unit have +1 Strength." }],
+    detachmentRules: [{ name: "Detachment Rule", summary: "Weapons equipped by this unit have +1 AP." }] });
+  assert.equal(c.find((x) => x.source === "Army Rule")?.kind, "army");
+  assert.equal(c.find((x) => x.source === "Detachment Rule")?.kind, "detachment");
+});
+
+test("rules on an attack fall into five sources, each drawn in its own style", () => {
+  const src = Object.fromEntries(["core", "weapon", "effect", "army", "detachment", "ability", "leader", "damaged", "target", "stratagem", null].map((k) => [k, E.ruleSource(k)]));
+  assert.deepEqual(src, { core: "core", weapon: "core", effect: "core", army: "army", detachment: "detachment", ability: "ability", leader: "ability", damaged: "ability", target: "ability", stratagem: "stratagem", null: "core" });
+});

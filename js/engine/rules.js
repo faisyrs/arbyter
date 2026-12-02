@@ -589,7 +589,7 @@ export const conditionStep = (e = {}) => (e.autoHit || e.hit || e.hitOn || e.sna
    its attached units', army, detachment and stratagems used on it this phase; the target's) are switched on when the
    engine can check everything their wording asks for, left out when a checked clause fails, and otherwise listed off
    with `when`, the clause to check ("if ..."). Damaged N applies its penalty at N or fewer wounds remaining.
-   ctx: {weapon, attacker, target, attackerSheet, targetSheet, melee, attackerRules, groupSheets: [{sheet, leading}],
+   ctx: {weapon, attacker, target, attackerSheet, targetSheet, melee, attackerRules (army rules), detachmentRules, groupSheets: [{sheet, leading}],
    stratagems: [{name, summary}], turn: {phase, active}, halfRange}. */
 export function attackConditions(ctx = {}) {
   const { weapon: w, attacker = {}, target = {}, attackerSheet, targetSheet, melee } = ctx, out = [];
@@ -654,6 +654,7 @@ export function attackConditions(ctx = {}) {
   const attackerKeywords = [...(attackerSheet?.keywords || attacker.keywords || []), ...(attackerSheet?.faction_keywords || []), attackerSheet?.name].filter(Boolean).map((x) => upper(x));
   fromText(attackerSheet?.abilities, "attacker", "ability", { leading: ctx.attackerLeading ?? attacker.attachedTo != null, attackerKeywords });
   for (const g of ctx.groupSheets || []) fromText(g.sheet?.abilities, "attacker", "leader", { leading: !!g.leading, attackerKeywords });
+  fromText(ctx.detachmentRules, "attacker", "detachment", { attackerKeywords });
   fromText(ctx.attackerRules, "attacker", "army", { attackerKeywords });
   fromText(ctx.stratagems, "attacker", "stratagem", { used: true, attackerKeywords });
   fromText(targetSheet?.abilities, "target", "target");
@@ -661,6 +662,11 @@ export function attackConditions(ctx = {}) {
   if (r.autoHit) return out.filter((c) => c.step !== "hit" || c.effect?.autoHit || (c.effect?.chars?.A && !Object.keys(c.effect).some((k) => k !== "chars")));
   return out;
 }
+/** Where a rule on an attack comes from, as one of five sources the card draws apart: the core rules (weapon
+    keywords and effects among them), the army rule, the detachment, a unit's own abilities (its leader's, its Damaged
+    profile, the target's) and stratagems. */
+const SOURCE_OF_KIND = { army: "army", detachment: "detachment", ability: "ability", leader: "ability", damaged: "ability", target: "ability", stratagem: "stratagem" };
+export const ruleSource = (kind) => SOURCE_OF_KIND[kind] || "core";
 /* Weapon rules the player can switch on for one attack (a stratagem or an ability may grant them): `likely` are the
    common ones for this kind of attack, `others` the rest the engine can apply, including a critical-wounds rule for each
    of the target's keywords. Each is a condition, off, like those from attackConditions; rules in `have` are left out. */
