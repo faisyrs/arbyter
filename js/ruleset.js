@@ -12,7 +12,7 @@ export const RULESET = Object.freeze({
   objectiveRange: 3,               // fallback reach from the marker edge (inches) when no terrain area holds the marker
   objectiveMarkerMm: 40,           // objective marker diameter
   critOn: 6,                       // unmodified roll that is a critical hit or wound
-  coherency: Object.freeze({ range: 2, bigUnit: 7, bigUnitNeighbours: 2, maxSpread: 8 }), // neighbours within range; a unit of bigUnit+ models needs 2; no two models more than maxSpread apart
+  coherency: Object.freeze({ range: 2, maxSpread: 8 }), // every model within range of another model of its unit; no two models more than maxSpread apart
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),               // arrival round and keep-out (inches)
   chargeRange: 12,                 // targets a charge can be declared against (inches)
   // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.

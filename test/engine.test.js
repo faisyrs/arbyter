@@ -1189,3 +1189,15 @@ test("Ld stays between 5+ and 8+; a charge roll is at most 12; a stratagem's CP 
   assert.equal(E.useStratagem(s, "p1", { name: "X", cp: 1, cpChange: 2 }).cp, 2);
   assert.equal(E.useStratagem(s, "p1", { name: "Y", cp: 1, cpChange: -3 }).cp, 0);
 });
+
+test("coherency (11th edition): every model within 2″ of another model of its unit, whatever the unit's size; none more than 8″ apart", () => {
+  const line = inf(3, "p1", 10, 10, 7); // seven models in a row: the end ones have one neighbour each
+  line.models.forEach((m, i) => { m.x = i * 1.5; m.y = 0; });
+  assert.deepEqual(E.coherency(game([line]), line).issues, []);
+  const gap = inf(4, "p1", 10, 10, 3);
+  gap.models.forEach((m, i) => { m.x = i * 1.5; m.y = 0; });
+  gap.models[2].x = 7;
+  const c = E.coherency(game([gap]), gap);
+  assert.match(c.issues.join(" | "), /More than 2″ from the rest of its unit: /);
+  assert.doesNotMatch(c.issues.join(" | "), /neighbour/);
+});

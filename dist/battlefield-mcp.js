@@ -15,8 +15,8 @@ var RULESET = Object.freeze({
   // objective marker diameter
   critOn: 6,
   // unmodified roll that is a critical hit or wound
-  coherency: Object.freeze({ range: 2, bigUnit: 7, bigUnitNeighbours: 2, maxSpread: 8 }),
-  // neighbours within range; a unit of bigUnit+ models needs 2; no two models more than maxSpread apart
+  coherency: Object.freeze({ range: 2, maxSpread: 8 }),
+  // every model within range of another model of its unit; no two models more than maxSpread apart
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),
   // arrival round and keep-out (inches)
   chargeRange: 12,
@@ -1697,7 +1697,6 @@ function coherency(state2, u) {
   const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
   const n = polys.length;
   if (n < 2) return { ok: true, issues: [] };
-  const need = n >= RULESET.coherency.bigUnit ? RULESET.coherency.bigUnitNeighbours : 1;
   const near = Array(n).fill(0);
   const issues = [];
   let worst = 0;
@@ -1710,8 +1709,8 @@ function coherency(state2, u) {
       }
       worst = Math.max(worst, d);
     }
-  const isolated = polys.filter((_, i) => near[i] < need).map((p) => p.label);
-  if (isolated.length) issues.push("Needs " + need + " neighbour(s) within " + RULESET.coherency.range + "\u2033: " + isolated.join(", "));
+  const isolated = polys.filter((_, i) => !near[i]).map((p) => p.label);
+  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "\u2033 from the rest of its unit: " + isolated.join(", "));
   if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
   return { ok: !issues.length, issues, maxSeparation: round2(worst) };
 }
@@ -3045,7 +3044,7 @@ var tools = [
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
   { name: "objective_control", description: "Objective control (11th): OC of every model whose footprint overlaps the objective terrain area (shaken = 0)", inputSchema: { type: "object", properties: { game_id: GAME }, required: ["game_id"] } },
-  { name: "check_coherency", description: "Unit coherency issues (2\u2033 neighbours, 8\u2033 spread), optionally for one side", inputSchema: { type: "object", properties: { game_id: GAME, side: SIDE }, required: ["game_id"] } },
+  { name: "check_coherency", description: "Unit coherency issues (a model more than 2\u2033 from the rest of its unit, models more than 8\u2033 apart), optionally for one side", inputSchema: { type: "object", properties: { game_id: GAME, side: SIDE }, required: ["game_id"] } },
   { name: "get_datasheet", description: "Compact datasheet (profiles, weapons, ability names+summaries, keywords). Look up by name or by a unit in a game.", inputSchema: { type: "object", properties: { name: { type: "string" }, game_id: GAME, unit: UNIT, faction: { type: "string" } } } },
   { name: "search_datasheets", description: "Find datasheets by partial name or keyword", inputSchema: { type: "object", properties: { query: { type: "string" }, faction: { type: "string" } }, required: ["query"] } },
   { name: "search_rules", description: "Find rules that apply to a unit or side, filtered by tags. Sources: the unit's (and attached units') abilities, weapon abilities from its weapons, army rules, the detachment rule (from game setup or 'detachment') and stratagems. Tags: event (" + Object.keys(RULE_VOCAB.events).join("|") + "), condition (" + Object.keys(RULE_VOCAB.conditions).join("|") + "), affects (" + Object.keys(RULE_VOCAB.affects).join("|") + "), plus any tags the game's content defines; a tag can also be given by the game's own name for it (results show that name); phase, turn (yours|opponents from that unit's side). now=true uses the current phase/turn. query matches words in name/text. Returns one line per rule with its full summary and tags.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, detachment: { type: "string" }, event: { type: "array", items: { type: "string" } }, condition: { type: "array", items: { type: "string" } }, affects: { type: "array", items: { type: "string" } }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, query: { type: "string" }, kinds: { type: "array", items: { type: "string", enum: ["ability", "datasheet", "core", "weapon", "army", "detachment", "stratagem", "damaged", "transport", "leader", "wargear"] } }, limit: { type: "integer", minimum: 1, maximum: 80 } } } },

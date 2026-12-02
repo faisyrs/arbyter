@@ -441,14 +441,15 @@ export function sightQuads(f) {
   return out;
 }
 
-/* ---------- coherency ---------- */
+/* ---------- coherency ----------
+   Every model within 2″ of at least one other model of its unit (a leader and its bodyguard count as one unit), and
+   no two of its models more than 8″ apart. */
 
 export function coherency(state, u) {
   const group = attachedGroup(state, u).filter(isOnTable);
   const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
   const n = polys.length;
   if (n < 2) return { ok: true, issues: [] };
-  const need = n >= RULESET.coherency.bigUnit ? RULESET.coherency.bigUnitNeighbours : 1;
   const near = Array(n).fill(0);
   const issues = [];
   let worst = 0;
@@ -458,8 +459,8 @@ export function coherency(state, u) {
       if (d <= RULESET.coherency.range + EPS) { near[i]++; near[j]++; }
       worst = Math.max(worst, d);
     }
-  const isolated = polys.filter((_, i) => near[i] < need).map((p) => p.label);
-  if (isolated.length) issues.push("Needs " + need + " neighbour(s) within " + RULESET.coherency.range + "″: " + isolated.join(", "));
+  const isolated = polys.filter((_, i) => !near[i]).map((p) => p.label);
+  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "″ from the rest of its unit: " + isolated.join(", "));
   if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "″ apart (max " + worst.toFixed(2) + "″)");
   return { ok: !issues.length, issues, maxSeparation: round2(worst) };
 }
