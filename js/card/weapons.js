@@ -177,7 +177,7 @@ export function weaponsTab(W) {
       el("button", { class: "wt-link", title: "The unit's stratagems, abilities and detachment rules", onclick: () => (W.melee ? openFightCard : openShootCard)(W.attacker, { rulesOnly: true }) }, "Rules & stratagems"),
       el("button", { class: "ac-x", title: "Close", onclick: close }, "✕"));
     const strip = el("div", { class: "ac-steps" }, el("button", { class: firing ? "" : "cur", onclick: () => toTab("targets") }, "Targets"),
-      el("button", { class: firing ? "cur" : "", onclick: () => toTab("attack") }, verb), ["Hit", "Wound", "Save", "Damage"].map((k) => el("button", { disabled: true }, k)));
+      el("button", { class: firing ? "cur" : "", onclick: () => toTab("attack") }, verb), ["Attacks", "Hit", "Wound", "Save", "Damage"].map((k) => el("button", { disabled: true }, k)));
     const zone = el("div", { class: "wt-zone" }, none, ...tAreas,
       !W.labels.length ? el("p", { class: "muted" }, "No " + (W.melee ? "melee" : "ranged") + " weapons (link a datasheet or import the army list).") : null,
       !W.targets.length ? el("p", { class: "muted" }, "No targets.") : null);

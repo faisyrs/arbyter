@@ -167,3 +167,8 @@ test("a weapon can be put on any target: one the rules don't allow turns orange,
   const kinds = src.slice(src.indexOf("function kindsOn("), src.indexOf("\n}\n", src.indexOf("function kindsOn(")));
   assert.doesNotMatch(kinds, /reach\[t\.id\]\?\.ok/, "a warned weapon still fires");
 });
+
+test("the Targets and Shoot tabs show the same strip as the card", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  assert.match(src, /\["Attacks", "Hit", "Wound", "Save", "Damage"\]/);
+});
