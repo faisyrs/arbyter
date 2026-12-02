@@ -286,10 +286,8 @@ export function openAttackCard(A) {
   const skill = () => (A.opts.melee && A.w.WS != null) || A.w.BS == null ? "WS" : "BS";
   const OWN = { A: () => A.w.A, BS: () => A.hitOn, WS: () => A.hitOn, S: () => A.w.S, T: () => A.setup.T, Sv: () => A.setup.Sv, Inv: () => A.setup.invuln, AP: () => A.w.AP };
   const plain = (key, ch) => (ch ? charSum(ch, shown(key, OWN[key])) : [key + " ", shown(key, OWN[key])]);
-  // The second line of the title on the Save and Damage tabs (Hit and Wound have their own start lines): Save has Sv
-  // and Inv on the left and AP on the right, Damage has S and T.
+  // The second line of the title on the Damage tab: S and T (Hit, Wound and Save show theirs in their own lines).
   const statLine = (step, S) => {
-    if (step === "save") return el("div", { class: "ac-l3" }, el("span", {}, S.save.groups ? "Sv by group" : ["Sv ", shown("Sv", OWN.Sv), " / Inv ", shown("Inv", OWN.Inv)]), el("span", {}, plain("AP", S.save.char)));
     if (step === "damage") return el("div", { class: "ac-l3" }, el("span", {}, plain("S", S.wound.char)), el("span", {}, plain("T", S.wound.charT)));
     return null;
   };
@@ -317,7 +315,7 @@ export function openAttackCard(A) {
     const body = step === "damage" ? damageParts(c) : step === "attacks" ? attacksParts(c) : stepParts(c, step);
     const bodyEl = el("div", { class: "ac-body", style: "display:contents" }, body);
     if (A.applied) for (const n of bodyEl.querySelectorAll("button, select, input")) n.disabled = true;
-    box.replaceChildren(head, strip, A.applied ? el("div", { class: "ac-ro" }, "Applied: use Undo to change it.") : null, bodyEl);
+    box.replaceChildren(...[head, strip, A.applied ? el("div", { class: "ac-ro" }, "Applied: use Undo to change it.") : null, bodyEl].filter(Boolean));
   };
   // The rules for one step: a switch, the name (tap for its text, in place), what it does.
   // Under snap shooting, hit crits and hit re-rolls are off unless the player forces a rule back on.
@@ -376,12 +374,17 @@ export function openAttackCard(A) {
     btn(A.ui.pickDrop === key ? "✓ Done" : "Drop dice…", () => { A.ui.pickDrop = A.ui.pickDrop === key ? null : key; A.pickRe = null; draw(); }, { title: "Tap dice to drop them or bring them back" }));
   // The Save tab's target: the sum of its modifiers, a number that can be typed over, and − / + for one easier or harder.
   const targetLine = (c, key, st, after) => {
-    const base = st.groups ? "Best save in the unit" // each group's own target is in the list below; − / + and a typed number change every group's armour save
-      : st.invuln ? "Save on (invulnerable, ignores AP)" : "Save on"; // Sv, Inv and AP are on the Save tab's title line
+    // One group (or no groups): its Sv (and Inv) against the weapon's AP. Several: each group's comparison is in the list
+    // below; − / + and a typed number here change every group's armour save.
+    saveChar = st.char;
+    const g1 = st.groups?.length === 1 ? st.groups[0] : null;
+    const base = g1 ? ["Sv " + g1.Sv + "+", g1.invuln != null ? " / Inv " + g1.invuln + "+" : "", " vs ", ...[].concat(plain("AP", st.char)), " →"]
+      : st.groups ? "Every group's save"
+      : ["Sv ", shown("Sv", OWN.Sv), " / Inv ", shown("Inv", OWN.Inv), " vs ", ...[].concat(plain("AP", st.char)), " →"];
     const need = st.need == null ? "?" : st.need >= 7 ? "no save" : st.need + "+";
     return el("div", { class: "ac-line" }, after ? "Need" : base,
       after ? null : st.parts.map((p) => el("span", { title: p.label }, (p.delta > 0 ? "+" : "−") + Math.abs(p.delta))),
-      "=", typed(need, "", "Tap to type the number", (v) => { if (v == null) delete A.set[key]; else A.set[key] = v; }),
+      after || !Array.isArray(base) ? "=" : null, typed(need, "", "Tap to type the number", (v) => { if (v == null) delete A.set[key]; else A.set[key] = v; }),
       st.fixed ? el("span", { class: "ac-src" }, "(fixed)") : null,
       btn("−", () => { A.adj[key] = (A.adj[key] ?? 0) - 1; draw(); }, { title: "One easier armour save (an invulnerable save is never modified)" }),
       btn("+", () => { A.adj[key] = (A.adj[key] ?? 0) + 1; draw(); }, { title: "One harder armour save (an invulnerable save is never modified)" }),
@@ -431,10 +434,14 @@ export function openAttackCard(A) {
       el("span", {}, COUNTER_LABEL[st[w].key] || st[w].key));
   }));
   // The Save step's allocation groups, in order, with Auto, the order picker and (for a precision weapon) the switch.
-  const needText = (g) => (g.invuln != null && g.invuln <= g.need ? "InSv " + g.invuln + "+ (ignores AP)"
-    : (g.need >= 7 ? "no armour save" : "Sv " + g.Sv + "+ → " + g.need + "+") + (g.invuln != null ? " · InSv " + g.invuln + "+" : ""));
+  // AP after the rules that change it, as the datasheet writes it ("-1").
+  let saveChar = null; // the save step's AP (set by targetLine, drawn before the group list)
+  const apShown = () => { const ch = saveChar; const n = ch?.value ?? ch?.base ?? A.w.AP; return typeof n === "number" ? String(n ? -n : 0) : String(n ?? "0"); };
+  const needText = (g) => (g.invuln != null && g.invuln <= g.need ? "Inv " + g.invuln + "+ (ignores AP)"
+    : (g.need >= 7 ? "no armour save" : "Sv " + g.Sv + "+" + " · AP " + apShown() + " → " + g.need + "+") + (g.invuln != null ? " · Inv " + g.invuln + "+" : ""));
   // The order (and a precision choice) is declared before the save rolls: once the dice are rolled it is fixed.
-  const groupList = (st) => { const declared = Array.isArray(A.save) && A.save.length > 0, fixedT = "The order was declared before the save rolls"; return el("div", { class: "ac-groups" },
+  const groupList = (st) => { if (st.groups.length < 2) return null; // one group: nothing to order
+    const declared = Array.isArray(A.save) && A.save.length > 0, fixedT = "The order was declared before the save rolls"; return el("div", { class: "ac-groups" },
     el("div", { class: "ac-gh" }, el("span", {}, "Allocation order" + (declared ? " (declared)" : "")),
       btn(A.alloc?.auto !== false ? "Auto ✓" : "Auto", () => { A.alloc.auto = true; draw(); }, { title: declared ? fixedT : "A legal order that favours the target", disabled: declared }),
       btn("Change order", () => { close(); startOrderPick(A, st.groups); }, { title: declared ? fixedT : "Tap models on the board in the order their groups take attacks", disabled: declared })),

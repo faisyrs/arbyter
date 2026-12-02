@@ -1,5 +1,6 @@
 // The attack card's header: the unit and its firing models against the target, the weapon and its count beneath,
 // and every name opening its definition.
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appSource } from "./app-source.js";
@@ -35,13 +36,31 @@ test("without labels the counts fall back to the query", () => {
   assert.deepEqual(headCounts(null, { models: 2, shots: 5 }), { models: 2, weapon: 5 });
 });
 
-test("the Save tab shows Sv, Inv and AP and the Damage tab S and T, as plain values a long press corrects", () => {
+test("the Save tab's line shows Sv, Inv and AP and the Damage tab S and T, as plain values a long press corrects", () => {
   const src = appSource();
   const line = src.slice(src.indexOf("const statLine = "), src.indexOf("const draw = ", src.indexOf("const statLine = ")));
-  assert.match(line, /step === "save"[\s\S]{0,260}"Sv by group"[\s\S]{0,200}" \/ Inv "[\s\S]{0,120}plain\("AP"/);
+  const target = src.slice(src.indexOf("const targetLine ="), src.indexOf("/* The Hit and Wound tabs' start line"));
+  assert.match(target, /" \/ Inv ", shown\("Inv", OWN\.Inv\)/);
   assert.match(line, /step === "damage"[\s\S]{0,200}plain\("S"[\s\S]{0,120}plain\("T"/);
   const shown = src.slice(src.indexOf("const shown = "), src.indexOf("const OWN = ", src.indexOf("const shown = ")));
   assert.match(shown, /holdable\([\s\S]{0,80}openCorrection\(/, "each value is holdable");
   assert.doesNotMatch(shown, /onclick|input/, "no typing");
   assert.match(src, /sh\?\.profiles\?\.\[0\]/, "the target's values are corrected on the first profile");
+});
+
+test("the card never prints a missing piece as the word null", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  assert.match(card, /box\.replaceChildren\(\.\.\.\[head, strip, A\.applied \? [^\n]*\]\.filter\(Boolean\)\)/);
+});
+
+test("the Save tab compares Sv with AP per group, in one clean line when there is one group", () => {
+  const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
+  const stat = card.slice(card.indexOf("const statLine ="), card.indexOf("const draw = () =>"));
+  assert.doesNotMatch(stat, /Sv by group/, "no save line above the tabs");
+  assert.match(card, /const needText = \(g\) =>[\s\S]{0,200}" · AP " \+ apShown\(\)/);
+  const groups = card.slice(card.indexOf("const groupList ="), card.indexOf("// The save dice lowest first"));
+  assert.match(groups, /if \(st\.groups\.length < 2\) return null/, "one group: nothing to order");
+  const target = card.slice(card.indexOf("const targetLine ="), card.indexOf("/* The Hit and Wound tabs' start line"));
+  assert.match(target, /st\.groups\?\.length === 1/);
+  assert.match(target, /plain\("AP", st\.char\)/);
 });
