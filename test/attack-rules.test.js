@@ -170,9 +170,8 @@ test("a critical-wounds rule switched on lowers the critical wound roll", () => 
 test("a rule whose effect comes from a D6 table is offered off, to switch on when the roll gives it", () => {
   const r = [{ name: "Wild Gadgets", summary: "In your Shooting phase, when a unit's ranged attacks all target one enemy unit, roll one D6: 1 the target gets a 4+ invulnerable save; 2-3 another enemy unit within 3\" suffers D3 mortal wounds; 4 those attacks get +1 to hit rolls; 5 the target loses cover; 6 the target has -1 Toughness." }];
   const c = E.attackConditions({ weapon: { name: "Gun" }, attacker: { side: "p1" }, target: { side: "p2" }, attackerSheet: { keywords: ["GADGETEER"], abilities: [] }, melee: false, attackerRules: r, turn: { phase: "shooting", active: "p1", started: true } });
-  assert.equal(c.length, 1);
-  assert.equal(c[0].on, false);
-  assert.match(c[0].when, /roll/);
+  assert.equal(c.length, 2); // the +1 to hit row and the -1 Toughness row
+  assert.ok(c.every((x) => !x.on && /roll/.test(x.when)));
 });
 
 /* ---------- cover and snap shooting are conditions; a stratagem the other side used reaches its unit's attack ---------- */
@@ -228,7 +227,7 @@ test("a D6 table becomes one switch per row the engine can apply, each off until
 test("a table row the engine can't apply is left out; the others still appear", () => {
   const rule = { name: "Rule B", summary: "In your Shooting phase, roll one D6: 1 the target gains a 4+ invulnerable save; 2-3 another enemy unit suffers D3 mortal wounds; 4 those attacks get +1 to hit rolls; 6 the target has -1 Toughness." };
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [rule] });
-  assert.deepEqual(c.filter((x) => x.source === "Rule B").map((x) => x.id.split(":row:")[1]), ["4"]);
+  assert.deepEqual(c.filter((x) => x.source === "Rule B").map((x) => x.id.split(":row:")[1]), ["4", "6"]);
 });
 test("a plain +1 Strength rule is switched on; the switched-on changes reach conditionEffects with their rule's label", () => {
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [{ name: "Rule C", summary: "Weapons equipped by this unit have +1 Strength." }] });
@@ -326,4 +325,24 @@ test("a rule that offers a choice becomes one switch per option", () => {
 test("a rule that changes two characteristics is listed on both steps it changes", () => {
   const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: [{ name: "Both", summary: "Weapons equipped by this unit have +1 Strength and +1 AP." }] });
   assert.deepEqual(c.find((x) => x.source === "Both")?.steps, ["wound", "save"]);
+});
+
+test("a target's rule changing its own Toughness is read; an attacker's own Toughness is not part of its attacks", () => {
+  assert.deepEqual(E.ruleAttackEffect("Models in this unit have +1 Toughness.", "target").chars, { T: [{ op: "add", v: 1 }] });
+  assert.equal(E.ruleAttackEffect("Models in this unit have +1 Toughness.").chars, undefined);
+  assert.deepEqual(E.ruleAttackEffect("Until the end of the phase, the target unit has -1 Toughness.").chars, { T: [{ op: "sub", v: 1 }] });
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, targetSheet: { abilities: [{ name: "Thick Hide", summary: "Models in this unit have +1 Toughness." }] } });
+  assert.deepEqual([c.find((x) => x.source === "Thick Hide")?.step, c.find((x) => x.source === "Thick Hide")?.kind], ["wound", "target"]);
+});
+
+test("an army aura that worsens enemy Toughness is offered off, to check the range", () => {
+  const rules = [
+    { name: "Blight Aura", summary: "Each enemy unit within Blight Range of one or more units from your army has -1 Toughness." },
+    { name: "Blight Aura B", summary: "While an enemy unit is within Blight Range of this unit, subtract 1 from the Toughness characteristic of models in that unit." }];
+  const c = E.attackConditions({ weapon: { name: "W", BS: "4+" }, attacker: {}, target: {}, attackerRules: rules });
+  for (const name of ["Blight Aura", "Blight Aura B"]) {
+    const x = c.find((y) => y.source === name);
+    assert.deepEqual([x?.step, x?.on, JSON.stringify(x?.effect.chars)], ["wound", false, JSON.stringify({ T: [{ op: "sub", v: 1 }] })], name);
+    assert.match(x.when, /range/i, name);
+  }
 });

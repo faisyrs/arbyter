@@ -246,3 +246,16 @@ test("a typed unsaved count below the critical-wound mortal count caps the morta
   const s = E.attackSteps(base({ over: { attacks: 3, woundRolls: 3, dev: 3, saveRolls: 0, unsaved: 2 }, damage: "2" }));
   assert.deepEqual([s.damage.dev, s.damage.failed, s.damage.split.dev.length, s.damage.split.saves.length], [2, 0, 2, 0]);
 });
+
+test("the wound step shows the Toughness as a sum when rules change it, and wounds against the changed Toughness", () => {
+  const s = E.attackSteps(base({ conds: [on("t", { chars: { T: [{ op: "add", v: 1 }] } }, "Thick Hide")], weapon: { A: 6, S: 4, AP: 0, D: 1 }, target: { T: 4, Sv: 3 } })).wound;
+  assert.deepEqual([s.T, s.charT?.base, s.charT?.value, s.base], [5, 4, 5, 5]);
+  const none = E.attackSteps(base({ weapon: { A: 6, S: 4, AP: 0, D: 1 }, target: { T: 4, Sv: 3 } })).wound;
+  assert.deepEqual([none.T, none.charT], [4, null]);
+});
+
+test("the wound line shows Strength and Toughness, each as a sum when rules change it, and the log records both as changed", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /st\.charT \? charSum\(st\.charT\)/);
+  assert.match(src, /T: c\.steps\.wound\.T \?\? A\.setup\.T/);
+});
