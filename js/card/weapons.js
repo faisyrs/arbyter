@@ -4,7 +4,7 @@
 import * as E from "../engine.js";
 import { el, btn, toast } from "../ui/dom.js";
 import { units, gs, sheetFor, membersOf, groupOf, terrain, logDice, openShootCard, openFightCard, finishUnit } from "../ui/bridge.js";
-import { newAttack, openAttackCard, attackCalc } from "./card.js";
+import { newAttack, openAttackCard, attackCalc, refreshAttack } from "./card.js";
 
 document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
 #attackCard .wa{border:1px dashed #9fb6c366;border-radius:10px;padding:6px;min-height:40px}#attackCard .wa.tgt{border-style:solid;border-color:#ffd45c88}#attackCard .wa.chr{margin:6px 0 0 14px;border-color:#ff9f6b88}
@@ -68,7 +68,7 @@ function kindsOn(W, t) {
 function fire(W, t, kind) {
   const key = t.id + "|" + kind.key, ids = kind.labels.map((l) => l.id);
   const P = W.pending.get(key);
-  if (P && P.fired.length === ids.length && ids.every((id) => P.fired.includes(id))) { W.pick = { target: t.id, kind: kind.key, A: P }; return W.draw(); }
+  if (P && P.fired.length === ids.length && ids.every((id) => P.fired.includes(id))) { refreshAttack(P); W.pick = { target: t.id, kind: kind.key, A: P }; return W.draw(); }
   const w = profileOf(W, kind.labels[0]);
   if (!w) return toast("No profile for " + kind.weapon + " on the datasheet.");
   const q = E.fireQuery(kind.labels, W.placed, t.id, kind.weapon);
@@ -95,6 +95,7 @@ function fire(W, t, kind) {
     No target. */
 export function backToWeapons(A) {
   const W = A.from;
+  W.profiles = new Map(); // a datasheet correction made during the attack reaches the next one
   if (A.applied) { for (const id of A.fired || []) W.done.add(id); W.pending.delete(A.pendingKey); W.pick = null; }
   // Slain models are only marked until the activation ends: a member counts as gone once none of its models lives.
   const alive = (v) => ({ ...v, models: (v.models || []).filter((m) => !m.slain) });

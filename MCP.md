@@ -191,6 +191,8 @@ Datasheet corrections: the content's editor (a user listed in `content_editors`,
 profile or weapon to the shared `datasheets` table with `datasheet_correct(slug, part, name, key, value)`, where part is `profiles`, `ranged` or `melee`.
 `is_content_editor()` tells the app whether to offer it. Everyone else gets an error.
 
+A game also carries its own corrections in `state.datasheetFixes`; they correct its datasheets for everyone playing it, the AI opponent included. `get_datasheet` and `find_targets` return the corrected values.
+
 ## Actions
 Every change to a game is an action applied by the engine (`js/engine/actions.js`): `E.apply(state, action, world)` and
 `E.applyAll(state, actions, world)` return `{ state, events, warnings, applied }`. They are pure (the input is cloned)

@@ -1,7 +1,7 @@
 // Rule pop-ups: any rule name or keyword as a link that opens its rule over the current dialog.
 import * as E from "../engine.js";
 import { el, btn, toast, sheet, holdable } from "../ui/dom.js";
-import { rules, loadRules, gs, act, commit, session, cloudRequest } from "../ui/bridge.js";
+import { rules, loadRules, gs, snap, act, commit, session, cloudRequest } from "../ui/bridge.js";
 
 /* Every dialog closes with the ✕ at its top right (it stays in view while the dialog scrolls). */
 document.head.append(el("style", {}, `dialog.hud .dhead,dialog.rulepop .dhead{position:sticky;top:-12px;margin:-12px -12px 6px;padding:10px 12px 6px;background:#1b2a35;display:flex;align-items:flex-start;gap:8px;z-index:3}
@@ -58,7 +58,7 @@ export function openCorrection(sheetSlug, part, name, key, value, opts = {}) {
     const save = async () => {
       const v = input.value.trim().replace("\u2212", "-");
       if (!v) return toast("Type the new value.");
-      act({ type: "datasheet_fix", sheet: sheetSlug, part, name, key, value: v });
+      snap(); act({ type: "datasheet_fix", sheet: sheetSlug, part, name, key, value: v });
       let note = sheetName + " " + name + ": " + key + " " + (value ?? "–") + " \u2192 " + v;
       if (db.checked) {
         try { await cloudRequest("/rest/v1/rpc/datasheet_correct", { method: "POST", body: { p_slug: sheetSlug, p_part: part, p_name: name, p_key: key, p_value: v } }); note += " (database updated)"; }
@@ -66,7 +66,7 @@ export function openCorrection(sheetSlug, part, name, key, value, opts = {}) {
       }
       finish(note);
     };
-    const undo = () => { act({ type: "datasheet_fix", sheet: sheetSlug, part, name, key, value: null }); finish(sheetName + " " + name + ": " + key + " correction removed"); };
+    const undo = () => { snap(); act({ type: "datasheet_fix", sheet: sheetSlug, part, name, key, value: null }); finish(sheetName + " " + name + ": " + key + " correction removed"); };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
     body.append(el("p", {}, el("b", {}, sheetName), " \u00b7 ", name), el("p", { class: "muted" }, key + " is now " + (value ?? "\u2013") + (existing ? " (corrected for this game)" : "")),
       input, dbRow, el("div", { class: "btns", style: "margin-top:10px" }, btn("Save", save), btn("Cancel", () => d.close()), existing ? btn("Undo correction", undo) : null));
@@ -81,9 +81,11 @@ const WEAPON_COLS = { ranged: [["range", "Range"], ["A", "A"], ["BS", "BS"], ["S
 export function openWeapon(w, sheetData, opts = {}) {
   const part = (sheetData?.melee || []).some((x) => x.name === w.name) && !(sheetData?.ranged || []).some((x) => x.name === w.name) ? "melee" : (sheetData?.ranged || []).some((x) => x.name === w.name) ? "ranged" : (w.WS != null ? "melee" : "ranged");
   const cols = WEAPON_COLS[part], ctx = { sheet: sheetData };
+  // After a correction the popup shows the corrected values: opts.fresh() gives the weapon and sheet as they are now.
+  const done = () => { opts.onDone?.(); if (opts.fresh) { d.close(); openWeapon(...opts.fresh(), opts); } };
   const cell = (key) => {
     const v = w[key], td = el("td", {}, v == null || v === "" ? "–" : String(v));
-    if (sheetData?.slug) holdable(td, () => openCorrection(sheetData.slug, part, w.name, key, v == null ? "" : String(v), { sheetName: sheetData.name, onDone: opts.onDone }));
+    if (sheetData?.slug) holdable(td, () => openCorrection(sheetData.slug, part, w.name, key, v == null ? "" : String(v), { sheetName: sheetData.name, onDone: done }));
     return td;
   };
   const d = el("dialog", { class: "rulepop" });

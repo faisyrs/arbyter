@@ -284,7 +284,7 @@ export function openAttackCard(A) {
         el("div", { class: "ac-l1" }, el("span", { class: "unit", role: "button", tabindex: "0", onclick: () => openSheet(A.m, sheetFor(A.m)) }, A.m.name + times(models)),
           el("span", { class: "arr" }, "vs."),
           el("span", { class: "tgt", role: "button", tabindex: "0", style: "color:" + SIDE_COLOR[A.v.side], onclick: () => openSheet(A.v, sheetFor(A.v)) }, A.v.name)),
-        el("div", { class: "ac-l2" }, el("span", { class: "wpn", role: "button", tabindex: "0", onclick: () => openWeapon(A.w, sheetFor(A.m), { onDone: () => { refreshAttack(A); draw(); } }) }, A.w.name + times(weapon))), statLine(step, S)),
+        el("div", { class: "ac-l2" }, el("span", { class: "wpn", role: "button", tabindex: "0", onclick: () => openWeapon(A.w, sheetFor(A.m), { onDone: () => { refreshAttack(A); draw(); }, fresh: () => [A.w, sheetFor(A.m)] }) }, A.w.name + times(weapon))), statLine(step, S)),
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));

@@ -26,3 +26,30 @@ test("a weapon's rolled number of attacks is kept until its attack is applied, a
   assert.match(src, /E\.weaponLabels\(\{[^}]*membersOf/, "reach counts every member of the target unit");
   assert.match(src, /E\.unplaceDestroyed\([\s\S]{0,120}membersOn\(/, "a target is gone only when none of its members has a living model");
 });
+
+// Browser-only code: checked through appSource() and the module text.
+test("a datasheet correction reaches the next attack fired from the Weapons tab", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  const back = src.slice(src.indexOf("export function backToWeapons("), src.indexOf("export function weaponsTab("));
+  assert.match(back, /W\.profiles = new Map\(\)/, "the weapon profiles are read again after an attack");
+  const fire = src.slice(src.indexOf("function fire("), src.indexOf("\n}\n", src.indexOf("function fire(")));
+  assert.match(fire, /refreshAttack\(P\)/, "a reopened pending attack is refreshed");
+});
+
+test("a long press works on a phone, only from the primary button, and a correction shows at once", () => {
+  const dom = readFileSync(new URL("../js/ui/dom.js", import.meta.url), "utf8");
+  const hold = dom.slice(dom.indexOf("export function holdable("));
+  assert.match(hold, /userSelect: "none"/);
+  assert.match(hold, /webkitTouchCallout: "none"/);
+  assert.match(hold, /touchAction: "manipulation"/);
+  assert.match(hold, /if \(e\.button\) return/);
+  assert.match(hold, /"contextmenu", \(e\) => e\.preventDefault\(\)/);
+  const pop = readFileSync(new URL("../js/card/popups.js", import.meta.url), "utf8");
+  assert.match(pop, /snap\(\); act\(\{ type: "datasheet_fix"[^\n]*value: v/, "a correction is its own undo step");
+  assert.match(pop, /opts\.fresh\(\)/, "the weapon popup is shown again with the corrected values");
+});
+
+test("MCP.md says a game's corrections reach everyone", () => {
+  const md = readFileSync(new URL("../MCP.md", import.meta.url), "utf8");
+  assert.match(md, /state\.datasheetFixes/);
+});
