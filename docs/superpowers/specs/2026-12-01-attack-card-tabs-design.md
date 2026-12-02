@@ -119,8 +119,8 @@ Mortar ×3                              <- weapons per model
 ## Settled in review
 - **Surplus dice.** When an upstream change (a re-rolled hit) leaves a step with more rolled dice than it needs, the
   surplus fade out as "extra" at the end of the row and don't count; the engine picks them as it does today.
-- **The dice count.** Adding or removing unrolled dice overrides the count the engine works out, until that step's dice
-  are rolled again.
+- **The dice count.** Adding or removing unrolled dice overrides the count the engine works out, until an earlier step's
+  dice are rolled again.
 - **Re-rolls.** A re-roll rule switched on still re-rolls automatically when Roll is pressed. Dragging a die back
   re-rolls it once, as the rules allow; under snap shooting, which allows no re-rolls, it is refused with a note.
 
