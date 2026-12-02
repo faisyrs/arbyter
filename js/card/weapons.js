@@ -7,11 +7,11 @@ import { units, gs, sheetFor, membersOf, groupOf, terrain, logDice, openShootCar
 import { newAttack, openAttackCard, attackCalc, refreshAttack } from "./card.js";
 
 document.head.append(el("style", {}, `#attackCard .wt-zone{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
-#attackCard .wa{border:1px dashed #9fb6c366;border-radius:10px;padding:6px;min-height:40px}#attackCard .wa.tgt{border-style:solid;border-color:#ffd45c88}#attackCard .wa.chr{margin:6px 0 0 14px;border-color:#ff9f6b88}
+#attackCard .wa{border:1px dashed #9fb6c366;border-radius:10px;padding:6px;min-height:40px}#attackCard .wa.tgt{flex:1 0 auto;border-style:solid;border-color:#ffd45c88}#attackCard .wa.chr{margin:6px 0 0 14px;border-color:#ff9f6b88}
 #attackCard .wa.over{background:#226c8955;border-color:#9fd3ff}#attackCard .wa-h{display:flex;align-items:center;gap:6px;font:700 12px system-ui;color:#8fb0c2;margin-bottom:4px}#attackCard .wa-h b{flex:1;color:#e8f1f6;font-size:14px}
 #attackCard .wa.tgt>.wa-h b{color:#ffd45c}#attackCard .wls{display:flex;flex-wrap:wrap;gap:5px}#attackCard .wa-pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #attackCard .wl{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;padding:4px 8px;border-radius:7px;background:#2b3d48;border:1px solid #9fd3ff55;font:600 13px system-ui;white-space:nowrap}
-#attackCard .wl b{color:#ffd45c;margin-left:4px}#attackCard .wl.lift{outline:2px solid #ffd45c}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
+#attackCard .wl b{color:#ffd45c;margin-left:4px}#attackCard .wl.done{background:#1f5a3a;border-color:#5cff8a;cursor:default;opacity:.8}
 #attackCard .wt-foot{display:flex;gap:6px;align-items:center}#attackCard .wt-foot .ac-next{flex:1}#attackCard .wt-link{background:none;border:none;color:#9fd3ff;text-decoration:underline;font-size:12px;padding:0 4px}
 .wghost{position:fixed;z-index:50;pointer-events:none;transform:translate(-50%,-120%);padding:4px 8px;border-radius:7px;background:#ffd45c;color:#111;font:700 13px system-ui;box-shadow:0 4px 14px #000a}`));
 
@@ -27,7 +27,7 @@ const membersOn = (t) => membersOf(t).filter((v) => E.isOnTable(v));
 export function weaponsFor(attacker, targets, melee = false) {
   const labels = E.weaponLabels({ group: groupOf(attacker), targets, melee, ctx: terrain(), sheetOf: sheetFor, membersOf: membersOn });
   const same = current && current.attacker.id === attacker.id && current.melee === melee && current.turn === turnKey();
-  const W = same ? current : { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), rolled: {}, pending: new Map(), opened: new Set() };
+  const W = same ? current : { attacker, melee, turn: turnKey(), placed: {}, precise: {}, done: new Set(), split: new Set(), rolled: {}, pending: new Map(), opened: new Set() };
   const ids = new Set(targets.map((t) => String(t.id))), have = new Set(labels.map((l) => l.id));
   for (const id of Object.keys(W.placed)) if (!have.has(id) || (W.placed[id] != null && !ids.has(String(W.placed[id])))) { delete W.placed[id]; delete W.precise[id]; }
   Object.assign(W, { attacker, targets, labels, shooting: false, pick: null, profiles: new Map() });
@@ -120,22 +120,27 @@ export function weaponsTab(W) {
     W.targets = W.targets.map(liveUnit);
     const order = new Map(); W.labels.forEach((l) => order.has(kindOf(l)) || order.set(kindOf(l), order.size));
     const sorted = [...W.labels].sort((a, b) => order.get(kindOf(a)) - order.get(kindOf(b)));
-    const label = (l) => {
-      const done = W.done.has(l.id), a = String(l.attacks).replace(/D/g, "d"), r = W.rolled[l.id]?.total;
-      const n = el("span", { class: "wl" + (done ? " done" : ""), "data-id": l.id, title: l.unit.name + " · model " + l.mid + (done ? " · fired" : "") }, (done ? "✓ " : "") + l.weapon, el("b", {}, r != null ? a + "=" + r : a));
-      if (!done) n.addEventListener("pointerdown", (e) => dragLabel(W, e, l));
-      return n;
+    // One label per group (a weapon of one unit in one area), or per model once a long press has split it.
+    const groups = E.labelGroups(sorted, { placed: W.placed, precise: W.precise, done: W.done, split: W.split });
+    const label = (g) => {
+      const n = g.labels.length, a = String(g.attacks).replace(/D/g, "d"), rs = g.labels.map((l) => W.rolled[l.id]?.total);
+      const sum = rs.every((r) => r != null) ? "=" + rs.reduce((x, r) => x + r, 0) : "";
+      const who = g.single || n === 1 ? g.unit.name + " · model " + g.labels[0].mid : g.unit.name + " · " + n + " weapons";
+      const tip = who + (g.done ? " · fired" : g.single ? " · hold to regroup" : n > 1 ? " · hold to split" : "");
+      const node = el("span", { class: "wl" + (g.done ? " done" : ""), "data-id": g.labels[0].id, title: tip }, (g.done ? "✓ " : "") + g.weapon + (n > 1 ? " ×" + n : ""), el("b", {}, a + sum));
+      if (!g.done) node.addEventListener("pointerdown", (e) => dragLabel(W, e, g));
+      return node;
     };
-    const area = (title, attrs, ls, extra = []) => el("div", attrs, el("div", { class: "wa-h" }, title, ...extra), el("div", { class: "wls" }, ls.map(label)));
-    const none = area(el("b", {}, "No target"), { class: "wa", "data-area": "none" }, sorted.filter((l) => W.placed[l.id] == null));
+    const area = (title, attrs, gs, extra = []) => el("div", attrs, el("div", { class: "wa-h" }, title, ...extra), el("div", { class: "wls" }, gs.map(label)));
+    const none = area(el("b", {}, "No target"), { class: "wa", "data-area": "none" }, groups.filter((g) => g.area == null));
     const tAreas = W.targets.map((t) => {
       const chars = characterAreas(W, t), gids = new Set(chars.map((g) => g.id));
       for (const l of W.labels) if (W.precise[l.id] && placedOn(W, l, t.id) && !gids.has(W.precise[l.id])) delete W.precise[l.id];
-      const here = sorted.filter((l) => placedOn(W, l, t.id));
+      const here = groups.filter((g) => g.area === String(t.id));
       const kinds = kindsOn(W, t), pick = W.pick?.target === t.id ? W.pick : null;
       const shootBtn = W.shooting && kinds.length ? btn(verb, () => { W.pick = { target: t.id }; if (kinds.length === 1) fire(W, t, kinds[0]); else draw(); }, { cls: "primary" }) : null;
-      const node = area(el("b", {}, t.name), { class: "wa tgt", "data-area": t.id }, here.filter((l) => !W.precise[l.id]), [shootBtn]);
-      for (const g of chars) node.append(area(el("b", {}, "🎯 " + g.label), { class: "wa chr", "data-area": t.id, "data-char": g.id, title: "Precision: attacks dropped here pick out this character" }, here.filter((l) => W.precise[l.id] === g.id)));
+      const node = area(el("b", {}, t.name), { class: "wa tgt", "data-area": t.id }, here.filter((g) => !g.precise), [shootBtn]);
+      for (const g of chars) node.append(area(el("b", {}, "🎯 " + g.label), { class: "wa chr", "data-area": t.id, "data-char": g.id, title: "Precision: attacks dropped here pick out this character" }, here.filter((x) => x.precise === g.id)));
       if (pick) {
         const row = el("div", { class: "wa-pick" });
         if (pick.A) {
@@ -159,7 +164,7 @@ export function weaponsTab(W) {
     const zone = el("div", { class: "wt-zone" }, none, ...tAreas,
       !W.labels.length ? el("p", { class: "muted" }, "No " + (W.melee ? "melee" : "ranged") + " weapons (link a datasheet or import the army list).") : null,
       !W.targets.length ? el("p", { class: "muted" }, "No targets.") : null);
-    const hint = el("span", { class: "muted", style: "font-size:12px" }, W.shooting ? "Pick a target's " + verb + " button." : "Drag weapons onto targets; hold a label to move all of that weapon.");
+    const hint = el("span", { class: "muted", style: "font-size:12px" }, W.shooting ? "Pick a target's " + verb + " button." : "Drag weapons onto targets; hold a group to split it, or a single weapon to regroup.");
     const foot = el("div", { class: "wt-foot" },
       W.shooting ? btn("◂ Move weapons", () => { W.shooting = false; W.pick = null; draw(); }) : el("button", { class: "ac-next", disabled: !placed, onclick: () => { W.shooting = true; draw(); } }, verb),
       !placed && fired ? btn("Done ✓", () => { close(); finishUnit(W.attacker, W.melee); }, { cls: "primary", title: "Every placed weapon has fired" }) : null);
@@ -170,22 +175,22 @@ export function weaponsTab(W) {
   return box;
 }
 
-/* ---------- dragging a label (or, after a long press, every label of that weapon) to another area ---------- */
-function dragLabel(W, e, l) {
+/* ---------- dragging a group to another area; a long press splits it, or regroups a split weapon ---------- */
+function dragLabel(W, e, g) {
   if (!e.isPrimary) return;
   e.preventDefault();
-  const x0 = e.clientX, y0 = e.clientY, card = document.getElementById("attackCard");
-  let moving = null, all = false, ghost = null, over = null;
-  const lift = (on) => card?.querySelectorAll(".wl").forEach((n) => { const x = W.labels.find((y) => y.id === n.dataset.id); n.classList.toggle("lift", on && !!x && kindOf(x) === kindOf(l) && !W.done.has(x.id)); });
-  const timer = setTimeout(() => { all = true; navigator.vibrate?.(25); lift(true); }, 450);
+  const x0 = e.clientX, y0 = e.clientY;
+  let moving = null, ghost = null, over = null;
   const areaAt = (ev) => document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#attackCard [data-area]") || null;
+  const end = () => { clearTimeout(timer); for (const [t, f] of handlers) window.removeEventListener(t, f); ghost?.remove(); over?.classList.remove("over"); };
+  const timer = setTimeout(() => { end(); navigator.vibrate?.(25); toggleSplit(W, g); W.draw(); }, 450);
   const move = (ev) => {
     if (ev.pointerId !== e.pointerId) return;
     if (!moving && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
     clearTimeout(timer);
     if (!moving) {
-      moving = all ? W.labels.filter((x) => kindOf(x) === kindOf(l) && !W.done.has(x.id)) : [l];
-      ghost = el("div", { class: "wghost" }, l.weapon + (moving.length > 1 ? " ×" + moving.length : ""));
+      moving = g.labels;
+      ghost = el("div", { class: "wghost" }, g.weapon + (moving.length > 1 ? " ×" + moving.length : ""));
       document.body.append(ghost);
     }
     ghost.style.left = ev.clientX + "px"; ghost.style.top = ev.clientY + "px";
@@ -194,13 +199,19 @@ function dragLabel(W, e, l) {
   };
   const up = (ev) => {
     if (ev.pointerId !== e.pointerId) return;
-    clearTimeout(timer);
-    for (const [t, f] of handlers) window.removeEventListener(t, f);
-    ghost?.remove(); over?.classList.remove("over"); lift(false);
+    end();
     if (moving && ev.type === "pointerup") drop(W, moving, areaAt(ev));
   };
   const handlers = [["pointermove", move], ["pointerup", up], ["pointercancel", up]];
   for (const [t, f] of handlers) window.addEventListener(t, f);
+}
+
+/** A long press on a group splits it into one label per weapon; on a single label, it regroups every single label of
+    that weapon in the same area. */
+function toggleSplit(W, g) {
+  if (!g.single) { for (const l of g.labels) W.split.add(l.id); return; }
+  const l0 = g.labels[0], area = (l) => [W.placed[l.id] ?? null, W.precise[l.id] || null].join("|");
+  for (const l of W.labels) if (kindOf(l) === kindOf(l0) && area(l) === area(l0) && !W.done.has(l.id)) W.split.delete(l.id);
 }
 
 /** Drop labels on an area: No target always takes them; a target only those that can reach it (in range and seen, or
@@ -217,7 +228,8 @@ function drop(W, moving, a) {
     if (gid) W.precise[l.id] = gid; else delete W.precise[l.id];
   }
   if (refused.length) {
-    const why = [...new Set(refused)];
+    // Several refusals name the reason once ("out of range"), not each model's distance.
+    const why = [...new Set(refused.length > 1 ? refused.map((r) => r.replace(/ \(.*\)$/, "")) : refused)];
     toast((refused.length < moving.length ? refused.length + " of " + moving.length + " " : moving.length > 1 ? "All " + moving.length + " " : "") + moving[0].weapon + ": " + why.join("; "));
   }
   W.pick = null;

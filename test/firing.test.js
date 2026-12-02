@@ -99,3 +99,21 @@ test("a target unit is destroyed only when none of its members has a model left"
   leader.locationState = "destroyed";
   assert.equal(E.unplaceDestroyed(placed, labels, [guard], of)[labels[0].id], null);
 });
+
+/* ---------- grouped labels ---------- */
+const lbl = (id, unitId, weapon) => ({ id, unit: { id: unitId }, weapon, attacks: "2", reach: {} });
+const six = () => [1, 2, 3, 4, 5, 6].map((i) => lbl("r" + i, 1, "Rifle")).concat([lbl("f1", 1, "Flamer"), lbl("f2", 2, "Rifle")]);
+
+test("labels start grouped by unit and weapon, one group per area", () => {
+  const gs = E.labelGroups(six(), {});
+  assert.deepEqual(gs.map((g) => [g.weapon, g.labels.length, g.area]), [["Rifle", 6, null], ["Flamer", 1, null], ["Rifle", 1, null]]);
+  const split = E.labelGroups(six(), { placed: { r1: 9, r2: 9 } });
+  assert.deepEqual(split.map((g) => [g.weapon, g.labels.length, g.area]), [["Rifle", 2, "9"], ["Rifle", 4, null], ["Flamer", 1, null], ["Rifle", 1, null]]);
+});
+
+test("a split label is its own group; fired labels and Precision picks group apart", () => {
+  const gs = E.labelGroups(six(), { split: new Set(["r1", "r2"]), done: new Set(["r3"]), placed: { r3: 9, r4: 9, r5: 9 }, precise: { r5: "c:1" } });
+  assert.deepEqual(gs.map((g) => [g.labels.map((l) => l.id).join(","), g.area, g.precise, g.done, g.single]),
+    [["r1", null, null, false, true], ["r2", null, null, false, true], ["r3", "9", null, true, false], ["r4", "9", null, false, false],
+      ["r5", "9", "c:1", false, false], ["r6", null, null, false, false], ["f1", null, null, false, false], ["f2", null, null, false, false]]);
+});

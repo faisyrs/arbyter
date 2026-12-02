@@ -102,6 +102,7 @@
  "isOnTable",
  "keywordEffect",
  "label",
+ "labelGroups",
  "logEntry",
  "logMoments",
  "matchDatasheet",

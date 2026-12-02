@@ -69,3 +69,17 @@ export function unplaceDestroyed(placed, labels, targets, membersOf = (t) => [t]
   for (const l of labels) if (out[l.id] != null && gone.has(String(out[l.id]))) out[l.id] = null;
   return out;
 }
+
+/** The labels as the Weapons tab shows them: grouped by the unit carrying the weapon, the weapon, the area it is in
+    (`area` is the target's id as a string, or null for no target), the character it picks out (Precision) and whether
+    it has fired. A label in `split` is a group of its own (`single`). Groups keep the order of their first label. */
+export function labelGroups(labels, { placed = {}, precise = {}, done = new Set(), split = new Set() } = {}) {
+  const out = new Map();
+  for (const l of labels) {
+    const area = placed[l.id] != null ? String(placed[l.id]) : null, p = precise[l.id] || null, d = done.has(l.id), single = split.has(l.id);
+    const key = single ? "1|" + l.id : [l.unit.id, l.weapon, area, p, d].join("|");
+    if (!out.has(key)) out.set(key, { key, unit: l.unit, weapon: l.weapon, attacks: l.attacks, area, precise: p, done: d, single, labels: [] });
+    out.get(key).labels.push(l);
+  }
+  return [...out.values()];
+}

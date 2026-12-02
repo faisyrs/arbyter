@@ -60,3 +60,20 @@ test("a long-press target leaves touch-action to the stylesheet, so a die's own 
   assert.match(dom, /classList\.add\("holdable"\)/);
   assert.match(dom, /\.holdable\{[^}]*touch-action:manipulation/);
 });
+
+test("weapons start grouped; a long press splits a group or regroups a single weapon; target areas fill the space", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  assert.match(src, /E\.labelGroups\(sorted, \{[^}]*split: W\.split/, "labels are drawn as groups");
+  const drag = src.slice(src.indexOf("function dragLabel("), src.indexOf("function toggleSplit("));
+  assert.match(drag, /moving = g\.labels/, "dragging a group moves all of it");
+  assert.match(drag, /setTimeout\(\(\) => \{ end\(\);[^}]*toggleSplit\(W, g\)/, "a long press splits or regroups");
+  const tog = src.slice(src.indexOf("function toggleSplit("), src.indexOf("function drop("));
+  assert.match(tog, /W\.split\.add/); assert.match(tog, /W\.split\.delete/);
+  assert.match(src, /\.wa\.tgt\{flex:1 0 auto/, "target areas grow into the free space");
+});
+
+test("a group dropped partly out of reach names each reason once", () => {
+  const src = readFileSync(new URL("../js/card/weapons.js", import.meta.url), "utf8");
+  const drop = src.slice(src.indexOf("function drop("));
+  assert.match(drop, /refused\.length > 1 \? refused\.map\(\(r\) => r\.replace\(/);
+});
