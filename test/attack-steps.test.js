@@ -209,5 +209,23 @@ test("AP written as 1 or with a true minus sign is still AP -1", () => {
 test("the app hides hit-roll rules for a weapon that hits automatically, and its next button carries the hits on", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.match(src, /weaponOptions\(\{ melee: !!opts\.melee, autoHit: /);
-  assert.match(src, /const label = auto \? \(st\.rolled \? st\.toRoll\.n \+ " hit"/);
+  assert.match(src, /E\.stepButton\(c\.steps, key, \{ has, nextHas: .*autoHit: auto \}\)/);
+});
+
+test("a step with dice to roll and none rolled offers to roll them on its main button", () => {
+  const s = E.attackSteps(base({ attacks: 6 }));
+  assert.deepEqual(E.stepButton(s, "hit"), { label: "Roll 6 to hit ▸", act: "roll", disabled: false });
+  // A weapon that hits automatically: the hit step carries the hits on, and the wound step then rolls them.
+  const auto = E.attackSteps(base({ autoHit: true, attacks: 6 }));
+  assert.deepEqual(E.stepButton(auto, "hit", { autoHit: true }), { label: "6 hits ▸", act: "next", disabled: false });
+  assert.deepEqual(E.stepButton(auto, "wound"), { label: "Roll 6 to wound ▸", act: "roll", disabled: false });
+  // Once rolled, the button moves on and rolls the next step.
+  const rolled = E.attackSteps(base({ dice: { hit: [1, 4, 4, 5, 6, 6] } }));
+  assert.deepEqual(E.stepButton(rolled, "hit", { has: true }), { label: "Roll 5 to wound ▸", act: "next", disabled: false });
+  // No save possible: nothing to roll, the button moves on.
+  const noSave = E.attackSteps(base({ saveOn: 7, dice: { hit: [6, 6], wound: [6, 6] } }));
+  assert.deepEqual(E.stepButton(noSave, "save"), { label: "Damage ▸", act: "next", disabled: false });
+  // Attack count not known yet: nothing to roll, and the button waits.
+  const unknown = E.attackSteps(base({ attacks: null }));
+  assert.equal(E.stepButton(unknown, "hit").disabled, true);
 });

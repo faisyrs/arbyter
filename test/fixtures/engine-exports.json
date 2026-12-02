@@ -197,6 +197,7 @@
  "startDeployment",
  "startJournal",
  "startPileIn",
+ "stepButton",
  "stepCaption",
  "stratEligible",
  "stratFaction",

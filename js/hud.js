@@ -1941,15 +1941,16 @@ function openAttackCard(A) {
       out.push(el("div", { class: "ac-line" }, "Dice", btn("−", () => { A.over[ov] = Math.max(0, st.count - 1); draw(); }), el("b", {}, st.count), btn("+", () => { A.over[ov] = st.count + 1; draw(); }),
         needAtk ? el("button", { class: "ac-roll", onclick: () => { attackRoll(A, "attacks"); draw(); } }, "Roll attacks (" + A.setup.attacksExpr + ")")
           : key === "save" && st.need >= 7 ? el("span", { class: "ac-src", style: "margin-left:auto" }, "no save possible")
-          : el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
-            has && st.short ? "Roll " + st.short + " more" : has ? "Roll again" : "Roll " + st.count)));
+          : has ? el("button", { class: "ac-roll", disabled: !st.count, onclick: () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); } },
+            st.short ? "Roll " + st.short + " more" : "Roll again") : null));
     }
     out.push(el("div", { class: "ac-zone" }, has || st.rolled ? [...(has ? rowsFor(key, st) : []), rerollHint(A, key), tally(key, st)] : el("div", { class: "ac-src" }, "Dice land here.")));
     const i = c.steps.order.indexOf(key), nk = c.steps.order[i + 1], ns = c.steps[nk];
     const auto = key === "hit" && A.setup.rules?.autoHit; // no hit roll: the button carries the hits on, and the player rolls to wound
     const go = () => { ui.step = nk; ui.folded = true; ui.more = false; if (!auto && nk !== "damage" && ns.count && !(Array.isArray(A[nk]) && A[nk].length) && !(nk === "save" && ns.need >= 7)) attackRoll(A, nk); draw(); };
-    const label = auto ? (st.rolled ? st.toRoll.n + " hit" + (st.toRoll.n === 1 ? "" : "s") : "Hits") + " ▸" : nk === "damage" ? "Damage ▸" : ns.count && !(nk === "save" && ns.need >= 7) && !(Array.isArray(A[nk]) && A[nk].length) ? "Roll " + ns.count + (nk === "wound" ? " to wound" : " saves") + " ▸" : STEP_LABEL[nk] + " ▸";
-    out.push(el("button", { class: "ac-next", disabled: !st.rolled, onclick: go }, label));
+    const b = E.stepButton(c.steps, key, { has, nextHas: Array.isArray(A[nk]) && A[nk].length > 0, autoHit: auto });
+    const roll = () => { attackRoll(A, key); ui.folded = true; ui.pickDrop = null; draw(); };
+    out.push(el("button", { class: "ac-next", disabled: b.disabled, onclick: b.act === "roll" ? roll : go }, b.label));
     return out;
   };
   const damageParts = (c) => {

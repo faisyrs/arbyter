@@ -168,3 +168,21 @@ export function attackSteps(a = {}) {
 
   return { eff, order: ["hit", "wound", "save", "damage"], hit, wound, save, damage };
 }
+
+/** The main button under a step of the attack card. A step with dice to roll and none rolled rolls them ("roll");
+ * once rolled it moves on to the next step ("next"), naming the dice that step will roll. A weapon that hits
+ * automatically has no hit roll: its hit step carries the hits on. `has`/`nextHas`: dice are already rolled for this
+ * step / the next one. */
+const STEP_NAME = { hit: "Hit", wound: "Wound", save: "Save", damage: "Damage" };
+const ROLL_WORD = { hit: " to hit", wound: " to wound", save: " saves" };
+export function stepButton(S, key, { has = false, nextHas = false, autoHit = false } = {}) {
+  const st = S[key], nk = S.order[S.order.indexOf(key) + 1], ns = S[nk];
+  const rollable = (k, s) => !!s.count && !(k === "save" && s.need >= 7);
+  if (key === "hit" && autoHit) {
+    const n = st.toRoll.n;
+    return { label: (st.rolled ? n + " hit" + (n === 1 ? "" : "s") : "Hits") + " ▸", act: "next", disabled: !st.rolled };
+  }
+  if (!has && rollable(key, st)) return { label: "Roll " + st.count + ROLL_WORD[key] + " ▸", act: "roll", disabled: false };
+  const label = nk === "damage" ? "Damage ▸" : rollable(nk, ns) && !nextHas ? "Roll " + ns.count + ROLL_WORD[nk] + " ▸" : STEP_NAME[nk] + " ▸";
+  return { label, act: "next", disabled: !st.rolled };
+}
