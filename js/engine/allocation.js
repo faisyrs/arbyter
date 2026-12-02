@@ -2,6 +2,7 @@
 // Saves and damage by core rules 05.03 and 05.04 (paraphrased): the target unit is split into allocation groups,
 // the defender declares their order, and the save rolls are resolved one at a time, lowest first, each allocated to
 // the current group (the first in the order with a model left).
+import { diceFixed, modifyCharacteristic } from "./attack.js";
 import { maxWounds, modelProfile } from "./datasheets.js";
 
 const num = (v) => { const n = parseInt(String(v ?? "").replace(/[^\d-]/g, ""), 10); return Number.isFinite(n) ? n : null; };
@@ -57,4 +58,62 @@ export function canAppend(groups, chosen, id) {
   if (chosen.includes(id)) return false;
   const next = [...chosen, id], rest = autoOrder(groups.filter((g) => !next.includes(g.id)));
   return orderProblem(groups, [...next, ...rest]) == null;
+}
+
+/** Resolve the save rolls of one attack (05.04, paraphrased): the dice are taken lowest first, each allocated to the
+ * current group (the precision group while it has a model left, else the first group in the order with one). A die is
+ * saved when it isn't a 1 and, modified by AP, it reaches the group's Sv, or unmodified it reaches its InSv. A failed
+ * save inflicts the weapon's Damage on one model of that group, a wounded one first; the excess is lost. Critical-wound
+ * mortal wounds (dev) follow, one model each. Damage and ignore-wounds dice are used in order from their queues; when
+ * a queue runs out the resolution stops there and `pending` says how many more dice it needs.
+ * r: { groups, order, precision, saves, pen, saveMod, set, adj, damage, dChanges, dev, damageDice, ignoreDice, ignoreOn } */
+export function resolveSaves(r) {
+  const groups = (r.groups || []).map((g) => ({ ...g, models: g.models.map((m) => ({ ...m })) }));
+  const order = [...(r.order || []).map((id) => groups.find((g) => g.id === id)).filter(Boolean), ...groups.filter((g) => !(r.order || []).includes(g.id))];
+  const alive = (g) => g.models.some((m) => m.wounds > 0);
+  const current = () => { const p = r.precision && groups.find((g) => g.id === r.precision); return p && alive(p) ? p : order.find(alive) || null; };
+  const needOf = (g) => (r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0));
+  const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || (r.set == null && g.invuln != null && die >= g.invuln));
+  const fixed = diceFixed(r.damage), dmgQ = r.damageDice || [], igQ = r.ignoreDice || [];
+  let usedDamage = 0, usedIgnore = 0, pending = null;
+  const rows = [], mortal = [], hits = [], slain = [];
+  // One allocation of damage to the current group: null when a dice queue ran out (pending is set).
+  const inflict = (g, stillToFail) => {
+    let raw = fixed;
+    if (raw == null) { if (usedDamage >= dmgQ.length) { pending = { damage: Math.max(1, stillToFail()), ignore: 0 }; return null; } raw = Number(dmgQ[usedDamage++]?.total ?? dmgQ[usedDamage - 1]) || 0; }
+    const damage = modifyCharacteristic(raw, r.dChanges || [], { min: 1 });
+    let ignored = 0;
+    if (r.ignoreOn != null) for (let k = 0; k < damage; k++) {
+      if (usedIgnore >= igQ.length) { pending = { damage: 0, ignore: damage - k }; return null; }
+      if (Number(igQ[usedIgnore++]) >= r.ignoreOn) ignored++;
+    }
+    const m = g.models.find((x) => x.wounds > 0 && x.wounds < x.max) || g.models.find((x) => x.wounds > 0);
+    const lost = Math.min(m.wounds, damage - ignored);
+    m.wounds -= lost;
+    if (lost > 0) hits.push({ unit: m.unit, mid: m.mid, damage: lost });
+    if (m.wounds <= 0) slain.push({ unit: m.unit, mid: m.mid });
+    return { group: g.id, unit: m.unit, mid: m.mid, damage, ignored, lost };
+  };
+  const sorted = (r.saves || []).map((die, index) => ({ die, index })).sort((a, b) => a.die - b.die || a.index - b.index);
+  let failed = 0;
+  for (let i = 0; i < sorted.length && !pending; i++) {
+    const { die, index } = sorted[i], g = current();
+    if (!g) { rows.push({ index, die, group: null, unit: null, mid: null, need: null, invuln: null, saved: null, damage: 0, ignored: 0, lost: 0 }); continue; }
+    const row = { index, die, group: g.id, need: needOf(g), invuln: g.invuln, saved: savedBy(g, die), unit: null, mid: null, damage: 0, ignored: 0, lost: 0 };
+    if (!row.saved) {
+      const left = () => sorted.slice(i).filter((x) => !savedBy(g, x.die)).length + (r.dev || 0);
+      const a = inflict(g, left);
+      if (!a) break;
+      Object.assign(row, a, { group: g.id });
+      failed++;
+    }
+    rows.push(row);
+  }
+  for (let k = 0; k < (r.dev || 0) && !pending; k++) {
+    const g = current();
+    if (!g) break;
+    const a = inflict(g, () => (r.dev || 0) - k);
+    if (a) mortal.push(a);
+  }
+  return { rows, mortal, hits, slain, unsaved: failed + (r.dev || 0), pending, usedDamage, usedIgnore };
 }

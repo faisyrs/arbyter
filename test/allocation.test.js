@@ -54,3 +54,71 @@ test("the picker may append only a group that keeps the order legal", () => {
   assert.equal(E.canAppend(gs, [], "w"), true);
   assert.equal(E.canAppend(gs, ["w"], "n"), true);
 });
+
+/* ---------- resolving the save rolls ---------- */
+const grp = (id, n, W, Sv, invuln = null, x = {}) => ({ id, label: id, character: false, W, Sv, invuln, wounded: false,
+  models: Array.from({ length: n }, (_, i) => ({ unit: id, mid: i + 1, wounds: W, max: W })), ...x });
+const base05 = () => ({ groups: [grp("E", 2, 1, 2, 4), grp("D", 5, 1, 3, 5), grp("F", 1, 3, 2, 4, { character: true })], order: ["E", "D", "F"], precision: null,
+  saves: [6, 3, 1, 4, 1], pen: 1, saveMod: 0, set: null, adj: 0, damage: "1", dChanges: [], dev: 0, damageDice: [], ignoreOn: null, ignoreDice: [] });
+
+test("dice resolve lowest first against the current group, which moves on when its last model is destroyed", () => {
+  const r = E.resolveSaves(base05());
+  assert.deepEqual(r.rows.map((x) => [x.die, x.group, x.saved]), [[1, "E", false], [1, "E", false], [3, "D", false], [4, "D", true], [6, "D", true]]);
+  assert.deepEqual([r.hits.length, r.slain.length, r.unsaved, r.pending], [3, 3, 3, null]);
+  assert.deepEqual(r.rows.map((x) => x.index), [2, 4, 1, 3, 0]); // each row keeps its die's place in the roll
+});
+
+test("an unmodified roll that reaches the invulnerable save is saved whatever the AP", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 3, 4)], order: ["A"], saves: [4], pen: 3 });
+  assert.equal(r.rows[0].saved, true);
+});
+
+test("a 1 always fails", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 2, 2)], order: ["A"], saves: [1], pen: 0, saveMod: 2 });
+  assert.equal(r.rows[0].saved, false);
+});
+
+test("a typed save target applies to every group", () => {
+  const r = E.resolveSaves({ ...base05(), saves: [5, 5], set: 6 });
+  assert.deepEqual(r.rows.map((x) => x.saved), [false, false]);
+});
+
+test("each failed save's damage goes to one model; the excess is lost", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 3, 2, 6)], order: ["A"], saves: [1, 2], pen: 0, damage: "3" });
+  assert.deepEqual(r.rows.map((x) => [x.mid, x.damage, x.lost]), [[1, 3, 2], [2, 3, 2]]);
+  assert.deepEqual(r.hits, [{ unit: "A", mid: 1, damage: 2 }, { unit: "A", mid: 2, damage: 2 }]);
+});
+
+test("mortal wounds go to the current group after the saves, at most one model each", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 1, 2, 3), grp("B", 3, 1, 3)], order: ["A", "B"], saves: [6], pen: 0, damage: "3", dev: 2 });
+  assert.deepEqual(r.mortal.map((x) => [x.group, x.mid, x.lost]), [["A", 1, 2], ["B", 1, 1]]);
+});
+
+test("dice Damage asks for more dice only when it runs out", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 3, 3, 6)], order: ["A"], saves: [1, 2], pen: 0, damage: "D6", damageDice: [2] });
+  assert.equal(r.usedDamage, 1);
+  assert.equal(r.hits.length, 1);
+  assert.ok(r.pending?.damage >= 1);
+  const done = E.resolveSaves({ ...base05(), groups: [grp("A", 3, 3, 6)], order: ["A"], saves: [1, 2], pen: 0, damage: "D6", damageDice: [2, 4, 6] });
+  assert.deepEqual([done.usedDamage, done.pending, done.hits.length], [2, null, 2]);
+});
+
+test("ignore-wounds dice are used one per point of damage", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 1, 3, 6)], order: ["A"], saves: [1], pen: 0, damage: "2", ignoreOn: 5, ignoreDice: [5, 1] });
+  assert.deepEqual([r.rows[0].ignored, r.rows[0].lost, r.usedIgnore, r.pending], [1, 1, 2, null]);
+  const short = E.resolveSaves({ ...base05(), groups: [grp("A", 1, 3, 6)], order: ["A"], saves: [1], pen: 0, damage: "2", ignoreOn: 5, ignoreDice: [5] });
+  assert.equal(short.pending?.ignore, 1);
+});
+
+test("dice beyond the last living model are left over", () => {
+  const r = E.resolveSaves({ ...base05(), groups: [grp("A", 2, 1, 6)], order: ["A"], saves: [1, 1, 1, 2, 2], pen: 0 });
+  assert.deepEqual(r.rows.map((x) => x.group), ["A", "A", null, null, null]);
+  assert.deepEqual([r.slain.length, r.hits.length], [2, 2]);
+});
+
+test("precision makes a living character's group current; a destroyed one leaves the normal order", () => {
+  const r = E.resolveSaves({ ...base05(), saves: [1], precision: "F" });
+  assert.equal(r.rows[0].group, "F");
+  const gone = base05(); gone.groups[2].models = [];
+  assert.equal(E.resolveSaves({ ...gone, saves: [1], precision: "F" }).rows[0].group, "E");
+});
