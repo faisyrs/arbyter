@@ -85,7 +85,7 @@ document.head.append(el("style", {}, `
 #ruleTips .tip.on{background:#ffe080;color:#10202a;border-color:#ffe080}#ruleTips .tip small{opacity:.7}
 #ruleTips .tipDetail{margin-top:5px;line-height:1.35}#ruleTips .tipDetail:empty{display:none}
 #targetBar button{white-space:nowrap;padding:5px 8px}#targetBar span{flex:1;min-width:0}
-#targetBar{position:absolute;left:50%;transform:translateX(-50%);bottom:44px;z-index:7;display:flex;gap:6px;align-items:center;background:#152732f0;border:1px solid #ff8080;border-radius:12px;padding:6px 10px;font-size:13px;font-weight:600;max-width:94%}
+#targetBar .warn{color:#ffd45c;font-size:12px}#targetBar{position:absolute;left:50%;transform:translateX(-50%);bottom:44px;z-index:7;display:flex;gap:6px;align-items:center;background:#152732f0;border:1px solid #ff8080;border-radius:12px;padding:6px 10px;font-size:13px;font-weight:600;max-width:94%}
 dialog.hud .strat.off{opacity:.55}dialog.hud .strat{border-left:4px solid;border-radius:6px;background:#22343f;padding:5px 7px;margin:4px 0;font-size:12px}
 dialog.hud .strat.yours{border-color:#3fbf5f}dialog.hud .strat.opponents{border-color:#e0524a}dialog.hud .strat.either{border-color:#4a8fe0}
 dialog.hud .btns button.on{background:#226c89;border-color:#9fd3ff}
@@ -1359,10 +1359,18 @@ function targetBar() {
   if (!targeting && !shooter) { bar?.remove(); return; }
   if (!bar) { bar = el("div", { id: "targetBar" }); document.getElementById("boardArea")?.append(bar); }
   const name = (id) => units.find((v) => v.id === id)?.name || "?";
+  // Snap shooting (a stratagem used on the unit this phase grants it): its limits are shown as warnings, not enforced.
+  const snapWarn = (id, picks) => {
+    const s = gs(), u0 = units.find((v) => v.id === id);
+    if (!u0 || !E.snapShotting(s, E.attachedGroup(s, u0).map((x) => x.id), strats || [])) return [];
+    const far = Math.max(0, ...picks.map((t) => units.find((v) => v.id === t)).filter(Boolean).map((v) => E.unitDistance(u0, v)));
+    return E.snapShotWarnings({ distance: far, targets: picks.length }).map((w) => el("span", { class: "warn" }, "⚠ " + w));
+  };
   if (targeting) {
     const n = targeting.eligible.size, k = targeting.picks.length;
     bar.replaceChildren(...[
       el("span", {}, "🎯 " + name(targeting.id) + ": " + (!n ? "no eligible targets" : targeting.multi ? "tap more targets (" + k + " chosen)" : "tap a target · hold to pick several")),
+      ...snapWarn(targeting.id, targeting.picks),
       k ? btn("Done (" + k + ")", () => finishTargeting(true), { cls: "primary" }) : null,
       btn("Cancel", () => finishTargeting(false))].filter(Boolean));
     return;
@@ -1371,6 +1379,7 @@ function targetBar() {
   if (!u) { shooter = null; bar.remove(); return; }
   bar.replaceChildren(
     el("span", {}, "🎯 " + u.name + " → " + shooter.targets.map(name).join(", ")),
+    ...snapWarn(u.id, shooter.targets),
     btn("Weapons", () => openShootCard(u)),
     btn("Retarget", () => enterTargeting(u)),
     btn("Done ✓", () => { shooter = null; targetBar(); tag(u, "Shot"); render(); }, { cls: "primary", title: "Finish this unit's shooting" }));

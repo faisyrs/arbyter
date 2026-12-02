@@ -3,6 +3,7 @@ import { EFFECTS } from "../ruleset.js";
 import { rollDice, weaponRules } from "./attack.js";
 import { detachmentList, maxWounds, modelLabel, normName, upgradeUnit } from "./datasheets.js";
 import { modelCenter } from "./geometry.js";
+import { stratagemsUsedOn } from "./log.js";
 import { PHASE_LABEL, hasEffect, log, resetOrigin, sideName } from "./state.js";
 import { PHRASES, VOCAB, canonicalTag, effectName, keywordEffect, label } from "./vocabulary.js";
 
@@ -709,6 +710,9 @@ export function snapShotWarnings({ distance, targets = 1 } = {}) {
   if (targets > 1) out.push("Snap shooting: only one target (this unit has " + targets + ").");
   return out;
 }
+/** Is a unit snap shooting now? True when a stratagem used on it (or its attached units, `ids`) this phase grants
+ * snap shooting, read from the stratagem's text through the vocabulary. */
+export const snapShotting = (state, ids, catalog) => stratagemsUsedOn(state, ids, catalog).some((s) => ruleAttackEffect(s.summary).snapShot);
 /* Weapon rules the player can switch on for one attack (a stratagem or an ability may grant them): `likely` are the
    common ones for this kind of attack, `others` the rest the engine can apply, including a critical-wounds rule for each
    of the target's keywords. Each is a condition, off, like those from attackConditions; rules in `have` are left out. */

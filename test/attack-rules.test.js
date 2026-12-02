@@ -362,3 +362,19 @@ test("the attack card shows the snap shooting warnings on the Hit step", async (
   const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.match(src, /E\.snapShotWarnings\(/);
 });
+
+test("a unit is snap shooting when a stratagem used on it this phase grants snap shooting", () => {
+  E.setVocabulary({ keywords: { "SNAP SHOOTING": { effect: "snapShot" } } });
+  try {
+  const state = { turn: { round: 2, phase: "movement", active: "p1" }, log: [{ kind: "stratagem", unit: 5, name: "WATCH FIRE", round: 2, phase: "movement", side: "p1" }] };
+  const catalog = [{ name: "WATCH FIRE", summary: "The unit shoots using [SNAP SHOOTING]." }];
+  assert.equal(E.snapShotting(state, [5], catalog), true);
+  assert.equal(E.snapShotting(state, [6], catalog), false);
+  assert.equal(E.snapShotting({ ...state, turn: { ...state.turn, phase: "shooting" } }, [5], catalog), false);
+  } finally { E.setVocabulary(null); }
+});
+
+test("the target bar warns about snap shooting's limits while targets are picked", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(src, /function targetBar\(\)[\s\S]{0,1500}E\.snapShotting\([\s\S]{0,600}E\.snapShotWarnings\(/);
+});
