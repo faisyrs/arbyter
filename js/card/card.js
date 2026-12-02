@@ -7,6 +7,7 @@ import { openRule, openCorrection, openWeapon } from "./popups.js";
 import { headCounts } from "./counts.js";
 import { picking, setPicking, pickBar, endPick, startModelPick, startOrderPick } from "./pickers.js";
 import { backToWeapons } from "./weapons.js";
+import { recordUndo, undoAttack, canUndo } from "./undo.js";
 import { diceArea, animated } from "./dice.js";
 
 /* ---------- attack sequence: Fire → hit → wound → save → damage → ignored wounds; every number can be edited ---------- */
@@ -205,6 +206,7 @@ display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:10px 12
 #attackCard .ac-tally{display:flex;gap:8px;border-top:1px solid #ffffff1a;padding-top:6px}#attackCard .ac-t{flex:1;display:flex;flex-direction:column;align-items:center;background:#1b2c36;border-radius:8px;padding:4px}
 #attackCard .ac-t .adj{display:flex;align-items:center;gap:6px}#attackCard .ac-t b{font:800 22px system-ui;color:#5cff8a}#attackCard .ac-t span{font:700 12px system-ui}#attackCard .ac-t button{padding:0 8px}
 #attackCard .ac-next{flex:none;background:#1f5a3a;border:1px solid #5cff8a;color:#fff;border-radius:8px;padding:6px;font:800 14px system-ui}#attackCard .ac-next:disabled{opacity:.5}
+#attackCard .ac-undo{border:1px solid #9fd3ff;background:#1b2c36;color:#fff;border-radius:9px;font:800 18px system-ui;padding:0 9px;height:32px}#attackCard .ac-undo:disabled{opacity:.35}
 #attackCard .ac-x{border:none;background:none;color:#cfe3ee;font-size:18px;padding:0 4px}`));
 
 const onStep = (x, key) => (x.steps?.length ? x.steps : [x.step]).includes(key); // a rule changing two characteristics shows on both steps
@@ -276,6 +278,7 @@ export function openAttackCard(A) {
   };
   const draw = () => {
     const c = attackCalc(A), S = c.steps, ui = A.ui, step = ui.step;
+    if (!A.applied) recordUndo(A); // after attackCalc, which fills in the allocation the first time
     const firstOpen = S.order.findIndex((k) => k !== "damage" && !S[k].rolled);
     const { models, weapon } = headCounts(A.from ? A.from.labels.filter((l) => A.fired?.includes(l.id)) : null, A.q);
     const times = (n) => (n > 1 ? " ×" + n : "");
@@ -285,6 +288,7 @@ export function openAttackCard(A) {
           el("span", { class: "arr" }, "vs."),
           el("span", { class: "tgt", role: "button", tabindex: "0", style: "color:" + SIDE_COLOR[A.v.side], onclick: () => openSheet(A.v, sheetFor(A.v)) }, A.v.name)),
         el("div", { class: "ac-l2" }, el("span", { class: "wpn", role: "button", tabindex: "0", onclick: () => openWeapon(A.w, sheetFor(A.m), { onDone: () => { refreshAttack(A); draw(); }, fresh: () => [A.w, sheetFor(A.m)] }) }, A.w.name + times(weapon))), statLine(step, S)),
+      !A.applied ? el("button", { class: "ac-undo", title: "Undo the last change to this attack", disabled: !canUndo(A), onclick: () => { if (undoAttack(A)) draw(); } }, "↶") : null,
       el("div", { class: "ac-d6", title: "A die of its own, not part of the attack (logged)" },
         btn("🎲 D6", () => { ui.d6 = E.rollDice(1)[0]; logDice([ui.d6]); draw(); }), el("span", { class: "r" }, ui.d6 ?? "")),
       el("button", { class: "ac-x", title: "Close", onclick: () => { close(); attackBack(A); } }, "✕"));
