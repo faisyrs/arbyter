@@ -1163,7 +1163,7 @@ function measureOrigin(u) {
   u.spent = Math.max(0, ...u.models.map((m) => m.spent));
   return u.spent;
 }
-var allowance = (u) => u?.move == null || !Number.isFinite(Number(u.move)) ? null : Math.max(0, Number(u.move) + Number(u.bonus || 0));
+var allowance = (u) => u?.move == null || !Number.isFinite(Number(u.move)) ? null : Math.max(0, Number(u.move) + Number(u.bonus || 0) - Number(u.visitSpent || 0));
 var moment = (state2) => state2?.asOf || state2?.turn || {};
 function logEntry(state2, entry) {
   state2.log ??= [];
@@ -2470,6 +2470,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         for (const v of [u, ...mates(u)]) {
           resetOrigin(v, c.mode);
           v.extraMove = true;
+          delete v.visitSpent;
           v.bonus = Number(c.allowance ?? v.move ?? 0) - Number(v.move || 0);
         }
         applied.push({ op: "move_start", unit: u.name, mode: c.mode, allowance: allowance(u) });
