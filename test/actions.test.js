@@ -213,3 +213,34 @@ test("a move's rules come from world.rules", () => {
   const r = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 }, { rules });
   assert.ok(!r.warnings.some((w) => /passes through/.test(w)), JSON.stringify(r.warnings));
 });
+
+test("a deployment move onto solid or low terrain warns, and costs nothing", () => {
+  const ctx = E.terrainContext([], [{ kind: "solid", polygon: [[15, 0], [17, 0], [17, 20], [15, 20]] }, { kind: "low", polygon: [[30, 30], [32, 30], [32, 32], [30, 32]] }]);
+  const d = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [inf(1, "p1", 10, 10, 1), inf(2, "p1", 0, 0, 1, { locationState: "undeployed" })] });
+  const s = E.apply(d, { type: "start_deployment", attacker: "p1" }).state;
+  assert.ok(E.deploymentStatus(s).active);
+  const r = E.apply(s, { type: "move", unit: "U1", x: 16, y: 10 }, { terrain: ctx });
+  assert.ok(r.warnings.some((w) => /^U1: .*solid/.test(w)), JSON.stringify(r.warnings));
+  assert.equal(r.applied[0].moved, 0);
+  assert.ok(E.apply(s, { type: "move", unit: "U1", x: 31, y: 31 }, { terrain: ctx }).warnings.some((w) => /^U1: .*low/.test(w)));
+});
+
+test("a later move of the same unit in the phase continues its route", () => {
+  const s = started([inf(1, "p1", 10, 10, 1), inf(2, "p2", 12, 10, 1)]);
+  const one = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10, route: [[12, 12]] });
+  const two = E.apply(one.state, { type: "move", unit: "U1", x: 14, y: 8 }, {}, { allow_overrun: true });
+  assert.ok(!two.warnings.some((w) => /passes through/.test(w)), JSON.stringify(two.warnings));
+  assert.equal(two.applied[0].moved, E.round2(2 * Math.hypot(2, 2) + 2));
+  const three = E.apply(one.state, { type: "move", unit: "U1", x: 14, y: 8, route: [[14, 9]] }, {}, { allow_overrun: true });
+  assert.equal(three.state.units[0].routes[0].length, 5, "corners are appended to the route so far, untidied");
+});
+
+test("attached members follow the lead's corners, each shifted by its own start", () => {
+  const s = started([inf(1, "p1", 10, 10, 1), inf(2, "p1", 10, 14, 1, { attachedTo: 1 }), inf(3, "p2", 12, 10, 1), inf(4, "p2", 12, 14, 1)]);
+  const around = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10, route: [[12, 12]] });
+  assert.ok(!around.warnings.some((w) => /passes through/.test(w)), JSON.stringify(around.warnings));
+  assert.deepEqual(around.applied.map((a) => a.moved), [5.66, 5.66], JSON.stringify(around.applied));
+  assert.deepEqual(around.state.units[1].routes[0].map((p) => p.map(E.round2)), [[10, 14, 0], [12, 16, 0], [14, 14, 0]]);
+  const straight = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 });
+  assert.equal(straight.warnings.filter((w) => /passes through/.test(w)).length, 2, JSON.stringify(straight.warnings));
+});

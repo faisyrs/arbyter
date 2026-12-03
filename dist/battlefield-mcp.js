@@ -1182,6 +1182,16 @@ function currentMoveCost(u) {
   const now = centresOf(u);
   return now.length === u.moveCostAt.length && now.every((p, i) => Math.abs(p[0] - u.moveCostAt[i][0]) < 0.011 && Math.abs(p[1] - u.moveCostAt[i][1]) < 0.011) ? u.moveCost : null;
 }
+function extendRoutes(u, paths) {
+  const had = Array.isArray(u.routes) && u.routes.length === (u.models || []).length;
+  const routes = routesOf(u).map((r, i) => [...had ? r : r.slice(0, 1), ...paths?.[i] || []]);
+  routes.forEach((r, i) => {
+    const now = pt(modelCenter(u, u.models[i]), u.angle ?? 0), l = r[r.length - 1];
+    if (r.length > 1 && Math.hypot(l[0] - now[0], l[1] - now[1]) < MIN_STEP) r[r.length - 1] = now;
+    else r.push(now);
+  });
+  u.routes = routes;
+}
 function tidyPath(state2, u, mi, path, ctx, lifted = /* @__PURE__ */ new Set()) {
   if (path.length < 2) return path.map((p) => [...p]);
   const last = path[path.length - 1], pts = [path[0]];
@@ -2623,9 +2633,9 @@ function applyAll(input, actions, world = {}, opts = {}) {
     const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
     if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
     return u.models.map((mm, i) => {
-      const from = o.models[i], end = modelCenter(u, mm), now = [end.x, end.y, u.angle ?? 0];
+      const from = o.models[i];
       const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
-      return [[from.x, from.y, oa], ...mine.map((p) => [Number(p[0]), Number(p[1]), oa]), now];
+      return mine.map((p) => [Number(p[0]), Number(p[1]), oa]);
     });
   };
   const relocate = (u, c, op, fail) => {
@@ -2633,6 +2643,8 @@ function applyAll(input, actions, world = {}, opts = {}) {
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
     if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
     const angle = c.rotation ?? u.angle ?? 0;
+    const deploying = op === "move" && deploymentStatus(state2).active;
+    if (deploying) for (const t of terrainMoveIssues(ctx, u, c.x, c.y, angle)) warnings.push(u.name + ": " + t);
     u.x = c.x;
     u.y = c.y;
     u.angle = angle;
@@ -2643,7 +2655,6 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (Number.isFinite(c.models[k].y)) mm.y = c.models[k].y;
       });
     }
-    const deploying = op === "move" && deploymentStatus(state2).active;
     let used = 0, allow = allowance(u);
     if (deploying) {
       const role = sideRole(state2.setup, u.side), zone = m && role ? deploymentZone(m.features, role) : null;
@@ -2652,14 +2663,12 @@ function applyAll(input, actions, world = {}, opts = {}) {
     } else {
       const rules = world.rules?.(u) ?? [], { lifted } = moveLifts(rules, moveType(state2, u), u.moveTicks);
       const corners = modelCorners(u, c, fail);
+      if (!(Array.isArray(u.routes) && u.routes.length === u.models.length)) delete u.routes;
+      extendRoutes(u, corners || []);
       if (corners) {
-        u.routes = corners;
         u.moveCost = moveCost(state2, u, ctx, lifted).cost;
         u.moveCostAt = centresOf(u);
-      } else {
-        delete u.routes;
-        tidyRoutes(state2, u, ctx, lifted);
-      }
+      } else tidyRoutes(state2, u, ctx, lifted);
       const chk = moveCheck(state2, u, ctx, { rules });
       used = chk.cost;
       allow = chk.allowance;
@@ -2686,7 +2695,17 @@ function applyAll(input, actions, world = {}, opts = {}) {
   const together = (u, from, c, op, fail) => {
     const dx = u.x - from.x, dy = u.y - from.y;
     if (c.alone || !dx && !dy) return;
-    for (const v of unitMembers(state2, u)) if (v.id !== u.id && v.locationState === "deployed") relocate(v, { x: v.x + dx, y: v.y + dy, rotation: v.angle ?? 0 }, op, fail);
+    let unitCorners = null;
+    if (Array.isArray(c.route)) unitCorners = c.route;
+    else if (Array.isArray(c.model_routes) && Array.isArray(c.model_routes[0]) && c.model_routes[0].length) {
+      const o0 = u.origin?.models?.[0];
+      unitCorners = c.model_routes[0].map((p) => [Number(p[0]) - (o0 ? o0.x - u.origin.x : 0), Number(p[1]) - (o0 ? o0.y - u.origin.y : 0)]);
+    }
+    for (const v of unitMembers(state2, u)) if (v.id !== u.id && v.locationState === "deployed") {
+      if (!v.origin || v.origin.models?.length !== v.models.length) resetOrigin(v);
+      const route = unitCorners && u.origin ? unitCorners.map((p) => [Number(p[0]) + v.origin.x - u.origin.x, Number(p[1]) + v.origin.y - u.origin.y]) : void 0;
+      relocate(v, { x: v.x + dx, y: v.y + dy, rotation: v.angle ?? 0, route }, op, fail);
+    }
   };
   if (!Array.isArray(state2.journal)) state2.journal = [];
   const at2 = opts.at ?? (/* @__PURE__ */ new Date()).toISOString();
