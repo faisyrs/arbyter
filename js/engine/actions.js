@@ -118,6 +118,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         for (const v of [u, ...mates(u)]) {
           E.resetOrigin(v, c.mode);
           v.extraMove = true;
+          delete v.visitSpent; // a new move, even during a correction visit
           v.bonus = Number(c.allowance ?? v.move ?? 0) - Number(v.move || 0);
         }
         applied.push({ op: "move_start", unit: u.name, mode: c.mode, allowance: E.allowance(u) });

@@ -165,12 +165,16 @@ const scoreBtn = el("button", { id: "hudScore", title: "Victory points and CP" }
 
 /* The turn button: a tap opens the log; a swipe right goes to the next phase and a swipe left goes back (a correction
    visit). The scroll wheel over it, and the ] and [ keys, do the same. */
-let turnSwipe = null, turnSwiped = false, turnWheelAt = 0;
+let turnSwipe = null, turnSwiped = false, turnWheelAt = 0, turnWheelQuiet = 0;
+let phaseBusy = false; // one phase step at a time: a held key or a flick never stacks steps
 const phaseStep = async (dir) => {
-  if (replay || !gs().turn?.started) return;
-  await (dir > 0 ? nextPhase() : prevPhase());
-  const t = gs().turn;
-  toast(posLabel(t) + (t.visit ? " · correcting" : ""), 1500);
+  if (phaseBusy || replay || !gs().turn?.started) return;
+  phaseBusy = true;
+  try {
+    await (dir > 0 ? nextPhase() : prevPhase());
+    const t = gs().turn;
+    toast(posLabel(t) + (t.visit ? " · correcting" : ""), 1500);
+  } finally { phaseBusy = false; }
 };
 turnBtn.style.touchAction = "none";
 turnBtn.addEventListener("pointerdown", (e) => { turnSwipe = { x: e.clientX, y: e.clientY }; turnSwiped = false; });
@@ -184,13 +188,16 @@ turnBtn.addEventListener("pointercancel", () => { turnSwipe = null; });
 turnBtn.onclick = () => { if (turnSwiped) { turnSwiped = false; return; } openLog(); };
 turnBtn.addEventListener("wheel", (e) => {
   e.preventDefault();
-  const now = Date.now();
-  if (!e.deltaY || now - turnWheelAt < 400) return;
+  // One step per scroll gesture: a trackpad flick keeps sending wheel events for a while, so a step needs a pause first.
+  const now = Date.now(), quiet = now - turnWheelQuiet;
+  turnWheelQuiet = now;
+  if (!e.deltaY || quiet < 250 || now - turnWheelAt < 400) return;
   turnWheelAt = now;
   phaseStep(e.deltaY > 0 ? 1 : -1);
 }, { passive: false });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "]" && e.key !== "[") return;
+  if (e.repeat) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,select,textarea,[contenteditable]") || document.querySelector("dialog[open]")) return;
   e.preventDefault();
   phaseStep(e.key === "]" ? 1 : -1);

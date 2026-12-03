@@ -124,8 +124,9 @@ export function measureOrigin(u) {
   return u.spent;
 }
 
-/** Movement allowance; null when the unit has no Move characteristic to measure against (Move "-", e.g. AIRCRAFT). */
-export const allowance = (u) => (u?.move == null || !Number.isFinite(Number(u.move)) ? null : Math.max(0, Number(u.move) + Number(u.bonus || 0)));
+/** Movement allowance; null when the unit has no Move characteristic to measure against (Move "-", e.g. AIRCRAFT).
+    During a correction visit it is what is left of the phase's move (visitSpent is the distance already logged). */
+export const allowance = (u) => (u?.move == null || !Number.isFinite(Number(u.move)) ? null : Math.max(0, Number(u.move) + Number(u.bonus || 0) - Number(u.visitSpent || 0)));
 
 /* ---------- casualties and wounds ---------- */
 

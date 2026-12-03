@@ -1462,3 +1462,14 @@ test("readme names a correction visit", () => {
   s = E.apply(s, { type: "phase", return: true }).state;
   assert.doesNotMatch(E.buildReadme({ state: s, side: "p2" }).join("\n"), /Correction visit/);
 });
+
+test("visit: the engine's allowance shares the phase's move, and Move… during a visit starts fresh", () => {
+  let s = visitGame();
+  s.units[0].y += 5.8;
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  assert.ok(Math.abs(E.allowance(s.units[0]) - 0.2) < 0.01);
+  s = E.apply(s, { type: "move_start", unit: 1, mode: "reactive", allowance: 3 }).state;
+  assert.equal(s.units[0].visitSpent, undefined);
+  assert.equal(E.allowance(s.units[0]), 3);
+});

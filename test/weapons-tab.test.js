@@ -260,3 +260,12 @@ test("wheel and a second finger rotate during a drag", () => {
   assert.match(html, /drag\.twist=/);
   assert.match(html, /drag\.rotated/);
 });
+
+test("a pan from a gated unit and a wheel turn never trip the hold menu; phase steps don't stack", () => {
+  const src = appSource(), html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /if\(drag\.type==='pan'\)\{if\(longStart&&Math\.hypot/, "moving past the threshold while panning cancels the hold");
+  assert.match(html, /function rotateDuringDrag\(deg,quiet\)\{clearTimeout\(longTimer\);longStart=null;/);
+  assert.match(src, /let phaseBusy = false/);
+  assert.match(src, /if \(e\.repeat\) return;/);
+  assert.match(src, /turnWheelQuiet/);
+});
