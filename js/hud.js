@@ -726,6 +726,7 @@ window.drawPendingProposals = function () {
       ctx.save(); ctx.globalAlpha = stale ? 0.45 : 1; drawProposalDiff(p); ctx.restore();
     }
   } catch (e) { console.warn("proposal preview", e); }
+  try { drawEngaged(); } catch (e) { console.warn("engaged", e); }
   try { drawTargeting(); } catch (e) { console.warn("targeting", e); }
   try { drawPick(); } catch (e) { console.warn("casualty pick", e); }
   try { drawSlain(); } catch (e) { console.warn("slain models", e); }
@@ -1450,6 +1451,20 @@ document.getElementById("unitContext")?.addEventListener("click", (e) => {
   if (u && inBattle()) { syncShootPhase(); enterTargeting(u); }
 });
 
+/** Rings every enemy unit within engagement range (2") of the selected unit. Drawn on every render, so it follows the
+    models while they are dragged (charges included); in model mode the whole unit still counts. */
+function drawEngaged() {
+  const u = selUnit();
+  if (!u || !E.isOnTable(u)) return;
+  const Sx = 20;
+  for (const id of E.engagedUnits(gs(), u)) {
+    const v = unitById(id);
+    if (!v) continue;
+    ctx.save(); ctx.setLineDash([6, 4]); ctx.strokeStyle = "#ff9f40"; ctx.lineWidth = 3;
+    for (const poly of E.modelPolygons(v)) { pathRings([poly], Sx); ctx.stroke(); }
+    ctx.restore();
+  }
+}
 function drawTargeting() {
   if (!inBattle()) return;
   syncShootPhase();
