@@ -2189,7 +2189,7 @@ function openLog() {
       el("div", { class: "btns", style: "margin-top:8px" },
         dep ? null : btn("Record things at this time", () => { startAsOf({ round: turnPick.round, active: turnPick.side, phase: turnPick.phase }); }, { cls: "primary", title: "Score VP or add what was forgotten as if it happened then; the game stays where it is" }),
         dep ? null : btn("Set the turn to this", () => {
-          snap(); act({ type: "phase", round: turnPick.round, active: turnPick.side, to: turnPick.phase, started: true });
+          snap(); act({ type: "phase", round: turnPick.round, active: turnPick.side, to: turnPick.phase, started: true, reopen: true });
           commit("turn", "Turn set to " + label()); turnPick = null; rebuild();
         }, { title: "Moves the turn marker; units stay where they are" }),
         btn("Roll back to here (copy)", () => { const tp = { ...turnPick }; rollBackCopy((p) => E.revisionForTurn(p, tp.round === "deployment" ? "deployment" : { round: tp.round, active: tp.side, phase: tp.phase }), tp.round === "deployment" ? "the start of deployment" : "the start of " + label()); },

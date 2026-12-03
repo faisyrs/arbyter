@@ -226,3 +226,8 @@ test("targeting presses leave room for casualty picking, the ruler, panning and 
   assert.match(hud, /dispatchEvent\(new PointerEvent\("pointerdown"/, "a second finger hands the first back to the page for a pinch");
   assert.match(hud, /r\.action === "reopen"/);
 });
+
+test("setting the turn marker reopens a finished game (the turn button shows the phase, not Game over)", () => {
+  const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(hud, /btn\("Set the turn to this", \(\) => \{\s*snap\(\); act\(\{ type: "phase", round: turnPick\.round, active: turnPick\.side, to: turnPick\.phase, started: true, reopen: true \}\)/);
+});
