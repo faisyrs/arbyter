@@ -180,7 +180,7 @@ The move type comes from the game state:
 - **Fight phase:** Pile In or Consolidate.
 - **Started from "Move…":** the type chosen there.
 
-The chip in the readout shows the type, and tapping it changes it. The chosen type is kept for the rest of the move and cleared when the move is reset or the next one starts. *(builder's call)*
+The chip in the readout shows the type, and tapping it changes it. The chosen type is kept for the rest of the move, through Back to start, and cleared when the next move starts. *(builder's call)*
 
 ### Back to start
 
@@ -191,7 +191,7 @@ The hold menu has "Back to start", and Backspace does the same: it returns the u
 These work like the attack card:
 
 - **Rules the board can check** are applied and named in the readout. For example, a unit whose rules let it move through enemy models when charging has the pass-through check lifted for Charge moves, and the readout says which rule did it.
-- **Rules it can't check** appear as reminders with a tick box. Ticking one applies its lift for that move; ticks are cleared when the move is reset or the next one starts. *(builder's call)*
+- **Rules it can't check** appear as reminders with a tick box. Ticking one applies its lift for that move; ticks are kept through Back to start and cleared when the next move starts. *(builder's call)*
 - **Source:** rules are matched by tags on the content's rule text, through the engine's tagger. The tags say which check a rule lifts and for which move types. There are no special cases in code.
 - **The tag group is `lifts`,** a list of strings `"<check>"` or `"<check>:<move type>"`. The checks that can be lifted are `pass_models`, `cross_dense`, `cross_solid` and `end_engaged`. Content may state lifts explicitly, as a fourth element of an ability row or a `lifts` field on a rule; explicit tags are merged with those derived from the text. *(builder's call)*
 - **Part 3 includes the content work:** the tag scheme in arbyter, plus tags in the private gdb-data repo for every rule in the two current armies that changes these checks. Keyword rules (FLY, and the `CROSS_DENSE` and `CROSS_SOLID` lists) stay keyword rules. *(builder's call)*

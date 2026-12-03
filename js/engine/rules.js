@@ -148,6 +148,13 @@ export function removeModels(state, u, indexes, opts = {}) {
   for (const i of sorted) {
     const [m] = u.models.splice(i, 1);
     if (u.origin?.models) u.origin.models.splice(i, 1);
+    // The move's per-model records lose the model too, so the survivors keep their routes and the stored cost still fits them.
+    if (Array.isArray(u.routes) && u.routes.length === u.models.length + 1) u.routes.splice(i, 1);
+    if (Array.isArray(u.moveCostAt) && u.moveCostAt.length === u.models.length + 1) u.moveCostAt.splice(i, 1);
+    for (const e of state.log || []) if (e.kind === "move" && String(e.unit) === String(u.id) && e.round === state.turn?.round && e.side === state.turn?.active && e.phase === state.turn?.phase) {
+      if (Array.isArray(e.fromModels) && e.fromModels.length === u.models.length + 1) e.fromModels.splice(i, 1);
+      if (Array.isArray(e.routes) && e.routes.length === u.models.length + 1) e.routes.splice(i, 1);
+    }
     const c = { ...m, removedRound: state.turn?.round, removedPhase: state.turn?.phase }; delete c.slain;
     u.casualties.push(c);
     out.push(m);
@@ -185,6 +192,10 @@ export function reviveModel(state, u) {
   u.modelCount = u.models.length;
   if (u.locationState === "destroyed") u.locationState = u.destroyedFrom || "deployed";
   if (u.origin?.models) u.origin.models.push(modelCenter(u, m));
+  // The revived model stands where it is: a route of no travel, so the unit's other routes still fit.
+  const c = modelCenter(u, m), here = [c.x, c.y, u.angle ?? 0];
+  if (Array.isArray(u.routes) && u.routes.length === u.models.length - 1) u.routes.push([here, [...here]]);
+  if (Array.isArray(u.moveCostAt) && u.moveCostAt.length === u.models.length - 1) u.moveCostAt.push([Math.round(c.x * 100) / 100, Math.round(c.y * 100) / 100]);
   log(state, { kind: "revive", unit: u.id, name: u.name });
   return m;
 }

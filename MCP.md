@@ -38,7 +38,7 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    `model_routes` is `[[[x, y], ...], ...]`: each model's own corners, in model order (an empty or missing list is a
    straight line). Corners are kept as given. Without either, each model goes straight (and the route is tidied). A later
    move of the same unit in the same phase continues its route, as on the board: its cost is the route so far plus the new
-   leg. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's. Each model's legs are checked the
+   leg when the straight line from the start is blocked; otherwise the straight line is the cost. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's. Each model's legs are checked the
    way the board checks a drawn route (`E.moveCheck`, with the unit's rules lifting what they allow): passing through enemy
    models, crossing dense or solid terrain a model may not cross, ending within 2″ of an enemy (move, advance, fall back),
    ending on terrain it can't. These are warnings, as `Unit: leg 2 passes through Riflemen`. A move costs the straight line

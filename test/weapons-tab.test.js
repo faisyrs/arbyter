@@ -357,3 +357,20 @@ test("a flagged model's red ring is drawn over the models; the info chip and sta
   assert.match(src, /function issueLines\(/, "one line per problem and target, with its legs");
   assert.match(src, /const chk = movedCheck\(u\);\n\s+const bad = /, "every drawn route is checked, not just the selected unit's");
 });
+
+test("the board's own resetOrigin clears the routed-move state, as the engine's does", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const src = html.match(/function resetOrigin\(u\)\{.*?\}\n/s)?.[0];
+  assert.ok(src, "found the board's resetOrigin");
+  const reset = new Function("worldModel", src + "return resetOrigin;")((u, m) => ({ x: m.x, y: m.y }));
+  const u = { x: 1, y: 2, angle: 0, models: [{ x: 1, y: 2, angle: 30 }] };
+  for (const k of ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"]) u[k] = 1;
+  reset(u);
+  for (const k of ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"]) assert.equal(k in u, false, k + " cleared");
+  assert.equal(u.origin.models[0].angle, 30);
+});
+test("the move type chip has a label for every kind", () => {
+  const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  const labels = hud.match(/const KIND_LABEL = \{([^}]*)\}/)[1];
+  return import("../js/engine.js").then((eng) => { for (const k of eng.MOVE_KINDS) assert.match(labels, new RegExp("\\b" + k + ":"), k); });
+});

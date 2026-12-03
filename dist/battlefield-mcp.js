@@ -540,6 +540,12 @@ function removeModels(state2, u, indexes, opts = {}) {
   for (const i of sorted) {
     const [m] = u.models.splice(i, 1);
     if (u.origin?.models) u.origin.models.splice(i, 1);
+    if (Array.isArray(u.routes) && u.routes.length === u.models.length + 1) u.routes.splice(i, 1);
+    if (Array.isArray(u.moveCostAt) && u.moveCostAt.length === u.models.length + 1) u.moveCostAt.splice(i, 1);
+    for (const e of state2.log || []) if (e.kind === "move" && String(e.unit) === String(u.id) && e.round === state2.turn?.round && e.side === state2.turn?.active && e.phase === state2.turn?.phase) {
+      if (Array.isArray(e.fromModels) && e.fromModels.length === u.models.length + 1) e.fromModels.splice(i, 1);
+      if (Array.isArray(e.routes) && e.routes.length === u.models.length + 1) e.routes.splice(i, 1);
+    }
     const c = { ...m, removedRound: state2.turn?.round, removedPhase: state2.turn?.phase };
     delete c.slain;
     u.casualties.push(c);
@@ -575,6 +581,9 @@ function reviveModel(state2, u) {
   u.modelCount = u.models.length;
   if (u.locationState === "destroyed") u.locationState = u.destroyedFrom || "deployed";
   if (u.origin?.models) u.origin.models.push(modelCenter(u, m));
+  const c = modelCenter(u, m), here = [c.x, c.y, u.angle ?? 0];
+  if (Array.isArray(u.routes) && u.routes.length === u.models.length - 1) u.routes.push([here, [...here]]);
+  if (Array.isArray(u.moveCostAt) && u.moveCostAt.length === u.models.length - 1) u.moveCostAt.push([Math.round(c.x * 100) / 100, Math.round(c.y * 100) / 100]);
   log(state2, { kind: "revive", unit: u.id, name: u.name });
   return m;
 }
@@ -1241,7 +1250,7 @@ function tidyRoutes(state2, u, ctx, lifted = /* @__PURE__ */ new Set()) {
   u.moveCost = moveCost(state2, u, ctx, lifted).cost;
   u.moveCostAt = centresOf(u);
 }
-var MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "other"];
+var MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
 function startedEngaged(state2, u) {
   const o = u.origin;
   if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
@@ -1286,7 +1295,7 @@ function moveCheck(state2, u, ctx, { rules = [] } = {}) {
     for (let k = 0; k + 1 < r.length; k++)
       for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: is.text.replace("{leg}", k + 1) });
   });
-  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back"].includes(kind))
+  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
     (u.models || []).forEach((m, i) => {
       const p = modelPolygon(u, m);
       for (const e of state2.units || []) {
@@ -1574,6 +1583,7 @@ function visitPhase(state2, { round, active, phase }) {
     const mine = (e2) => String(e2.unit) === String(u.id) && here(e2);
     const e = (state2.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
     resetOrigin(u, e?.mode);
+    if (e?.moveKind) u.moveKind = e.moveKind;
     if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
       const now = centresOf(u);
       if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {

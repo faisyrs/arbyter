@@ -158,7 +158,7 @@ export function tidyRoutes(state, u, ctx, lifted = new Set()) {
 
 /* ---------- move type, lifts and the full check ---------- */
 
-export const MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "other"];
+export const MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
 
 /** Did any of the unit's models start its move within engagement range of an enemy? */
 function startedEngaged(state, u) {
@@ -210,7 +210,7 @@ export function moveCheck(state, u, ctx, { rules = [] } = {}) {
     for (let k = 0; k + 1 < r.length; k++)
       for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: is.text.replace("{leg}", k + 1) });
   });
-  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back"].includes(kind))
+  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
     (u.models || []).forEach((m, i) => {
       const p = modelPolygon(u, m);
       for (const e of state.units || []) {

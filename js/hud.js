@@ -863,7 +863,7 @@ window.drawPendingProposals = function () {
    A drag records each model's path (index.html); on release the path joins the unit's route for this phase and is
    tidied by the engine. The check (cost, problems, move type, the rules that apply) is the engine's moveCheck, the same
    one the MCP server runs for the AI's moves. Every problem is a warning, never a block. */
-const KIND_LABEL = { move: "Move", advance: "Advance", fall_back: "Fall Back", charge: "Charge", pile_in: "Pile In", consolidate: "Consolidate", surge: "Surge", other: "Other move" };
+const KIND_LABEL = { move: "Move", advance: "Advance", fall_back: "Fall Back", charge: "Charge", pile_in: "Pile In", consolidate: "Consolidate", surge: "Surge", reactive: "Reactive move", other: "Other move" };
 const LIFT_LABEL = { pass_models: "moving through models", cross_dense: "crossing dense walls", cross_solid: "crossing solid terrain", end_engaged: "ending within engagement range" };
 const ROUTE_RED = "#ff5252";
 // The rules that can lift a move's checks: the unit's own and its attached units', the army's and the detachment's, built

@@ -312,6 +312,7 @@ export function visitPhase(state, { round, active, phase }) {
     const mine = (e) => String(e.unit) === String(u.id) && here(e);
     const e = (state.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
     resetOrigin(u, e?.mode);
+    if (e?.moveKind) u.moveKind = e.moveKind;
     // The move made in that phase: its routes were stored on the log entry, and are shown (u.priorRoutes, display only) while the models are where they ended.
     if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
       const now = centresOf(u);

@@ -332,3 +332,61 @@ for (const kind of ["dense", "solid"]) {
     assert.equal(E.tidyPath(s, me, 0, throughA, ctx).length, 2, "a path through A alone is one leg");
   });
 }
+
+const routedUnit = () => {
+  const me = inf(1, "p1", 5, 10, 3, { baseSize: 25.4 }), foe = inf(2, "p2", 12, 10, 1, { baseSize: 25.4 });
+  const s = game([me, foe]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(me); E.resetOrigin(foe);
+  me.x = 20; E.extendRoutes(me, me.models.map(() => [[12, 13, 0], [20, 10, 0]]));
+  E.tidyRoutes(s, me, E.terrainContext([]));
+  return { s, me };
+};
+test("a unit that loses a model keeps the route its survivors took", () => {
+  const { s, me } = routedUnit(), ctx = E.terrainContext([]);
+  E.recordMoves(s);
+  const before = structuredClone(me.routes), cost = me.moveCost;
+  assert.ok(before[0].length > 2, "the route has a corner");
+  E.removeModels(s, me, [1]);
+  assert.deepEqual(me.routes, [before[0], before[2]]);
+  assert.equal(me.moveCostAt.length, 2);
+  assert.equal(E.currentMoveCost(me), cost, "the stored cost still applies to the survivors");
+  assert.deepEqual(E.moveCheck(s, me, ctx).issues.filter((i) => i.check === "pass_models"), [], "no false pass-through");
+  E.recordMoves(s);
+  const entry = s.log.findLast((e) => e.kind === "move");
+  assert.equal(entry.routes.length, 2);
+  assert.equal(entry.routed, true);
+  assert.equal(entry.fromModels.length, 2);
+});
+test("a revived model joins the unit's routes standing still", () => {
+  const { s, me } = routedUnit();
+  E.removeModels(s, me, [2]);
+  E.reviveModel(s, me);
+  assert.equal(me.routes.length, 3);
+  assert.equal(me.moveCostAt.length, 3);
+});
+test("a reactive move has a type the readout knows", () => {
+  const s = game([inf(1, "p1", 10, 10, 1)]); s.turn = { ...s.turn, phase: "movement" };
+  const u = s.units[0]; u.moveMode = "reactive";
+  assert.equal(E.moveType(s, u), "reactive");
+  assert.ok(E.MOVE_KINDS.includes(E.moveCheck(s, u, E.terrainContext([])).kind));
+  assert.ok(E.MOVE_KINDS.every((k) => E.MOVE_MODES.includes(k)));
+});
+test("a reactive move is flagged for ending within 2 inches of an enemy", () => {
+  const me = inf(1, "p1", 10, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 11.5, 10, 1, { baseSize: 25.4 });
+  const s = game([me, foe]); s.turn = { ...s.turn, phase: "movement" }; me.moveMode = "reactive";
+  assert.ok(E.moveCheck(s, me, E.terrainContext([])).issues.some((i) => i.check === "end_engaged"));
+});
+test("visiting a phase restores the move's own type", () => {
+  let s = visitGame(); const u = s.units[0];
+  u.x = 14; u.moveKind = "surge"; E.recordMoves(s);
+  assert.equal(s.log.findLast((e) => e.kind === "move").moveKind, "surge");
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "charge" }).state;
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  assert.equal(E.moveType(s, s.units[0]), "surge");
+});
+test("losing two models at once keeps the other's route", () => {
+  const { s, me } = routedUnit(), keep = structuredClone(me.routes[1]);
+  E.removeModels(s, me, [0, 2]);
+  assert.deepEqual(me.routes, [keep]);
+  assert.equal(me.moveCostAt.length, 1);
+});
