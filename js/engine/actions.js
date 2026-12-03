@@ -14,7 +14,7 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset"];
 
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -150,6 +150,44 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         if (!E.MOVE_KINDS.includes(c.kind)) fail("kind must be one of " + E.MOVE_KINDS.join(", "));
         for (const v of [u, ...mates(u)]) v.moveKind = c.kind;
         applied.push({ op: "move_type", unit: u.name, kind: c.kind });
+        break;
+      }
+      case "move_reset": {
+        // Back to where the unit's current move began (its origin), with its route cleared; one model with `model`.
+        if (!u) fail("unit required");
+        if (!u.origin || u.origin.models?.length !== u.models.length) fail("no move to undo");
+        const back = (v, only) => {
+          const o = v.origin, oa = o.angle ?? 0, ca = Math.cos((oa * Math.PI) / 180), sa = Math.sin((oa * Math.PI) / 180);
+          const put = (m, i) => {
+            const w = o.models[i], dx = w.x - o.x, dy = w.y - o.y;
+            m.x = dx * ca + dy * sa; m.y = -dx * sa + dy * ca;
+            if (w.angle != null) m.angle = w.angle;
+          };
+          if (only == null) {
+            v.x = o.x; v.y = o.y; v.angle = oa;
+            v.models.forEach(put);
+            delete v.routes; delete v.moveCost; delete v.moveCostAt;
+          } else {
+            // The unit may have turned since: express the origin point in the unit's present frame.
+            const w = o.models[only], a = ((v.angle ?? 0) * Math.PI) / 180, dx = w.x - v.x, dy = w.y - v.y, m = v.models[only];
+            m.x = dx * Math.cos(a) + dy * Math.sin(a); m.y = -dx * Math.sin(a) + dy * Math.cos(a);
+            if (w.angle != null) m.angle = w.angle;
+            const routes = E.routesOf(v).map((r) => r.map((p) => [...p]));
+            routes[only] = [[w.x, w.y, oa]];
+            v.routes = routes;
+            const { lifted } = E.moveLifts(world.rules?.(v) ?? [], E.moveType(state, v), v.moveTicks);
+            E.tidyRoutes(state, v, ctx, lifted);
+          }
+        };
+        if (c.model != null) {
+          const mi = Number(c.model);
+          if (!Number.isInteger(mi) || mi < 0 || mi >= u.models.length) fail("model out of range");
+          back(u, mi);
+        } else {
+          back(u);
+          for (const v of mates(u)) if (v.origin?.models?.length === v.models.length) back(v);
+        }
+        applied.push({ op: "move_reset", unit: u.name, ...(c.model != null ? { model: Number(c.model) } : {}) });
         break;
       }
       case "move_start": {

@@ -244,3 +244,56 @@ test("attached members follow the lead's corners, each shifted by its own start"
   const straight = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 });
   assert.equal(straight.warnings.filter((w) => /passes through/.test(w)).length, 2, JSON.stringify(straight.warnings));
 });
+
+const centreOf = (u, i) => E.modelCenter(u, u.models[i]);
+const moved3 = () => {
+  const s = started([inf(1, "p1", 10, 10, 3, { angle: 20 }), inf(2, "p2", 30, 30, 1)]);
+  const r = E.apply(s, { type: "move", unit: "U1", x: 14, y: 12, rotation: 50, route: [[12, 14]] });
+  return { s, state: r.state };
+};
+
+test("back to start returns the unit and its members to their origin and clears the route", () => {
+  const { state } = moved3(), u0 = state.units[0], o = structuredClone(u0.origin);
+  assert.ok(u0.routes, "the move left a route");
+  const r = E.apply(state, { type: "move_reset", unit: "U1" });
+  const u = r.state.units[0];
+  u.origin.models.forEach((w, i) => { const c = centreOf(u, i); assert.ok(Math.abs(c.x - o.models[i].x) < 1e-9 && Math.abs(c.y - o.models[i].y) < 1e-9, "model " + i); });
+  assert.ok(Math.abs(u.x - o.x) < 1e-9 && Math.abs(u.y - o.y) < 1e-9 && u.angle === o.angle);
+  assert.equal(u.routes, undefined);
+  assert.equal(u.moveCost, undefined);
+  const mine = (st) => (st.log || []).filter((e) => e.kind === "move" && String(e.unit) === String(u.id));
+  const moved = structuredClone(state); E.recordMoves(moved);
+  assert.equal(mine(moved).length, 1, "the move was logged");
+  const after = E.apply(moved, { type: "move_reset", unit: "U1" }).state; E.recordMoves(after);
+  assert.equal(mine(after).length, 0, "no move entry once it is back");
+  // a member of the unit on the table goes back too
+  const s2 = started([inf(1, "p1", 10, 10, 2), inf(3, "p1", 14, 10, 1, { attachedTo: 1 })]);
+  const m = E.apply(s2, { type: "move", unit: "U1", x: 13, y: 10 }).state;
+  assert.notEqual(m.units[1].x, 14);
+  const back = E.apply(m, { type: "move_reset", unit: "U1" }).state;
+  assert.equal(back.units[0].x, 10); assert.equal(back.units[1].x, 14);
+});
+
+test("back to start for one model leaves the others where they are", () => {
+  const { state } = moved3(), before = state.units[0];
+  const r = E.apply(state, { type: "move_reset", unit: "U1", model: 0 }), u = r.state.units[0], o = u.origin.models[0];
+  const c0 = centreOf(u, 0);
+  assert.ok(Math.abs(c0.x - o.x) < 1e-9 && Math.abs(c0.y - o.y) < 1e-9);
+  for (const i of [1, 2]) { const a = centreOf(before, i), b = centreOf(u, i); assert.ok(Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9, "model " + i); }
+  assert.equal(u.routes[0].length, 1, "its route is just the origin point");
+  assert.throws(() => E.apply(state, { type: "move_reset", unit: "U1", model: 9 }), /model out of range/);
+});
+
+test("back to start after a save and reload", () => {
+  const { state } = moved3();
+  const reloaded = E.upgradeState(JSON.parse(JSON.stringify(state)));
+  const u = E.apply(reloaded, { type: "move_reset", unit: "U1" }).state.units[0], o = u.origin;
+  o.models.forEach((w, i) => { const c = centreOf(u, i); assert.ok(Math.abs(c.x - w.x) < 1e-9 && Math.abs(c.y - w.y) < 1e-9); });
+  assert.equal(u.angle, o.angle); assert.equal(u.routes, undefined);
+});
+
+test("back to start fails when the unit has no origin", () => {
+  const s = started([inf(1, "p1", 10, 10, 1)]); delete s.units[0].origin;
+  assert.throws(() => E.apply(s, { type: "move_reset", unit: "U1" }), /no move to undo/);
+  assert.ok(!E.AGENT_ACTIONS.includes("move_reset") && E.ACTION_TYPES.includes("move_reset"));
+});

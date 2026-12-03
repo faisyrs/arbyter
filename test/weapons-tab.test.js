@@ -312,3 +312,11 @@ test("Caps Lock switches Unit and Model mode; the mode shows on the models", () 
   assert.match(src, /modelMode \? hover\.mi : -2/);
   assert.match(src, /touchUI && !modelMode && u\.models\.length > 1/); // touch: in Unit mode, units of 2+ models get a unit outline
 });
+
+test("Back to start is in the hold menu and on Backspace", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8"), src = appSource();
+  assert.match(html, /data-act="reset"/);
+  assert.match(html, /act==='reset'/);
+  assert.match(src, /e\.key !== "Backspace"\) return;[\s\S]{0,600}window\.resetToStart\(/);
+  assert.match(src, /window\.resetToStart = /);
+});

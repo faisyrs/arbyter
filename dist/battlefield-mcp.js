@@ -1371,7 +1371,7 @@ function upgradeState(state2) {
 var ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"];
 function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
-  u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
+  u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => ({ ...modelCenter(u, m), angle: m.angle ?? 0 })) };
   u.spent = 0;
   u.trail = [];
   delete u.lastMove;
@@ -2610,7 +2610,8 @@ var ACTION_TYPES = [
   "layout",
   "datasheet_fix",
   "move_start",
-  "move_type"
+  "move_type",
+  "move_reset"
 ];
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -2749,6 +2750,48 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (!MOVE_KINDS.includes(c.kind)) fail("kind must be one of " + MOVE_KINDS.join(", "));
         for (const v of [u, ...mates(u)]) v.moveKind = c.kind;
         applied.push({ op: "move_type", unit: u.name, kind: c.kind });
+        break;
+      }
+      case "move_reset": {
+        if (!u) fail("unit required");
+        if (!u.origin || u.origin.models?.length !== u.models.length) fail("no move to undo");
+        const back = (v, only) => {
+          const o = v.origin, oa = o.angle ?? 0, ca = Math.cos(oa * Math.PI / 180), sa = Math.sin(oa * Math.PI / 180);
+          const put = (m2, i2) => {
+            const w = o.models[i2], dx = w.x - o.x, dy = w.y - o.y;
+            m2.x = dx * ca + dy * sa;
+            m2.y = -dx * sa + dy * ca;
+            if (w.angle != null) m2.angle = w.angle;
+          };
+          if (only == null) {
+            v.x = o.x;
+            v.y = o.y;
+            v.angle = oa;
+            v.models.forEach(put);
+            delete v.routes;
+            delete v.moveCost;
+            delete v.moveCostAt;
+          } else {
+            const w = o.models[only], a = (v.angle ?? 0) * Math.PI / 180, dx = w.x - v.x, dy = w.y - v.y, m2 = v.models[only];
+            m2.x = dx * Math.cos(a) + dy * Math.sin(a);
+            m2.y = -dx * Math.sin(a) + dy * Math.cos(a);
+            if (w.angle != null) m2.angle = w.angle;
+            const routes = routesOf(v).map((r) => r.map((p) => [...p]));
+            routes[only] = [[w.x, w.y, oa]];
+            v.routes = routes;
+            const { lifted } = moveLifts(world.rules?.(v) ?? [], moveType(state2, v), v.moveTicks);
+            tidyRoutes(state2, v, ctx, lifted);
+          }
+        };
+        if (c.model != null) {
+          const mi = Number(c.model);
+          if (!Number.isInteger(mi) || mi < 0 || mi >= u.models.length) fail("model out of range");
+          back(u, mi);
+        } else {
+          back(u);
+          for (const v of mates(u)) if (v.origin?.models?.length === v.models.length) back(v);
+        }
+        applied.push({ op: "move_reset", unit: u.name, ...c.model != null ? { model: Number(c.model) } : {} });
         break;
       }
       case "move_start": {

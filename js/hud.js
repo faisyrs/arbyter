@@ -202,6 +202,29 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   phaseStep(e.key === "]" ? 1 : -1);
 });
+/** Is the unit (or the model mi, when 0 or more) away from where its current move began? */
+window.awayFromStart = (u, mi = -1) => {
+  const o = u?.origin;
+  if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
+  const far = (m, i) => { const c = E.modelCenter(u, m), w = o.models[i]; return Math.hypot(c.x - w.x, c.y - w.y) > 0.05 || (w.angle != null && Math.abs((((m.angle ?? 0) - w.angle) % 360 + 540) % 360 - 180) > 0.5); };
+  if (mi >= 0) return !!u.models[mi] && far(u.models[mi], mi);
+  return Math.abs(((((u.angle ?? 0) - (o.angle ?? 0)) % 360) + 540) % 360 - 180) > 0.5 || u.models.some(far);
+};
+/** Back to start: the unit (or one model, mi) returns to where its current move began, with its route cleared. */
+window.resetToStart = (u, mi = -1) => {
+  if (!u || replay) return;
+  snap();
+  try { act({ type: "move_reset", unit: u.id, ...(mi >= 0 ? { model: mi } : {}) }); } catch (e) { history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
+  commit("move", u.name + " back to start");
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Backspace") return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,select,textarea,[contenteditable]") || document.querySelector("dialog[open]")) return;
+  const h = hover && unitById(hover.id), u = h || unitById(selected);
+  if (!u || u.locationState !== "deployed") return;
+  e.preventDefault();
+  window.resetToStart(u, modelMode && h ? hover.mi : -1);
+});
 scoreBtn.onclick = () => openSummary();
 const phaseBar = el("div", { id: "phaseBar", role: "toolbar", "aria-label": "Phase actions" });
 $("bottom-bar").before(phaseBar);

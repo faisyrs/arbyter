@@ -109,7 +109,7 @@ export function upgradeState(state) {
 const ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"];
 export function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
-  u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
+  u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => ({ ...modelCenter(u, m), angle: m.angle ?? 0 })) };
   u.spent = 0;
   u.trail = [];
   delete u.lastMove;
