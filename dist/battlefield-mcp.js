@@ -1160,7 +1160,7 @@ function upgradeState(state2) {
   s.engine = ENGINE_VERSION;
   return s;
 }
-var ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks"];
+var ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"];
 function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
@@ -1356,9 +1356,7 @@ function visitPhase(state2, { round, active, phase }) {
     if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
       const now = centresOf(u);
       if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
-        u.routes = structuredClone(e.routes);
-        u.moveCost = e.distance;
-        u.moveCostAt = now;
+        u.priorRoutes = structuredClone(e.routes);
       }
     }
     u.visitSpent = Number(e?.distance) || 0;

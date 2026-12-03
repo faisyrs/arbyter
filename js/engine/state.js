@@ -106,7 +106,7 @@ export function upgradeState(state) {
 /* ---------- movement origins ---------- */
 
 // mode names the kind of move measured from here (move, charge, pile_in, consolidate); it keys the unit's log entry.
-const ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks"];
+const ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"];
 export function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
@@ -312,11 +312,11 @@ export function visitPhase(state, { round, active, phase }) {
     const mine = (e) => String(e.unit) === String(u.id) && here(e);
     const e = (state.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
     resetOrigin(u, e?.mode);
-    // The move made in that phase: its routes were stored on the log entry, and stand while the models are where they ended.
+    // The move made in that phase: its routes were stored on the log entry, and are shown (u.priorRoutes, display only) while the models are where they ended.
     if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
       const now = centresOf(u);
       if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
-        u.routes = structuredClone(e.routes); u.moveCost = e.distance; u.moveCostAt = now;
+        u.priorRoutes = structuredClone(e.routes);
       }
     }
     u.visitSpent = Number(e?.distance) || 0;

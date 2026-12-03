@@ -190,15 +190,28 @@ test("a correction visit keeps the move type override and ticked reminders", () 
   assert.equal(s.units[0].moveKind, "advance");
   assert.deepEqual(s.units[0].moveTicks, ["Rule A"]);
 });
-test("visiting back to a phase whose move was made restores its routes and cost", () => {
+test("visiting back to a phase whose move was made shows its routes, for display only", () => {
   const { s: s0, me } = foeGame(); let s = s0; me.x = 15;
   E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
   const routes = structuredClone(me.routes), cost = me.moveCost;
   s = E.apply(s, { type: "phase", to: "next" }).state;
   assert.equal(s.units[0].routes, undefined, "the new phase starts fresh");
   s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
-  assert.deepEqual(s.units[0].routes, routes);
-  assert.equal(s.units[0].moveCost, cost);
+  assert.deepEqual(s.units[0].priorRoutes, routes);
+  assert.equal(s.units[0].routes, undefined, "the visit's own move starts fresh");
+  assert.equal(s.units[0].moveCost, undefined);
   s = E.apply(s, { type: "phase", return: true }).state;
   assert.equal(s.units[0].routes, undefined, "back in the later phase, nothing is carried over");
+  assert.equal(s.units[0].priorRoutes, undefined);
+});
+test("a nudge in a visit costs the nudge, not the move already made", () => {
+  const { s: s0, me } = foeGame(); let s = s0; me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  const u = s.units[0]; u.x += 1;
+  E.extendRoutes(u, [[[u.x, u.y, 0]]]); E.tidyRoutes(s, u, E.terrainContext([]));
+  assert.equal(u.moveCost, 1);
+  E.recordMoves(s);
+  assert.equal(s.log.findLast((e) => e.kind === "move" && e.correction).distance, 1);
 });
