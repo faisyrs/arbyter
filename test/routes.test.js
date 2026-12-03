@@ -52,3 +52,19 @@ test("slain enemy models and units off the table are not in the way", () => {
   assert.deepEqual(E.legIssues(s, me, 0, [5, 10, 0], [15, 10, 0], E.terrainContext([])), []);
   assert.equal(E.legLegal(s, me, 0, [5, 10, 0], [15, 10, 0], E.terrainContext([])), true);
 });
+test("the inset is 0.05 on every side: a hull's nose into a wall by 0.1 is flagged, touching is not", () => {
+  const ctx = E.terrainContext([], [{ kind: "solid", polygon: sq(5, 20, 9, 21) }]);
+  const tank = inf(1, "p1", 7, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, models: [{ x: 0, y: 0 }] }); // 2 wide, 6 long
+  const s = game([tank]);
+  assert.deepEqual(E.legIssues(s, tank, 0, [7, 10, 0], [7, 17, 0], ctx), [], "nose exactly on the wall");
+  assert.ok(E.legIssues(s, tank, 0, [7, 10, 0], [7, 17.1, 0], ctx).some((i) => i.check === "cross_solid"), "nose 0.1 into it");
+  assert.ok(E.legIssues(s, tank, 0, [7, 10, 0], [7, 17.1, 180], ctx).some((i) => i.check === "cross_solid"), "tail first, turning");
+});
+test("a vehicle turning while crossing a dense wall is flagged; turning beside it is not", () => {
+  const ctx = E.terrainContext(lowAndFloor);
+  const tank = inf(1, "p1", 5, 12.5, 1, { vehicle: true, keywords: ["VEHICLE"], widthMm: 25.4, lengthMm: 50.8, models: [{ x: 0, y: 0 }] });
+  const s = game([tank]);
+  assert.ok(E.legIssues(s, tank, 0, [5, 12.5, 0], [19, 12.5, 90], ctx).some((i) => i.check === "cross_dense"));
+  assert.ok(E.legIssues(s, tank, 0, [5, 12.5, 90], [19, 12.5, 0], ctx).some((i) => i.check === "cross_dense"));
+  assert.deepEqual(E.legIssues(s, tank, 0, [5, 4, 0], [19, 4, 90], ctx), []);
+});

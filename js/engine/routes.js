@@ -7,12 +7,24 @@ import { bboxHit, canCrossDense, canCrossSolid, convexHull, modelDims, modelPoly
 export const SWEEP_INSET = 0.05;
 export const SWEEP_TURN_STEP = 5; // degrees: a leg that turns is tested in steps of at most this
 
-/** The model's footprint with its centre at (x, y), shrunk about that centre so its smallest half-width drops by SWEEP_INSET. */
-function shrunkBase(u, m, x, y, angle) {
-  const { w, h } = modelDims(u, m), half = Math.min(w, h) / 2;
-  const k = half > SWEEP_INSET ? (half - SWEEP_INSET) / half : 0;
-  return modelPolygon(u, { ...m, x: 0, y: 0 }, x, y, angle).map(([px, py]) => [x + (px - x) * k, y + (py - y) * k]);
+/** The model's footprint in its own frame (centred on the origin, unrotated), inset by SWEEP_INSET on every side: each
+    axis shrinks by its own half-width, so a long hull's nose and tail are inset by the same 0.05 as its flanks. */
+function localBase(u, m) {
+  const { w, h } = modelDims(u, m), hw = w / 2, hh = h / 2;
+  const kx = hw > SWEEP_INSET ? (hw - SWEEP_INSET) / hw : 0, ky = hh > SWEEP_INSET ? (hh - SWEEP_INSET) / hh : 0;
+  return modelPolygon(u, { ...m, x: 0, y: 0, angle: 0 }, 0, 0, 0).map(([px, py]) => [px * kx, py * ky]);
 }
+/** Place points from the model's own frame at (x, y) with the unit heading `angle` (and the model's own facing). */
+function place(pts, m, x, y, angle) {
+  const a = (((Number(m.angle) || 0) + Number(angle)) * Math.PI) / 180, c = Math.cos(a), d = Math.sin(a);
+  return pts.map(([px, py]) => [x + px * c - py * d, y + px * d + py * c]);
+}
+const boundsOf = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return { x0, y0, x1, y1 };
+};
+const near = (a, b) => !(a.x1 + EPS < b.x0 || b.x1 + EPS < a.x0 || a.y1 + EPS < b.y0 || b.y1 + EPS < a.y0);
 
 /** The steps of a leg: [x, y, angle] points from a to b, the angle going the shorter way round, at most SWEEP_TURN_STEP apart. */
 function legSteps(a, b) {
@@ -26,23 +38,25 @@ function legSteps(a, b) {
 export function legIssues(state, u, mi, a, b, ctx, lifted = new Set()) {
   const m = u.models?.[mi];
   if (!m) return [];
-  const out = [], steps = legSteps(a, b), polys = steps.map(([x, y, ang]) => shrunkBase(u, m, x, y, ang));
-  const hulls = polys.slice(1).map((p, i) => convexHull([...polys[i], ...p]));
+  const out = [], steps = legSteps(a, b), local = localBase(u, m);
+  const polys = steps.map(([x, y, ang]) => place(local, m, x, y, ang));
+  const hulls = polys.slice(1).map((p, i) => convexHull([...polys[i], ...p])), hb = hulls.map(boundsOf);
+  // Does any step's swept hull meet poly? Bounds first, so only the hulls near it pay for the exact test.
+  const meets = (poly) => { const pb = boundsOf(poly); return hulls.some((h, i) => near(hb[i], pb) && polyDistance(h, poly) < EPS); };
   if (!lifted.has("pass_models"))
     for (const e of state.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
       const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
-      if (hulls.some((h) => bases.some((bp) => polyDistance(h, bp) < EPS))) out.push({ check: "pass_models", model: mi, text: `leg {leg} passes through ${e.name}`, against: e.name });
+      if (bases.some(meets)) out.push({ check: "pass_models", model: mi, text: `leg {leg} passes through ${e.name}`, against: e.name });
     }
   if (!lifted.has("cross_dense") && !canCrossDense(u)) {
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
-    const hit = pcs.length && polys.slice(1).some((p, i) => {
-      const from = [[steps[i][0], steps[i][1]], ...outlinePoints(polys[i], 0.25)], to = [[steps[i + 1][0], steps[i + 1][1]], ...outlinePoints(p, 0.25)];
-      return from.some((s, k) => pcs.some((pc) => bboxHit(pc.b, s, to[k]) && wallRuns(pc, s, to[k]).length));
-    });
+    // Outline points are made once in the model's own frame and placed at each end, so point k at one end is point k at the other.
+    const pts = [[0, 0], ...outlinePoints(local, 0.25)], at = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
+    const hit = pcs.length && steps.slice(1).some((_, i) => at[i].some((p, k) => pcs.some((pc) => bboxHit(pc.b, p, at[i + 1][k]) && wallRuns(pc, p, at[i + 1][k]).length)));
     if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall" });
   }
-  if (!lifted.has("cross_solid") && !canCrossSolid(u) && hulls.some((h) => (ctx.solid || []).some((s) => polyDistance(h, s) < EPS)))
+  if (!lifted.has("cross_solid") && !canCrossSolid(u) && (ctx.solid || []).some(meets))
     out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain" });
   return out;
 }
