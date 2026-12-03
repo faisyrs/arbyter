@@ -269,3 +269,11 @@ test("a pan from a gated unit and a wheel turn never trip the hold menu; phase s
   assert.match(src, /if \(e\.repeat\) return;/);
   assert.match(src, /turnWheelQuiet/);
 });
+
+test("New game can start over with the same armies, or the same deployment; names change any time", () => {
+  const src = appSource();
+  assert.match(src, /E\.newGameState\(cloudState\(\), \{ keep: "armies" \}\)/);
+  assert.match(src, /E\.newGameState\(await deploymentEndState\(\), \{ keep: "deployment" \}\)/);
+  assert.match(src, /async function deploymentEndState\(/);
+  assert.match(src, /function renameSide\(/);
+});

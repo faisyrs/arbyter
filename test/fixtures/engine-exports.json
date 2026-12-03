@@ -132,6 +132,7 @@
  "modelsInRange",
  "modifyCharacteristic",
  "moment",
+ "newGameState",
  "normName",
  "noteMatches",
  "objectiveControl",

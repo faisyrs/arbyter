@@ -458,6 +458,44 @@ export function zoneSide(state, featureType) {
   const { attacker, defender } = deploymentStatus(state);
   return role === "attacker" ? attacker : defender;
 }
+/** A new game from this one: the same table and armies, with every turn, score and log entry reset. Removed models
+    and destroyed units come back with full wounds and no effects. keep: "armies" puts every unit back to be deployed
+    (roles and the roll-off go too); keep: "deployment" keeps where the units stand and who is attacker, ready for the
+    roll for the first turn. Give it the game as it stood at the end of deployment to replay that deployment.
+    Returns a new state; the input is not changed. */
+export function newGameState(state, { keep = "armies" } = {}) {
+  const s = structuredClone(state);
+  const deployment = keep === "deployment";
+  for (const k of ["log", "logSeq", "journal", "asOf", "score", "turn"]) delete s[k];
+  const names = s.setup?.names, players = s.setup?.players || {};
+  s.setup = {};
+  if (names && Object.keys(names).length) s.setup.names = names;
+  if (deployment) {
+    if (state.setup?.attacker) s.setup.attacker = state.setup.attacker;
+    s.setup.deploying = true;
+  }
+  s.setup.players = Object.fromEntries(Object.entries(players).map(([side, p]) => {
+    const { role, ...rest } = p || {};
+    return [side, deployment && role ? { ...rest, role } : rest];
+  }));
+  for (const u of s.units || []) {
+    if (u.locationState === "destroyed") u.locationState = u.destroyedFrom || "deployed";
+    u.models = [...(u.models || []), ...(u.casualties || [])].map((m) => {
+      const { removedRound, removedPhase, slain, spent, lastMove, ...rest } = m;
+      return { ...rest, wounds: maxWounds(u, m) || Number(u.wounds) || Number(m.wounds) || 1 };
+    });
+    u.modelCount = u.models.length;
+    u.casualties = [];
+    u.effects = [];
+    for (const k of ["destroyedFrom", "destroyedRound", "needsEmergencyDisembark", "origin", "spent", "trail", "lastMove", "moveMode", "extraMove", "visitSpent"]) delete u[k];
+    u.bonus = 0;
+    if (!deployment) { u.locationState = "undeployed"; delete u.transportId; }
+  }
+  upgradeState(s);
+  s.journal = [];
+  if (deployment) for (const u of s.units) if (isOnTable(u)) resetOrigin(u);
+  return s;
+}
 export function rollOff(rng = Math.random) {
   for (;;) { const a = 1 + Math.floor(rng() * 6), b = 1 + Math.floor(rng() * 6); if (a !== b) return { p1: a, p2: b, winner: a > b ? "p1" : "p2" }; }
 }

@@ -1473,3 +1473,39 @@ test("visit: the engine's allowance shares the phase's move, and Move… during 
   assert.equal(s.units[0].visitSpent, undefined);
   assert.equal(E.allowance(s.units[0]), 3);
 });
+
+const playedGame = () => {
+  const s = game([inf(1, "p1", 10, 10, 3, { wounds: 2 }), inf(2, "p2", 30, 40, 2, { wounds: 2 }), inf(3, "p2", 5, 5, 1, { locationState: "destroyed", destroyedFrom: "deployed", models: [], casualties: [{ x: 0, y: 0, wounds: 0 }] })]);
+  s.setup = { names: { p1: "Mike" }, attacker: "p1", deploying: false, deployed: true, firstSide: "p2", players: { p1: { role: "attacker", detachment: "D1" }, p2: { role: "defender" } } };
+  s.turn = { round: 3, active: "p1", first: "p2", phase: "shooting", started: true };
+  const u1 = s.units[0];
+  u1.models[0].wounds = 1; u1.casualties = [{ x: 2.8, y: 0, wounds: 0 }]; u1.models.pop();
+  E.addEffect(s, u1, { label: "Advanced", expires: "end_of_turn" });
+  s.score.p1.cp = 4; s.score.p2.primary = 9;
+  s.journal = [{ action: { type: "move" } }];
+  return s;
+};
+
+test("newGameState: same table and armies, nothing deployed, turns and score reset", () => {
+  const s = E.newGameState(playedGame(), { keep: "armies" });
+  assert.deepEqual(s.turn, { round: 1, active: "p1", first: "p1", phase: "command", started: false });
+  assert.deepEqual(s.log, []); assert.deepEqual(s.journal, []);
+  assert.equal(s.score.p1.cp, 0); assert.equal(E.vpTotal(s.score.p2), 0);
+  assert.deepEqual(s.setup, { names: { p1: "Mike" }, players: { p1: { detachment: "D1" }, p2: {} } });
+  const [u1, u2, u3] = s.units;
+  assert.equal(u1.models.length, 3); assert.ok(u1.models.every((m) => m.wounds === 2)); assert.deepEqual(u1.casualties, []); assert.deepEqual(u1.effects, []);
+  assert.ok(s.units.every((u) => u.locationState === "undeployed"));
+  assert.equal(u3.models.length, 1);
+  assert.equal(E.deploymentStatus(s).pending, true);
+});
+
+test("newGameState: keeping the deployment keeps positions and roles, ready to roll for the first turn", () => {
+  const s = E.newGameState(playedGame(), { keep: "deployment" });
+  const [u1, u2, u3] = s.units;
+  assert.deepEqual([u1.x, u1.y, u1.locationState, u2.locationState, u3.locationState], [10, 10, "deployed", "deployed", "deployed"]);
+  assert.equal(u1.models.length, 3);
+  assert.equal(s.turn.started, false);
+  assert.equal(s.setup.attacker, "p1"); assert.equal(s.setup.players.p1.role, "attacker");
+  const dep = E.deploymentStatus(s);
+  assert.equal(dep.active, true); assert.equal(dep.done, true); assert.equal(dep.firstTurn, null);
+});

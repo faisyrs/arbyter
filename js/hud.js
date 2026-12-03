@@ -1200,6 +1200,20 @@ function openObjectives(ctx = {}) {
   });
 }
 
+/** Change the players' names (shown on the turn button, the score and the log); empty goes back to the army's name. */
+function renameSide(side) {
+  const d = sheet("Player names", (b) => {
+    const st = gs();
+    for (const x of E.SIDES) {
+      const i = el("input", { type: "text", value: st.setup?.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...st.setup, names: {} } }, x), style: "flex:1;min-width:140px" });
+      i.onchange = () => { snap(); act({ type: "player_setup", side: x, name: i.value.trim() || null }); commit("save", "Name: " + E.sideName(gs(), x)); };
+      b.append(el("label", { class: "btns" }, el("span", { style: "color:" + SIDE_COLOR[x] + ";font-weight:700" }, "●"), i));
+      if (x === side) setTimeout(() => i.focus(), 0);
+    }
+    b.append(el("p", { class: "muted" }, "Leave a name empty to show the army's name."));
+  });
+  d.addEventListener("close", () => openSummary());
+}
 function openSummary() {
   fullSheet("Score summary", (b) => {
     const st = gs(), rnow = st.turn.round;
@@ -1211,7 +1225,7 @@ function openSummary() {
       const group = (kind, label, total, cap) => [el("tr", { class: "grp" }, el("td", { colspan: 6 }, label, el("span", { class: "tot" }, total + "/" + cap))),
         ...sm.rows.filter((x) => x.kind === kind).map((x) => el("tr", {}, el("td", { class: "lbl" }, x.label), x.cells.map(cell)))];
       b.append(el("div", { class: "sumcard" },
-        el("div", { class: "sumh", style: "border-color:" + SIDE_COLOR[side] }, el("b", {}, SIDE_NAME[side]), el("span", { class: "vpb", style: "background:" + SIDE_COLOR[side] }, sm.total + "VP")),
+        el("div", { class: "sumh", style: "border-color:" + SIDE_COLOR[side] }, el("b", {}, SIDE_NAME[side]), btn("✎", () => renameSide(side), { title: "Change this player's name" }), el("span", { class: "vpb", style: "background:" + SIDE_COLOR[side] }, sm.total + "VP")),
         el("table", { class: "sum" }, head, ...group("primary", "PRIMARY MISSION", sm.primary, sm.caps.primary), ...group("secondary", "SECONDARY MISSIONS", sm.secondary, sm.caps.secondary),
           el("tr", { class: "cp" }, el("td", { class: "lbl" }, "CP Remaining"), sm.cp.map(cell)),
           el("tr", { class: "grp" }, el("td", { colspan: 6 }, "PAINTED BATTLE-READY", el("span", { class: "tot" }, sm.painted + "/10"))))));
@@ -2156,6 +2170,22 @@ function openDice() {
   });
 }
 
+/** The game as it stood when deployment ended: the table now if the battle hasn't begun, else the last saved revision
+    before it began. */
+async function deploymentEndState() {
+  const now = cloudState();
+  if (!now.turn?.started) return now;
+  if (!online()) throw Error("Open a cloud game first: its saved history holds the deployment.");
+  const gid = encodeURIComponent(cloudGameId);
+  const rows = await eventRows(gid, "revision,action,turn:next_state->turn");
+  const eff = new Set(E.savedHistory(rows).effective);
+  const last = rows.filter((r) => eff.has(Number(r.revision)) && !r.turn?.started).at(-1);
+  if (!last) throw Error("This game has no saved point at the end of deployment.");
+  const [ev] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=eq." + Number(last.revision) + "&select=next_state");
+  if (!ev?.next_state) throw Error("Couldn't load the end of deployment.");
+  return ev.next_state;
+}
+
 /* Roll back: a copy of the game as it was at some point, which then becomes the open game. The original is not
    changed (it stays in Games, with the copy listed under it). pick(points) chooses the revision; see E.revisionForEntry
    and E.revisionForTurn. */
@@ -2788,14 +2818,20 @@ function openGames() {
       const name = el("input", { type: "text", value: SIDE_NAME.p1 + " vs " + SIDE_NAME.p2 + " · " + today });
       const lay = mapPick(curMap());
       const copy = el("input", { type: "radio", name: "ng", checked: true }), empty = el("input", { type: "radio", name: "ng" });
+      const armies = el("input", { type: "radio", name: "ng" }), deployed = el("input", { type: "radio", name: "ng" });
       box.append(el("section", {}, el("h3", {}, "New game"),
         el("div", { class: "btns" }, name), el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay),
         el("label", { class: "opt" }, copy, "Copy the units on this table (positions, wounds and turn)"),
+        el("label", { class: "opt" }, armies, "Same armies, from the start: deploy again (turns, score and log reset)"),
+        el("label", { class: "opt" }, deployed, "Same armies and deployment, from the roll for the first turn (turns, score and log reset)"),
         el("label", { class: "opt" }, empty, "Empty table: import army lists next"),
         el("div", { class: "btns" }, btn("Create game", () => run(async () => {
           const nmv = name.value.trim(); if (!nmv) throw Error("Give the game a name.");
           let state;
-          if (copy.checked) { state = cloudState(); if (lay.value) state.map_id = lay.value; else delete state.map_id; }
+          if (copy.checked || armies.checked || deployed.checked) {
+            state = copy.checked ? cloudState() : armies.checked ? E.newGameState(cloudState(), { keep: "armies" }) : E.newGameState(await deploymentEndState(), { keep: "deployment" });
+            if (lay.value) state.map_id = lay.value; else delete state.map_id;
+          }
           else state = { version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], ...(lay.value ? { map_id: lay.value } : {}) };
           const rows = await cloudRequest("/rest/v1/tabletop_games", { method: "POST", body: { owner_id: user.id, name: nmv, state } });
           if (!rows?.[0]?.id) throw Error("No game returned.");
