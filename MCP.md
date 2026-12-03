@@ -99,6 +99,24 @@ Visibility is per model: `find_targets` / `check_visibility` report how many att
 can fire, how many can fire each weapon (visible + in range), and how many only see target models in cover.
 The app's Sight toggle shades the union of ray fans cast from points on the unit's outlines (`sightFans`).
 
+## Terrain pieces
+Terrain areas hold pieces: dense blocks and walls, and light ruins and rubble. Each kind of piece and each area shape is
+defined once (`terrain_catalogue`) and placed on a map (`battlefield_map_placements`: position, turn, and for areas a
+mirror and the group of joined areas that forms one objective area). `get_map` returns the placed terrain as feature rows:
+`terrain_area`, `dense` and `light` as before, plus `piece_floor` and `piece_low` rows whose `parent_feature_id` is their
+piece. A map without placements, or a placement that fits its traced outline poorly, keeps the traced outline.
+A piece's parts: **floors** (any model may cross them and end a move on them), **low sections** (2″ high or lower: any model
+may cross them, none may end on them) and **walls** (the rest).
+- Sight: a line crossing a dense piece's wall is blocked (`dense`), even for a model on that piece's floor. Floors, low
+  sections and light pieces don't block. Terrain areas block as above.
+- Cover against an attacking model: the target model touches a terrain area (INFANTRY or SWARM only) or is **obscured**:
+  no single point on the attacking model sees the whole target model along lines touching no piece (any part, dense or
+  light; a piece the attacking point stands in doesn't count). Seen clear from one edge of the attacker's base means no
+  cover. A unit has cover against a model when every target model that model sees is in cover.
+- Moves (warnings, never refusals): "Model would end on a terrain piece" for any part but a floor; "Path crosses a dense
+  terrain piece" for a model that isn't INFANTRY, BEAST(S), SWARM or MOBILE whose straight path crosses a wall. Charges are
+  allowed by straight-line distance; the charger still needs a legal move ending within 2″.
+
 ## Rules that change an attack
 `E.attackConditions` lists every rule that changes one attack, each with the step it changes (attacks, hit, wound, save, damage), its
 one-line text and its source: weapon abilities (each keyword the content maps to an engine effect: extra hits or auto-wounds on critical hits,
