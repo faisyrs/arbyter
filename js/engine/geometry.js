@@ -327,23 +327,26 @@ function bboxHit(b, p, q) {
   }
   return true;
 }
-const areaList = (ctx) => (ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((own, gi) => {
-  // An area's sight shape includes the joins where it touches another area at a corner. Joins only stop lines: a point
-  // in a join is not inside the area, so a line starting or ending there does not see in or out.
-  const pieces = [...own, ...(ctx.joins || []).filter((j) => j.groups.includes(gi)).map((j) => j.ring)];
+const areaList = (ctx) => (ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
   const bs = pieces.map(polyBounds);
-  return { pieces, own: own.length, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
+  return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
 }));
-/** Inside-runs of p→q across one terrain area: `own` within its pieces, `all` adds the joins the line passes through. */
-function areaRuns(a, p, q) {
-  const all = [], own = [];
-  a.pieces.forEach((poly, i) => {
-    if (!bboxHit(a.bs[i], p, q)) return;
-    const rs = insideRuns(p, q, poly);
-    if (i < a.own) { own.push(...rs); all.push(...rs); }
-    else all.push(...rs.filter(([t0, t1]) => t0 > 1e-4 && t1 < 1 - 1e-4)); // a join stops only lines passing through it
-  });
-  return { all, own };
+/** Inside-runs of p→q across every piece of one terrain area. */
+const areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => (bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []));
+const joinList = (ctx) => (ctx._joins ??= (ctx.joins || []).map((j) => ({ ...j, b: polyBounds(j.ring) })));
+/** For each corner join p→q passes through: where it enters the join, and its runs inside the two joined areas. A join
+    never counts as inside an area: it stops only lines that pass through it, and never one that starts or ends inside
+    either joined area. */
+function joinCrossings(ctx, p, q) {
+  const areas = areaList(ctx), out = [];
+  for (const j of joinList(ctx)) {
+    if (!bboxHit(j.b, p, q)) continue;
+    const through = insideRuns(p, q, j.ring).filter(([t0, t1]) => t0 > 1e-6 && t1 < 1 - 1e-6);
+    if (!through.length) continue;
+    const own = [...new Set(j.groups)].flatMap((g) => (bboxHit(areas[g].b, p, q) ? areaRuns(areas[g], p, q) : []));
+    out.push({ entered: through[0][0], through, own });
+  }
+  return out;
 }
 const solidList = (ctx) => (ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) })));
 const pieceList = (ctx) => (ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) })));
@@ -401,10 +404,11 @@ export function sightBlocked(ctx, p, q) {
   for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) return "dense";
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
-    const { all, own } = areaRuns(a, p, q);
+    const runs = areaRuns(a, p, q);
     // Blocked only when the line passes through the area: starts outside all its pieces and ends outside all of them.
-    if (all.length && !own.some(([t0]) => t0 <= 1e-4) && !own.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
+    if (runs.length && !runs.some(([t0]) => t0 <= 1e-4) && !runs.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
   }
+  for (const j of joinCrossings(ctx, p, q)) if (!j.own.some(([t0, t1]) => t0 <= 1e-4 || t1 >= 1 - 1e-4)) return "terrain";
   return null;
 }
 
@@ -423,11 +427,16 @@ export function visibleIntervals(ctx, p, q) {
   }
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
-    const { all, own } = areaRuns(a, p, q);
-    if (!all.length || own.some(([t0]) => t0 <= 1e-6)) continue; // never entered, or we start inside it
-    const entered = Math.min(...all.map(([t0]) => t0));
-    groups.push({ entered, own });
-    for (const [t0, t1] of all) { cuts.add(t0); cuts.add(t1); }
+    const runs = areaRuns(a, p, q);
+    if (!runs.length || runs.some(([t0]) => t0 <= 1e-6)) continue; // never entered, or we start inside it
+    groups.push({ entered: Math.min(...runs.map(([t0]) => t0)), own: runs });
+    for (const [t0, t1] of runs) { cuts.add(t0); cuts.add(t1); }
+  }
+  // Past a corner join the ray sees only into the two joined areas (unless it starts inside one of them).
+  for (const j of joinCrossings(ctx, p, q)) {
+    if (j.own.some(([t0]) => t0 <= 1e-6)) continue;
+    groups.push(j);
+    for (const [t0, t1] of [...j.through, ...j.own]) { cuts.add(t0); cuts.add(t1); }
   }
   const ts = [...cuts].filter((t) => t <= solidStop).concat(solidStop).sort((x, y) => x - y), out = [];
   for (let i = 0; i < ts.length - 1; i++) {

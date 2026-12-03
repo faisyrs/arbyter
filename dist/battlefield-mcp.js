@@ -1684,22 +1684,22 @@ function bboxHit(b, p, q) {
   }
   return true;
 }
-var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((own, gi) => {
-  const pieces = [...own, ...(ctx.joins || []).filter((j2) => j2.groups.includes(gi)).map((j2) => j2.ring)];
+var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
   const bs = pieces.map(polyBounds);
-  return { pieces, own: own.length, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
+  return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
 });
-function areaRuns(a, p, q) {
-  const all = [], own = [];
-  a.pieces.forEach((poly, i) => {
-    if (!bboxHit(a.bs[i], p, q)) return;
-    const rs = insideRuns(p, q, poly);
-    if (i < a.own) {
-      own.push(...rs);
-      all.push(...rs);
-    } else all.push(...rs.filter(([t0, t1]) => t0 > 1e-4 && t1 < 1 - 1e-4));
-  });
-  return { all, own };
+var areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []);
+var joinList = (ctx) => ctx._joins ??= (ctx.joins || []).map((j2) => ({ ...j2, b: polyBounds(j2.ring) }));
+function joinCrossings(ctx, p, q) {
+  const areas = areaList(ctx), out = [];
+  for (const j2 of joinList(ctx)) {
+    if (!bboxHit(j2.b, p, q)) continue;
+    const through = insideRuns(p, q, j2.ring).filter(([t0, t1]) => t0 > 1e-6 && t1 < 1 - 1e-6);
+    if (!through.length) continue;
+    const own = [...new Set(j2.groups)].flatMap((g) => bboxHit(areas[g].b, p, q) ? areaRuns(areas[g], p, q) : []);
+    out.push({ entered: through[0][0], through, own });
+  }
+  return out;
 }
 var solidList = (ctx) => ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) }));
 var pieceList = (ctx) => ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) }));
@@ -1751,9 +1751,10 @@ function sightBlocked(ctx, p, q) {
   for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) return "dense";
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
-    const { all, own } = areaRuns(a, p, q);
-    if (all.length && !own.some(([t0]) => t0 <= 1e-4) && !own.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
+    const runs = areaRuns(a, p, q);
+    if (runs.length && !runs.some(([t0]) => t0 <= 1e-4) && !runs.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
   }
+  for (const j2 of joinCrossings(ctx, p, q)) if (!j2.own.some(([t0, t1]) => t0 <= 1e-4 || t1 >= 1 - 1e-4)) return "terrain";
   return null;
 }
 function outlinePoints(poly, step = 0.35) {

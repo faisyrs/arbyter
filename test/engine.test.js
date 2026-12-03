@@ -1289,7 +1289,7 @@ test("line of sight: no sight line passes between two terrain areas that touch a
     const joined = E.terrainContext([area(A, "g"), area(B, "g"), { feature_type: "terrain_area", feature_id: "g", geometry: { type: "MultiPolygon", physical_component: false, coordinates: [[A], [B]] } }]);
     assert.equal(E.sightBlocked(joined, ...through), "terrain", `one area of two pieces ${label}`);
     const iv = E.visibleIntervals(separate, ...through);
-    assert.ok(iv.length === 1 && Math.abs(iv[0][1] - 0.5) < 0.05, `the ray stops at the corner (${label}): ${JSON.stringify(iv)}`);
+    assert.ok(iv[0][1] > 0.45 && iv.every(([, b]) => b < 0.51), `the ray stops at the corner (${label}): ${JSON.stringify(iv)}`);
   }
   const ctx = E.terrainContext([area(sq(10, 10)), area(sq(14, 6))]);
   assert.equal(E.sightBlocked(ctx, [15, 11], [20, 16]), null, "a line clear of both areas is untouched");
@@ -1297,6 +1297,10 @@ test("line of sight: no sight line passes between two terrain areas that touch a
   assert.equal(E.sightBlocked(ctx, [12, 12], [16, 8]), null, "from inside one area into the other");
   assert.equal(E.sightBlocked(ctx, [14.05, 10.05], [5, 12]), "terrain", "standing in the pinch is not standing in an area: no seeing out through it");
   assert.equal(E.sightBlocked(ctx, [14.05, 10.05], [12, 12]), null, "from the pinch into an area");
+  assert.equal(E.sightBlocked(ctx, [15, 10.05], [12, 10.35]), null, "into one area, passing beside the corner");
+  assert.equal(E.sightBlocked(ctx, [12, 10.35], [15, 10.05]), null, "out of one area, passing beside the corner");
+  const into = E.visibleIntervals(ctx, [15, 10.05], [12, 10.35]);
+  assert.ok(into.some(([a, b]) => a < 0.9 && b > 0.9), `the ray sees into the area beside the corner: ${JSON.stringify(into)}`);
   assert.ok(!E.visibleIntervals(ctx, [14.05, 10.05], [5, 12]).some(([a, b]) => a < 0.95 && b > 0.95), "fans agree");
   // Areas sharing a side leave no gap to see through, and the corner of the step between them stays open.
   const step = E.terrainContext([area(sq(10, 10)), area(sq(14, 8))]);
