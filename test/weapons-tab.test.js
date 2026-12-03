@@ -133,13 +133,13 @@ test("a unit that has shot reopens its card, and a fired weapon reopens its atta
   assert.match(src, /const kept = new Map\(\)/);
   assert.doesNotMatch(src, /let current/);
   const reopen = src.slice(src.indexOf("export function reopenWeapons("), src.indexOf("\n}\n", src.indexOf("export function reopenWeapons(")));
-  assert.match(reopen, /if \(!W \|\| !W\.done\.size\) return null/, "nothing fired: the double tap starts targeting");
+  assert.match(reopen, /if \(!W \|\| !W\.done\.size\) return null/, "nothing fired: no card to reopen");
   assert.match(reopen, /W\.tab = "attack"/);
   const back = src.slice(src.indexOf("export function backToWeapons("), src.indexOf("export function weaponsTab("));
   assert.match(back, /W\.appliedBy\.set\(/);
   assert.match(src, /const done = W\.appliedBy\.get\([\s\S]{0,160}openAttackCard\(done\)/);
   const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
-  assert.match(hud, /if \(!reopenWeapons\(repOf\(hit\)\)\) enterTargeting\(hit\)/);
+  assert.match(hud, /targeting\.fired[\s\S]{0,200}reopenWeapons\(/, "a unit that has fired reopens its card from a tap on one of its targets");
   const card = readFileSync(new URL("../js/card/card.js", import.meta.url), "utf8");
   assert.match(card, /box\.classList\.toggle\("ro", !!A\.applied\)/);
   assert.match(card, /"Applied: use Undo to change it\."/);
@@ -204,4 +204,16 @@ test("while choosing who takes an attack's damage, models already slain are grey
   const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   const slain = hud.slice(hud.indexOf("function drawSlain("));
   assert.match(slain, /choosingDamage\(\) \? "#8a8a8a" : "#ff4d4d"/, "earlier casualties' crosses turn grey");
+});
+
+test("shooting uses single taps through tapTarget", () => {
+  const src = appSource(), html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(src, /from "\.\/ui\/targeting\.js"/);
+  assert.match(src, /tapTarget\(/);
+  assert.doesNotMatch(src, /lastTap/, "no double-tap");
+  assert.doesNotMatch(src, /targeting\.multi/, "no hold-to-pick-several");
+  assert.match(src, /isn't visible to/);
+  assert.match(src, /out of range of/);
+  assert.match(src, /function liveTargets\(/);
+  assert.match(html, /data-act="shoot"/);
 });

@@ -7,6 +7,7 @@ import { connect } from "./ui/bridge.js";
 import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
+import { tapTarget } from "./ui/targeting.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
@@ -1302,13 +1303,16 @@ function loadRules() {
   return (rulesP ??= contentDoc("rules").then((r) => { rules = r; rulesP = null; E.setVocabulary(r.vocabulary); showAliases(); return r; }));
 }
 let shooter = null;                         // { id, targets: [ids] } — the one unit currently firing (one at a time)
-let targeting = null;                       // { id, eligible: Map(id -> visibility), picks: [], multi }
-let shootPhaseKey = null, tapState = null, lastTap = { id: null, t: 0 }, holdTimer = null, cardTimer = null;
+let targeting = null;                       // { id, eligible: Map(id -> visibility), picks: [ids], fired } — choosing targets
+const firedAt = new Map();                  // unit id -> the targets it fired at this phase (its card can be reopened)
+let shootPhaseKey = null, tapState = null, holdTimer = null;
+const shootingPhase = () => gs().turn?.phase === "shooting";
+window.canShoot = () => inBattle(); // the unit menu shows "Shoot…" once the battle has started
 const inBattle = () => !!gs().turn?.started; // shooting is open in any phase of either turn once the battle starts
 const factionOf = (u, s) => (s ? E.stratFaction(s) : E.sideFaction(gs(), u.side));
 function syncShootPhase() {
   const t = gs().turn || {}, k = [t.round, t.active, t.phase].join("|");
-  if (k !== shootPhaseKey) { shootPhaseKey = k; shooter = null; targeting = null; targetBar(); }
+  if (k !== shootPhaseKey) { shootPhaseKey = k; shooter = null; targeting = null; firedAt.clear(); targetBar(); }
 }
 const groupOf = (u) => { try { return E.attachedGroup(gs(), u).filter((v) => E.isOnTable(v)); } catch { return [u]; } };
 const weaponReach = (w) => (w.length ? Math.max(...w.map((x) => x.range)) : undefined);
@@ -1327,19 +1331,42 @@ function eligibleTargets(u) {
   }
   return out;
 }
-function enterTargeting(u) {
+/** The targets in a list that are still on the table (a unit destroyed or removed while chosen drops out). */
+function liveTargets(ids) { return ids.filter((id) => { const v = unitById(id); return v && E.isOnTable(v); }); }
+/** Makes u the attacker, with no targets. With resume, a unit that has fired this phase shows the targets it fired at
+    (a tap on one reopens its card); Retarget starts afresh. */
+function enterTargeting(u, resume = false) {
   u = repOf(u);
   if (shooter && shooter.id !== u.id) shooter = null; // only one unit fires at a time
   closeCard();
-  targeting = { id: u.id, eligible: eligibleTargets(u), picks: [], multi: false };
+  const fired = resume ? liveTargets(firedAt.get(u.id) || []) : [];
+  targeting = { id: u.id, eligible: eligibleTargets(u), picks: fired, fired: fired.length > 0 };
   selected = u.id; targetBar(); render(); ruleEvent("select_to_shoot", u);
 }
+/** Shoots at the chosen targets (opens the card), or with commitPicks false clears the attacker and its targets. */
 function finishTargeting(commitPicks = true) {
   if (!targeting) return;
-  const picked = commitPicks && targeting.picks.length, u = units.find((v) => v.id === targeting.id);
-  if (picked) shooter = { id: targeting.id, targets: [...targeting.picks] };
+  const u = unitById(targeting.id), picks = liveTargets(targeting.picks);
+  if (commitPicks && targeting.fired && u) { targeting = null; shooter = { id: u.id, targets: picks }; targetBar(); render(); if (!reopenWeapons(u)) openWeapons(u); return; }
+  const picked = commitPicks && picks.length;
+  if (picked) { shooter = { id: targeting.id, targets: picks }; firedAt.set(targeting.id, picks); }
   targeting = null; targetBar(); render();
   if (picked && u && shooter?.id === u.id) openWeapons(u);
+}
+/** A tap on a unit while choosing targets (or, in the Shooting phase, on one of the active side's units). */
+function targetTap(hit) {
+  const a = targeting && unitById(targeting.id), rep = repOf(hit);
+  const friendly = a ? rep.side === a.side : rep.side === gs().turn?.active;
+  const id = a && sameUnit(a, hit) ? a.id : rep.id;
+  if (targeting?.fired && !friendly && targeting.picks.includes(id)) { finishTargeting(true); return; }
+  const r = tapTarget({ attacker: targeting?.id ?? null, targets: targeting?.picks || [] }, { id, friendly, eligible: !!targeting?.eligible.has(hit.id) });
+  if (r.action === "attacker") enterTargeting(rep, true);
+  else if (r.action === "add" || r.action === "remove") { targeting.picks = r.sel.targets; targetBar(); render(); }
+  else if (r.action === "shoot") finishTargeting(true);
+  else if (r.action === "refuse") {
+    const vis = visTo(a, hit);
+    toast(vis.visible ? rep.name + " is out of range of " + a.name + "'s weapons" : rep.name + " isn't visible to " + a.name);
+  } else if (r.action === "inspect") { selected = hit.id; render(); }
 }
 /* The attack card's Weapons tab for a unit: shooting at the targets picked on the board, or fighting the enemies it is
    engaged with. With nobody engaged, the fight sheet says how far the nearest enemy is. */
@@ -1367,12 +1394,12 @@ function targetBar() {
     return E.snapShotWarnings({ distance: far, targets: picks.length }).map((w) => el("span", { class: "warn" }, "⚠ " + w));
   };
   if (targeting) {
-    const n = targeting.eligible.size, k = targeting.picks.length;
+    const n = targeting.eligible.size, picks = liveTargets(targeting.picks), k = picks.length;
     bar.replaceChildren(...[
-      el("span", {}, "🎯 " + name(targeting.id) + ": " + (!n ? "no eligible targets" : targeting.multi ? "tap more targets (" + k + " chosen)" : "tap a target · hold to pick several")),
-      ...snapWarn(targeting.id, targeting.picks),
-      k ? btn("Done (" + k + ")", () => finishTargeting(true), { cls: "primary" }) : null,
-      btn("Cancel", () => finishTargeting(false))].filter(Boolean));
+      el("span", {}, "🎯 " + name(targeting.id) + (k ? " → " + picks.map(name).join(", ") : ": " + (!n ? "no eligible targets" : "tap a target"))),
+      ...snapWarn(targeting.id, picks),
+      k ? btn(targeting.fired ? "Card" : "Shoot (" + k + ")", () => finishTargeting(true), { cls: "primary", title: targeting.fired ? "Reopen this unit's card" : "Shoot at the chosen targets (or tap the last target again)" }) : null,
+      btn("✕", () => finishTargeting(false), { title: "Clear the attacker and its targets (Esc)" })].filter(Boolean));
     return;
   }
   const u = units.find((v) => v.id === shooter.id);
@@ -1386,60 +1413,42 @@ function targetBar() {
 }
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (targeting) finishTargeting(false); else if (shooter) { shooter = null; closeCard(); targetBar(); render(); } });
 
+/* Shooting by taps: in the Shooting phase a tap on one of the active side's units makes it the attacker; while choosing
+   targets every press on a unit is a tap (tapTarget decides what it means) or, held, opens the unit menu. A press that
+   moves is a pan. Outside the Shooting phase, "Shoot…" in the unit menu starts choosing targets. */
 canvas.addEventListener("pointerdown", (e) => {
   if (!e.isPrimary || !inBattle()) return;
   syncShootPhase();
   const p = pt(e), hit = selectNearest(p);
-  if (targeting) {
-    if (!hit) return; // empty board: let it pan
-    e.stopImmediatePropagation(); e.preventDefault();
-    // A long press on the shooter or on a unit that isn't a target still opens the unit menu.
-    const holdMenu = (st) => { tapState = st; clearTimeout(holdTimer); holdTimer = setTimeout(() => { if (tapState !== st) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit); }, 550); };
-    if (sameUnit(unitById(targeting.id), hit)) { holdMenu({ kind: "done" }); return; }
-    if (!targeting.eligible.has(hit.id)) { holdMenu({ kind: "swallow" }); return; }
-    const tid = repOf(hit).id; // a member stands for its whole unit
-    tapState = { kind: "target", id: tid };
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => {
-      if (!tapState || tapState.id !== tid) return;
-      tapState.held = true; targeting.multi = true;
-      if (!targeting.picks.includes(tid)) targeting.picks.push(tid);
-      navigator.vibrate?.(25); targetBar(); render();
-    }, 500);
+  if (!hit) return; // empty board: let it pan
+  if (!targeting) {
+    // Not choosing yet: the page selects (and may drag) as usual; a quick tap on an active-side unit then starts targeting.
+    if (shootingPhase()) tapState = { kind: "maybeAttacker", hit, x: e.clientX, y: e.clientY, t: performance.now() };
     return;
   }
-  if (!hit) return; // any unit, in any turn: reactive shooting (overwatch and abilities) happens in the opponent's turn
-  const now = performance.now();
-  if (lastTap.id === hit.id && now - lastTap.t < 350) {
-    clearTimeout(cardTimer); lastTap = { id: null, t: 0 };
-    e.stopImmediatePropagation(); e.preventDefault();
-    tapState = { kind: "swallow" };
-    if (!reopenWeapons(repOf(hit))) enterTargeting(hit); // a unit that has shot this phase reopens its card
-    return;
-  }
-  lastTap = { id: hit.id, t: now };
-  tapState = { kind: "maybeCard", id: hit.id, x: e.clientX, y: e.clientY, t: now };
+  e.stopImmediatePropagation(); e.preventDefault();
+  const st = { kind: "tap", hit, x: e.clientX, y: e.clientY, t: performance.now() };
+  tapState = st;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { if (tapState !== st) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit); }, 550);
 }, { capture: true });
 
 canvas.addEventListener("pointerup", (e) => {
   if (!tapState || !e.isPrimary) return;
   const st = tapState; tapState = null; clearTimeout(holdTimer);
   if (st.kind === "swallow") { e.stopImmediatePropagation(); return; }
-  if (st.kind === "done") { e.stopImmediatePropagation(); finishTargeting(true); return; }
-  if (st.kind === "target") {
-    e.stopImmediatePropagation();
-    if (st.held) return;
-    if (targeting.multi) { const i = targeting.picks.indexOf(st.id); i >= 0 ? targeting.picks.splice(i, 1) : targeting.picks.push(st.id); targetBar(); render(); }
-    else { targeting.picks = [st.id]; finishTargeting(true); }
-    return;
-  }
-  if (st.kind === "maybeCard") {
-    if (Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8 || performance.now() - st.t > 450) return;
-    if (shooter?.id !== st.id || !shooter.targets.length) return;
-    clearTimeout(cardTimer);
-    cardTimer = setTimeout(() => { const u = units.find((v) => v.id === st.id); if (u) openWeapons(u); }, 330);
-  }
+  const isTap = Math.hypot(e.clientX - st.x, e.clientY - st.y) <= 8 && performance.now() - st.t < 450;
+  if (st.kind === "tap") { e.stopImmediatePropagation(); if (isTap) targetTap(st.hit); return; }
+  if (st.kind === "maybeAttacker" && isTap && repOf(st.hit).side === gs().turn?.active) setTimeout(() => { if (!targeting) targetTap(st.hit); }, 0);
 }, { capture: true });
+
+// "Shoot…" in the unit menu: start choosing targets for this unit in any phase (Overwatch, abilities).
+document.getElementById("unitContext")?.addEventListener("click", (e) => {
+  if (e.target?.dataset?.act !== "shoot") return;
+  const u = unitById(selected);
+  hideContext();
+  if (u && inBattle()) { syncShootPhase(); enterTargeting(u); }
+});
 
 function drawTargeting() {
   if (!inBattle()) return;
@@ -1471,7 +1480,8 @@ function drawTargeting() {
       previewLabel(c[0] * Sx, (top - 0.5) * Sx, vis.attackersEligible + "/" + vis.attackersTotal + (vis.targetInCover ? " · cover" : "") + " · " + vis.distance.toFixed(0) + "″", "#5cff8a");
     }
     ring(u, "#ffe080", 3, true);
-    targeting.picks.forEach((id, i) => { const v = units.find((x) => x.id === id); if (v) reticle(ctr(v), targeting.picks.length > 1 ? i + 1 : 0); });
+    const picks = liveTargets(targeting.picks);
+    picks.forEach((id, i) => { const v = unitById(id); if (v) reticle(ctr(v), picks.length > 1 ? i + 1 : 0); });
     return;
   }
   for (const [id, list] of shooter ? [[shooter.id, shooter.targets]] : []) {

@@ -339,7 +339,7 @@ test("without groups, modifiers change the armour save but never the invulnerabl
 test("any unit can be picked to shoot in any turn (reactive shooting such as overwatch)", async () => {
   const src = appSource();
   assert.doesNotMatch(src, /if \(!hit \|\| hit\.side !== gs\(\)\.turn\?\.active\) return;/);
-  assert.match(src, /enterTargeting\(hit\)/);
+  assert.match(src, /dataset\?\.act !== "shoot"[\s\S]{0,200}enterTargeting\(u\)/, "Shoot… in the unit menu starts targeting in any phase");
   assert.doesNotMatch(src, /inShooting\(\)/); // not only in the Shooting phase: overwatch comes in Movement and Charge
   assert.match(src, /const inBattle = \(\) => !!gs\(\)\.turn\?\.started;/);
 });
