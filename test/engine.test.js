@@ -1325,3 +1325,15 @@ test("engagedUnits: enemy units within 2 inches of any model of the unit or its 
   s.units[0].locationState = "reserves";
   assert.deepEqual(E.engagedUnits(s, s.units[0]), []);
 });
+
+test("engagedUnits stays quick with many units out of range (it runs on every frame of a drag)", () => {
+  const grid = (id, side, x, y, n) => inf(id, side, x, y, n, { models: Array.from({ length: n }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 })) });
+  const us = [grid(1, "p1", 5, 5, 20)];
+  for (let i = 0; i < 15; i++) us.push(grid(100 + i, "p2", 3 + (i % 5) * 8, 25 + Math.floor(i / 5) * 8, 10));
+  us.push(grid(200, "p2", 5, 5 + 3 * 1.4 + 32 / 25.4 + 1, 5)); // one enemy 1" below the unit's last rank
+  const s = game(us);
+  assert.deepEqual(E.engagedUnits(s, s.units[0]).map(String), ["200"]);
+  const t = performance.now();
+  for (let k = 0; k < 10; k++) E.engagedUnits(s, s.units[0]);
+  assert.ok((performance.now() - t) / 10 < 20, "ms per call: " + ((performance.now() - t) / 10).toFixed(1));
+});

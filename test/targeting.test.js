@@ -40,3 +40,13 @@ test("the input is not mutated", () => {
   for (const tap of [enemy("2"), enemy("3"), enemy("4"), enemy("5", false), friend("1"), friend("6")]) assert.doesNotThrow(() => tapTarget(sel, tap));
   assert.deepEqual(sel, { attacker: "1", targets: ["2", "3"] });
 });
+
+test("a unit that has fired: tapping one of its targets reopens its card", () => {
+  assert.deepEqual(tapTarget({ attacker: "1", targets: ["2"], fired: true }, enemy("2")), { sel: { attacker: "1", targets: ["2"], fired: true }, action: "reopen" });
+});
+
+test("a unit that has fired: a new target starts afresh, and tapping it again shoots", () => {
+  const r = tapTarget({ attacker: "1", targets: ["2"], fired: true }, enemy("3"));
+  assert.deepEqual(r, { sel: { attacker: "1", targets: ["3"], fired: false }, action: "add" });
+  assert.equal(tapTarget(r.sel, enemy("3")).action, "shoot");
+});

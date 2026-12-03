@@ -9,3 +9,7 @@ test("the selected unit's engaged enemies are ringed on every render", () => {
   assert.match(src, /E\.engagedUnits\(/);
   assert.match(src, /drawEngaged\(\)[\s\S]{0,200}drawTargeting\(\)/);
 });
+
+test("nothing is ringed with no unit selected", () => {
+  assert.match(appSource(), /function drawEngaged\(\) \{\s*if \(selected == null\) return;/);
+});

@@ -217,3 +217,12 @@ test("shooting uses single taps through tapTarget", () => {
   assert.match(src, /function liveTargets\(/);
   assert.match(html, /data-act="shoot"/);
 });
+
+test("targeting presses leave room for casualty picking, the ruler, panning and pinching", () => {
+  const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(hud, /import \{[^}]*\bpicking\b[^}]*\} from "\.\/card\/pickers\.js"/, "hud knows when models are being picked");
+  assert.match(hud, /if \(!e\.isPrimary \|\| !inBattle\(\) \|\| picking \|\| mode === "measure"\) return;/);
+  assert.match(hud, /view\.ox \+= /, "a press that moves pans the board");
+  assert.match(hud, /dispatchEvent\(new PointerEvent\("pointerdown"/, "a second finger hands the first back to the page for a pinch");
+  assert.match(hud, /r\.action === "reopen"/);
+});

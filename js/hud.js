@@ -8,7 +8,7 @@ import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { tapTarget } from "./ui/targeting.js";
-import { startPick, endPick, drawPick, listenForPicks, choosingDamage } from "./card/pickers.js";
+import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
 connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sheetFor: (u) => sheetFor(u), membersOf: (u) => membersOf(u),
@@ -1359,11 +1359,10 @@ function targetTap(hit) {
   const a = targeting && unitById(targeting.id), rep = repOf(hit);
   const friendly = a ? rep.side === a.side : rep.side === gs().turn?.active;
   const id = a && sameUnit(a, hit) ? a.id : rep.id;
-  if (targeting?.fired && !friendly && targeting.picks.includes(id)) { finishTargeting(true); return; }
-  const r = tapTarget({ attacker: targeting?.id ?? null, targets: targeting?.picks || [] }, { id, friendly, eligible: !!targeting?.eligible.has(hit.id) });
+  const r = tapTarget({ attacker: targeting?.id ?? null, targets: targeting?.picks || [], fired: !!targeting?.fired }, { id, friendly, eligible: !!targeting?.eligible.has(hit.id) });
   if (r.action === "attacker") enterTargeting(rep, true);
-  else if (r.action === "add" || r.action === "remove") { targeting.picks = r.sel.targets; targetBar(); render(); }
-  else if (r.action === "shoot") finishTargeting(true);
+  else if (r.action === "add" || r.action === "remove") { targeting.picks = r.sel.targets; targeting.fired = !!r.sel.fired; targetBar(); render(); }
+  else if (r.action === "shoot" || r.action === "reopen") finishTargeting(true);
   else if (r.action === "refuse") {
     const vis = visTo(a, hit);
     toast(vis.visible ? rep.name + " is out of range of " + a.name + "'s weapons" : rep.name + " isn't visible to " + a.name);
@@ -1417,28 +1416,49 @@ document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if
 /* Shooting by taps: in the Shooting phase a tap on one of the active side's units makes it the attacker; while choosing
    targets every press on a unit is a tap (tapTarget decides what it means) or, held, opens the unit menu. A press that
    moves is a pan. Outside the Shooting phase, "Shoot…" in the unit menu starts choosing targets. */
+let handingBack = false; // a press being handed back to the page (a pinch began): hud lets it through untouched
 canvas.addEventListener("pointerdown", (e) => {
-  if (!e.isPrimary || !inBattle()) return;
+  if (handingBack) return;
+  if (!e.isPrimary && tapState?.kind === "tap") {
+    // A second finger: give the first press back to the page so the two make a pinch.
+    const st = tapState; tapState = null; clearTimeout(holdTimer);
+    handingBack = true;
+    try { canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: st.pointerId, pointerType: st.pointerType, clientX: st.lastX, clientY: st.lastY, isPrimary: true, bubbles: true, cancelable: true, buttons: 1 })); } finally { handingBack = false; }
+    return;
+  }
+  if (!e.isPrimary || !inBattle() || picking || mode === "measure") return;
   syncShootPhase();
   const p = pt(e), hit = selectNearest(p);
   if (!hit) return; // empty board: let it pan
   if (!targeting) {
     // Not choosing yet: the page selects (and may drag) as usual; a quick tap on an active-side unit then starts targeting.
-    if (shootingPhase()) tapState = { kind: "maybeAttacker", hit, x: e.clientX, y: e.clientY, t: performance.now() };
+    if (shootingPhase() && !replay) tapState = { kind: "maybeAttacker", hit, x: e.clientX, y: e.clientY, t: performance.now() };
     return;
   }
   e.stopImmediatePropagation(); e.preventDefault();
-  const st = { kind: "tap", hit, x: e.clientX, y: e.clientY, t: performance.now() };
+  const st = { kind: "tap", hit, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, t: performance.now(), pointerId: e.pointerId, pointerType: e.pointerType };
   tapState = st;
   clearTimeout(holdTimer);
-  holdTimer = setTimeout(() => { if (tapState !== st) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit); }, 550);
+  holdTimer = setTimeout(() => { if (tapState !== st || st.panning) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit); }, 550);
+}, { capture: true });
+
+// While choosing targets, a press on a unit that moves more than 8 px pans the board instead of tapping.
+canvas.addEventListener("pointermove", (e) => {
+  const st = tapState;
+  if (handingBack || st?.kind !== "tap" || e.pointerId !== st.pointerId) return;
+  e.stopImmediatePropagation();
+  if (!st.panning && Math.hypot(e.clientX - st.x, e.clientY - st.y) <= 8) return;
+  st.panning = true; clearTimeout(holdTimer);
+  view.ox += e.clientX - st.lastX; view.oy += e.clientY - st.lastY;
+  st.lastX = e.clientX; st.lastY = e.clientY;
+  limitView(); render();
 }, { capture: true });
 
 canvas.addEventListener("pointerup", (e) => {
-  if (!tapState || !e.isPrimary) return;
+  if (handingBack || !tapState || !e.isPrimary || picking) return;
   const st = tapState; tapState = null; clearTimeout(holdTimer);
   if (st.kind === "swallow") { e.stopImmediatePropagation(); return; }
-  const isTap = Math.hypot(e.clientX - st.x, e.clientY - st.y) <= 8 && performance.now() - st.t < 450;
+  const isTap = !st.panning && Math.hypot(e.clientX - st.x, e.clientY - st.y) <= 8 && performance.now() - st.t < 450;
   if (st.kind === "tap") { e.stopImmediatePropagation(); if (isTap) targetTap(st.hit); return; }
   if (st.kind === "maybeAttacker" && isTap && repOf(st.hit).side === gs().turn?.active) setTimeout(() => { if (!targeting) targetTap(st.hit); }, 0);
 }, { capture: true });
@@ -1454,6 +1474,7 @@ document.getElementById("unitContext")?.addEventListener("click", (e) => {
 /** Rings every enemy unit within engagement range (2") of the selected unit. Drawn on every render, so it follows the
     models while they are dragged (charges included); in model mode the whole unit still counts. */
 function drawEngaged() {
+  if (selected == null) return;
   const u = selUnit();
   if (!u || !E.isOnTable(u)) return;
   const Sx = 20;

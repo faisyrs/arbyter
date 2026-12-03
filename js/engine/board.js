@@ -123,6 +123,13 @@ export function placementError(state, u, p, rule) {
     with a model within engagement range of a model of the unit or of a unit attached with it. In state order. */
 export function engagedUnits(state, unit) {
   if (!isOnTable(unit)) return [];
-  const group = attachedGroup(state, unit).filter((m) => isOnTable(m));
-  return state.units.filter((v) => v.side !== unit.side && isOnTable(v) && group.some((m) => meleeReach(m, v).engaged)).map((v) => v.id);
+  // Bounding boxes first: only pairs whose boxes come within range get the exact edge-to-edge test.
+  const box = (u) => { const p = modelPolygons(u).flat(); return [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))]; };
+  const near = (a, b) => a[0] - b[2] <= ENGAGEMENT_RANGE + EPS && b[0] - a[2] <= ENGAGEMENT_RANGE + EPS && a[1] - b[3] <= ENGAGEMENT_RANGE + EPS && b[1] - a[3] <= ENGAGEMENT_RANGE + EPS;
+  const group = attachedGroup(state, unit).filter((m) => isOnTable(m)).map((m) => [m, box(m)]);
+  return state.units.filter((v) => {
+    if (v.side === unit.side || !isOnTable(v)) return false;
+    const bv = box(v);
+    return group.some(([m, bm]) => near(bm, bv) && meleeReach(m, v).engaged);
+  }).map((v) => v.id);
 }
