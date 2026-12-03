@@ -4,7 +4,8 @@
 -- every catalogue piece of the same type and similar size, at the turns that line up their principal axes (plus small
 -- corrections); the best fit is kept when its error (mean distance from each vertex to the nearest vertex of the
 -- other outline, both ways) is at most :max_error inches. The last statement lists the outlines that fit nothing.
--- Set the map filter in fit_maps (a LIKE pattern; '%' for all). Temp tables last for the session.
+-- Areas were later snapped so near-touching areas touch exactly (pieces moved with them); re-running this script
+-- overwrites those placements. Set the map filter in fit_maps (a LIKE pattern; '%' for all). Temp tables last for the session.
 
 create temp table fit_maps as select id from battlefield_maps where id like '%';
 
