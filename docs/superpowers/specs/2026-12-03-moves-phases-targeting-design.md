@@ -97,7 +97,7 @@ In a phase where a unit can't be dragged, a drag on it pans the board.
 
 ### Changing phase by swiping the turn button
 
-- **Swipe right** on the turn button ("R2 · Orks · Shooting") goes to the next phase. **Swipe left** goes back. A tap still opens the log.
+- **Swipe right** on the turn button ("R2 · P1 · Shooting") goes to the next phase. **Swipe left** goes back. A tap still opens the log.
 - **With a mouse,** the scroll wheel over the button does the same. Keyboard: `]` goes forward and `[` goes back, when no text field has focus.
 - **Going forward by swipe** runs the same steps as the Next button: the coherency prompt, the objectives page, effects expiring and the rule prompts.
 - **Feedback:** the button shows the new phase as soon as the finger lifts, with a short toast.
@@ -111,10 +111,10 @@ Going back is not undo. It is for fixing mistakes and for nudging the board to m
 - **During a visit,** a unit's move continues from where it started in that phase and shares the same allowance. A unit that moved 5.8″ of 6″ can be nudged 0.2″, not given a fresh 6″. Its move type and checks are as they were.
 - **Returning** runs no start-of-phase steps: no coherency prompt, no objectives page, no CP, nothing expires, no rule prompts.
 - **Going back further** (from Fight to Movement) works the same way. Anything already resolved in later phases, like shots fired or charges rolled, stays as it is.
-- **The log** records a correction as "Boyz adjusted 0.3″ (correction)". The MCP event feed carries the same line, so the AI sees it as a correction, not a new move.
+- **The log** records a correction as "Unit A adjusted 0.3″ (correction)". The MCP event feed carries the same line, so the AI sees it as a correction, not a new move.
 - **Going back in the board's normal flow** is a visit too. Today's ◂ button behaves like a swipe left.
 - **During a visit, the game really is in the visited phase** (as today's ◂ does), with a marker saying a visit is in progress and where it came from. Everything that phase allows works: the drag table, targets, stratagems, the turn brief. A forgotten shot or move can be made, because correcting a mistake may need that. The MCP turn brief and readme say a correction visit is in progress, and the AI may propose as normal. *(builder's call)*
-- **What a visit measures:** for the current turn and the one before it, the engine keeps a record of how far each unit moved in each phase, and with what move type. A nudge during a visit is measured straight from where the unit stands now. Its cost is the recorded distance for that phase plus the nudge. Example: Boyz moved 5.8″ in Movement, then charged and piled in. Visiting Movement allows a 0.2″ nudge from where they stand now. Later moves are not replayed. Without a record (an older save, or more than a turn back), the readout shows only the nudge's length. *(builder's call)*
+- **What a visit measures:** for the current turn and the one before it, the engine keeps a record of how far each unit moved in each phase, and with what move type. A nudge during a visit is measured straight from where the unit stands now. Its cost is the recorded distance for that phase plus the nudge. Example: Unit A moved 5.8″ in Movement, then charged and piled in. Visiting Movement allows a 0.2″ nudge from where they stand now. Later moves are not replayed. Without a record (an older save, or more than a turn back), the readout shows only the nudge's length. *(builder's call)*
 - **How far back:** visits reach as far as ◂ does today, into the previous turn included. *(builder's call)*
 
 ## Part 3: Routed moves
@@ -150,9 +150,9 @@ For each model, the cost is the straight line from its start if that line is leg
 ### Readout
 
 ```text
- Boyz · Move 6" · used 5.1" (route, 3 legs) · 0.9" left
-   ! leg 2 crosses a dense wall (Boyz can climb: ok)
-   ! model 7 ends within 2" of Intercessors
+ Unit A · Move 6" · used 5.1" (route, 3 legs) · 0.9" left
+   ! leg 2 crosses a dense wall (Unit A can climb: ok)
+   ! model 7 ends within 2" of Unit B
                               [Tidy route]  [Rules: Normal move v]
 ```
 
