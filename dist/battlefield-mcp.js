@@ -155,7 +155,7 @@ function recordMoves(state2) {
     const e = i >= 0 ? state2.log[i] : null;
     const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
     const ms = (u.models || []).map((m) => modelCenter(u, m));
-    const distance = round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
+    const distance = Number.isFinite(u.moveCost) ? round2(u.moveCost) : round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     if (e) {
       if (still) state2.log.splice(i, 1);
@@ -1143,12 +1143,14 @@ function upgradeState(state2) {
   s.engine = ENGINE_VERSION;
   return s;
 }
+var ROUTE_KEYS = ["routes", "moveCost", "moveKind", "moveTicks"];
 function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
   u.spent = 0;
   u.trail = [];
   delete u.lastMove;
+  for (const k of ROUTE_KEYS) delete u[k];
   (u.models || []).forEach((m) => {
     m.spent = 0;
     delete m.lastMove;
@@ -1316,7 +1318,7 @@ function visitPhase(state2, { round, active, phase }) {
   if (!t.visit) {
     const saved = {};
     for (const u of state2.units) if (u.locationState === "deployed") {
-      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
+      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, routes: u.routes ? structuredClone(u.routes) : null, moveCost: u.moveCost ?? null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
     }
     t.visit = { from: { round: t.round, active: t.active, phase: t.phase, ...t.over ? { over: true } : {} }, saved };
   }
@@ -1377,6 +1379,14 @@ function returnFromVisit(state2) {
       }
     }
     u.origin = o;
+    for (const k of ROUTE_KEYS) delete u[k];
+    if (sv.routes?.length === now.length && sv.at.length === now.length) {
+      u.routes = sv.routes.map((r, k) => {
+        const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1];
+        return r.map((p) => [p[0] + dx, p[1] + dy, ...p.slice(2)]);
+      });
+      if (sv.moveCost != null) u.moveCost = sv.moveCost;
+    }
     if (sv.moveMode) u.moveMode = sv.moveMode;
     u.bonus = sv.bonus;
     if (sv.extraMove) u.extraMove = true;

@@ -68,3 +68,91 @@ test("a vehicle turning while crossing a dense wall is flagged; turning beside i
   assert.ok(E.legIssues(s, tank, 0, [5, 12.5, 90], [19, 12.5, 0], ctx).some((i) => i.check === "cross_dense"));
   assert.deepEqual(E.legIssues(s, tank, 0, [5, 4, 0], [19, 4, 90], ctx), []);
 });
+
+const xy = (r) => r.map(([x, y]) => [x, y]);
+test("a drag with nothing in the way tidies to one straight leg", () => {
+  const me = inf(1, "p1", 5, 10, 1); const s = game([me]); E.resetOrigin(me);
+  me.x = 11; E.extendRoutes(me, [[[6, 10.5, 0], [8, 11, 0], [11, 10, 0]]]);
+  E.tidyRoutes(s, me, E.terrainContext([]));
+  assert.deepEqual(xy(me.routes[0]), [[5, 10], [11, 10]]);
+  assert.equal(me.moveCost, 6);
+});
+test("a route around an enemy keeps the corner it needs and costs what was drawn", () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const s = game([me, foe]); E.resetOrigin(me); me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]);
+  E.tidyRoutes(s, me, E.terrainContext([]));
+  assert.equal(me.routes[0].length, 3, "start, corner, end");
+  assert.equal(me.moveCost, E.round2(2 * Math.hypot(5, 3)));
+  assert.equal(E.moveCost(s, me, E.terrainContext([])).models[0].used, "route");
+});
+test("dragging again extends the route, and drawing back removes corners", () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const s = game([me, foe]), ctx = E.terrainContext([]); E.resetOrigin(me);
+  me.x = 10; me.y = 13; E.extendRoutes(me, [[[10, 13, 0]]]); E.tidyRoutes(s, me, ctx);
+  const saved = JSON.parse(JSON.stringify(me)); // a save and reload in between
+  saved.x = 5; saved.y = 12; E.extendRoutes(saved, [[[5, 12, 0]]]); E.tidyRoutes(s, saved, ctx);
+  assert.deepEqual(xy(saved.routes[0]), [[5, 10], [5, 12]]);
+});
+test("routes with the wrong number of models measure straight", () => {
+  const me = inf(1, "p1", 5, 10, 2); E.resetOrigin(me); me.routes = [[[5, 10, 0], [6, 10, 0]]];
+  assert.equal(E.routesOf(me).length, 2);
+  assert.deepEqual(xy(E.routesOf(me)[1]), [[6.4, 10], [6.4, 10]]);
+});
+test("model mode: models that did not move keep their routes", () => {
+  const me = inf(1, "p1", 5, 10, 2); const s = game([me]); E.resetOrigin(me);
+  me.models[0].x += 3; E.extendRoutes(me, [[[8, 10, 0]], []]);
+  E.tidyRoutes(s, me, E.terrainContext([]));
+  assert.deepEqual(xy(me.routes[0]), [[5, 10], [8, 10]]);
+  assert.deepEqual(xy(me.routes[1]), [[6.4, 10], [6.4, 10]]);
+  assert.equal(me.moveCost, 3);
+});
+const visitGame = () => {
+  const s = game([inf(1, "p1", 10, 10, 1, { baseSize: 25.4 }), inf(2, "p2", 30, 40, 1)]);
+  s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(s.units[0]); E.resetOrigin(s.units[1]);
+  return s;
+};
+test("a correction visit keeps routes and their cost", () => {
+  let s = visitGame(); const u = s.units[0];
+  u.x = 16; E.extendRoutes(u, [[[13, 10, 0], [16, 10, 0]]]); E.tidyRoutes(s, u, E.terrainContext([]));
+  const routes = structuredClone(u.routes), cost = u.moveCost;
+  assert.equal(cost, 6);
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;
+  assert.equal(s.units[0].routes, undefined, "a visit starts a fresh move");
+  s = E.apply(s, { type: "phase", return: true }).state;
+  assert.deepEqual(s.units[0].routes, routes);
+  assert.equal(s.units[0].moveCost, cost);
+});
+test("a correction visit shifts routes by however far the unit was nudged", () => {
+  let s = visitGame(); const u = s.units[0];
+  u.x = 16; E.extendRoutes(u, [[[16, 10, 0]]]); E.tidyRoutes(s, u, E.terrainContext([]));
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;
+  s.units[0].x += 0.5;
+  s = E.apply(s, { type: "phase", return: true }).state;
+  assert.deepEqual(xy(s.units[0].routes[0]), [[10.5, 10], [16.5, 10]]);
+});
+test("resetOrigin clears routes, cost, kind and ticks", () => {
+  const me = inf(1, "p1", 5, 10, 1); Object.assign(me, { routes: [[[5, 10, 0]]], moveCost: 3, moveKind: "advance", moveTicks: ["x"] });
+  E.resetOrigin(me);
+  for (const k of ["routes", "moveCost", "moveKind", "moveTicks"]) assert.equal(me[k], undefined, k);
+});
+test("recordMoves logs the route's cost as the distance", () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const s = game([me, foe]); s.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(me); me.x = 15; E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
+  E.recordMoves(s);
+  assert.equal(s.log.findLast((e) => e.kind === "move").distance, E.round2(2 * Math.hypot(5, 3)));
+});
+test("tidying 20 models of 200 raw points each takes under 250 ms", () => {
+  const me = inf(1, "p1", 5, 10, 20, { baseSize: 25.4 });
+  me.models = Array.from({ length: 20 }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 }));
+  const foes = [inf(2, "p2", 20, 12, 1, { baseSize: 50.8 }), inf(3, "p2", 28, 8, 1, { baseSize: 50.8 }), inf(4, "p2", 36, 14, 1, { baseSize: 50.8 })];
+  const s = game([me, ...foes]), ctx = E.terrainContext([]); E.resetOrigin(me);
+  me.x += 40;
+  const paths = me.models.map((_, k) => Array.from({ length: 200 }, (_, i) => [5 + (k % 5) * 1.4 + (i + 1) * 0.2, 10 + Math.floor(k / 5) * 1.4 + 6 * Math.sin(i / 12), 0]));
+  E.extendRoutes(me, paths);
+  const t0 = performance.now(); E.tidyRoutes(s, me, ctx); const ms = performance.now() - t0;
+  assert.ok(ms < 250, `took ${ms.toFixed(0)} ms`);
+  assert.ok(me.routes.every((r) => r.length >= 2 && r.length < 200));
+});

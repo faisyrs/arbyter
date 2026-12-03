@@ -105,12 +105,14 @@ export function upgradeState(state) {
 /* ---------- movement origins ---------- */
 
 // mode names the kind of move measured from here (move, charge, pile_in, consolidate); it keys the unit's log entry.
+const ROUTE_KEYS = ["routes", "moveCost", "moveKind", "moveTicks"];
 export function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => modelCenter(u, m)) };
   u.spent = 0;
   u.trail = [];
   delete u.lastMove;
+  for (const k of ROUTE_KEYS) delete u[k];
   (u.models || []).forEach((m) => { m.spent = 0; delete m.lastMove; });
 }
 
@@ -294,7 +296,7 @@ export function visitPhase(state, { round, active, phase }) {
   if (!t.visit) {
     const saved = {};
     for (const u of state.units) if (u.locationState === "deployed") {
-      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
+      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, routes: u.routes ? structuredClone(u.routes) : null, moveCost: u.moveCost ?? null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
     }
     t.visit = { from: { round: t.round, active: t.active, phase: t.phase, ...(t.over ? { over: true } : {}) }, saved };
   }
@@ -338,6 +340,11 @@ export function returnFromVisit(state) {
       if (u.x !== sv.x || u.y !== sv.y) { o.x += u.x - sv.x; o.y += u.y - sv.y; }
     }
     u.origin = o;
+    for (const k of ROUTE_KEYS) delete u[k];
+    if (sv.routes?.length === now.length && sv.at.length === now.length) {
+      u.routes = sv.routes.map((r, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return r.map((p) => [p[0] + dx, p[1] + dy, ...p.slice(2)]); });
+      if (sv.moveCost != null) u.moveCost = sv.moveCost;
+    }
     if (sv.moveMode) u.moveMode = sv.moveMode;
     u.bonus = sv.bonus;
     if (sv.extraMove) u.extraMove = true;
@@ -487,7 +494,7 @@ export function newGameState(state, { keep = "armies" } = {}) {
     u.modelCount = u.models.length;
     u.casualties = [];
     u.effects = [];
-    for (const k of ["destroyedFrom", "destroyedRound", "needsEmergencyDisembark", "origin", "spent", "trail", "lastMove", "moveMode", "extraMove", "visitSpent"]) delete u[k];
+    for (const k of ["destroyedFrom", "destroyedRound", "needsEmergencyDisembark", "origin", "spent", "trail", "lastMove", "moveMode", "extraMove", "visitSpent", ...ROUTE_KEYS]) delete u[k];
     u.bonus = 0;
     if (!deployment) { u.locationState = "undeployed"; delete u.transportId; }
   }

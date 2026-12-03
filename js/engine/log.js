@@ -27,7 +27,7 @@ export function recordMoves(state) {
     const e = i >= 0 ? state.log[i] : null;
     const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
     const ms = (u.models || []).map((m) => modelCenter(u, m));
-    const distance = round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
+    const distance = Number.isFinite(u.moveCost) ? round2(u.moveCost) : round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     if (e) { if (still) state.log.splice(i, 1); else Object.assign(e, { name: u.name, to, distance }); }
     else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance });

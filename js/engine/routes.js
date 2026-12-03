@@ -1,6 +1,6 @@
 // Engine module: routes. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { EPS, isOnTable } from "./state.js";
-import { bboxHit, canCrossDense, canCrossSolid, convexHull, modelDims, modelPolygon, outlinePoints, pieceList, polyDistance, wallRuns } from "./geometry.js";
+import { bboxHit, canCrossDense, canCrossSolid, convexHull, modelCenter, modelDims, modelPolygon, outlinePoints, pieceList, polyDistance, round2, wallRuns } from "./geometry.js";
 
 /* A leg is one straight stretch of a model's route. It is legal when the model's base, shrunk by SWEEP_INSET inches and
    swept from one end to the other, meets nothing the model may not cross. Every check is a warning, never a block. */
@@ -62,3 +62,65 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set()) {
 }
 
 export const legLegal = (state, u, mi, a, b, ctx, lifted) => legIssues(state, u, mi, a, b, ctx, lifted).length === 0;
+
+/* ---------- routes ---------- */
+
+const MIN_STEP = 0.25; // raw drag points closer than this to the last kept one are dropped
+const pt = (p, a) => [p.x, p.y, a];
+const lengthOf = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0), 0);
+
+/** One polyline of [x, y, angle] per model: u.routes when it fits the unit's models, else straight from the origin to now. */
+export function routesOf(u) {
+  const n = (u.models || []).length;
+  if (Array.isArray(u.routes) && u.routes.length === n) return u.routes;
+  const o = u.origin?.models, oa = u.origin?.angle ?? u.angle ?? 0;
+  return (u.models || []).map((m, i) => {
+    const now = pt(modelCenter(u, m), u.angle ?? 0);
+    return [o?.length === n ? pt(o[i], oa) : now, now];
+  });
+}
+
+/** Append each model's raw drag points (an empty path leaves its route as it was), then end every route at the model's centre. */
+export function extendRoutes(u, paths) {
+  const routes = routesOf(u).map((r, i) => [...r, ...(paths?.[i] || [])]);
+  routes.forEach((r, i) => { r[r.length - 1] = pt(modelCenter(u, u.models[i]), u.angle ?? 0); });
+  u.routes = routes;
+}
+
+/** The fewest corners that keep every leg legal, using only points of the path: from the last kept point, extend the
+    leg while the next leg stays legal, else keep the previous point as a corner. */
+export function tidyPath(state, u, mi, path, ctx, lifted = new Set()) {
+  if (path.length < 2) return path.map((p) => [...p]);
+  const last = path[path.length - 1], pts = [path[0]];
+  for (let i = 1; i < path.length - 1; i++) {
+    const p = path[i], k = pts[pts.length - 1];
+    if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
+  }
+  pts.push(last);
+  const ok = (a, b) => legLegal(state, u, mi, a, b, ctx, lifted), out = [pts[0]];
+  let anchor = 0;
+  while (anchor < pts.length - 1) {
+    if (ok(pts[anchor], last)) { out.push(last); break; }
+    let j = anchor + 1;
+    while (j + 1 < pts.length && ok(pts[anchor], pts[j + 1])) j++;
+    out.push(pts[j]); anchor = j;
+  }
+  return out.map((p) => [...p]);
+}
+
+/** The cost of the unit's move: per model, the straight line from its start when that is legal, else its route's length. */
+export function moveCost(state, u, ctx, lifted = new Set()) {
+  const routes = routesOf(u), o = u.origin?.models, n = (u.models || []).length;
+  const models = (u.models || []).map((m, i) => {
+    const route = routes[i], now = pt(modelCenter(u, m), u.angle ?? 0), from = o?.length === n ? pt(o[i], u.origin.angle ?? 0) : route[0];
+    if (legLegal(state, u, i, from, now, ctx, lifted)) return { cost: Math.hypot(now[0] - from[0], now[1] - from[1]), used: "straight", legs: 1 };
+    return { cost: lengthOf(route), used: "route", legs: Math.max(1, route.length - 1) };
+  });
+  return { cost: round2(Math.max(0, ...models.map((m) => m.cost))), models };
+}
+
+/** Tidy every model's route and set u.routes and u.moveCost. */
+export function tidyRoutes(state, u, ctx, lifted = new Set()) {
+  u.routes = routesOf(u).map((r, i) => tidyPath(state, u, i, r, ctx, lifted));
+  u.moveCost = moveCost(state, u, ctx, lifted).cost;
+}
