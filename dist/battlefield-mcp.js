@@ -1200,15 +1200,24 @@ function tidyPath(state2, u, mi, path, ctx, lifted = /* @__PURE__ */ new Set()) 
     if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
   }
   pts.push(last);
-  const ok = (a, b) => legLegal(state2, u, mi, a, b, ctx, lifted), out = [pts[0]];
+  const problems = (a, b) => new Set(legIssues(state2, u, mi, a, b, ctx, lifted).map((i) => i.check + "|" + (i.against ?? "")));
+  const out = [pts[0]];
   let anchor = 0;
   while (anchor < pts.length - 1) {
-    if (ok(pts[anchor], last)) {
+    if (legLegal(state2, u, mi, pts[anchor], last, ctx, lifted)) {
       out.push(last);
       break;
     }
-    let j2 = anchor + 1;
-    while (j2 + 1 < pts.length && ok(pts[anchor], pts[j2 + 1])) j2++;
+    let j2 = anchor + 1, cur = problems(pts[anchor], pts[j2]);
+    while (j2 + 1 < pts.length) {
+      const merged = problems(pts[anchor], pts[j2 + 1]);
+      if (merged.size) {
+        const step = problems(pts[j2], pts[j2 + 1]);
+        if (![...merged].every((k) => cur.has(k) || step.has(k))) break;
+      }
+      cur = merged;
+      j2++;
+    }
     out.push(pts[j2]);
     anchor = j2;
   }

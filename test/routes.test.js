@@ -290,3 +290,25 @@ test("a unit ending within 2 inches of an enemy is flagged for move, advance and
   const lift = E.tagRule({ name: "Stay", summary: "Explicit.", lifts: ["end_engaged"] });
   assert.equal(has("advance", [lift]), false);
 });
+
+test("a straight drag through an enemy tidies to one leg with one pass-through problem", () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4, move: 20 }), foe = inf(2, "p2", 12, 10, 1, { baseSize: 25.4 });
+  const s = game([me, foe]), ctx = E.terrainContext([]);
+  const raw = Array.from({ length: 21 }, (_, i) => [5 + i * 0.7, 10, 0]); // 5 -> 19 through the enemy at 12
+  const tidy = E.tidyPath(s, me, 0, raw, ctx);
+  assert.equal(tidy.length, 2, "one leg: every corner kept would have its own problem anyway");
+  E.resetOrigin(me); me.x = 19; me.routes = [raw];
+  E.tidyRoutes(s, me, ctx);
+  const chk = E.moveCheck(s, me, ctx);
+  assert.equal(chk.legs, 1);
+  assert.deepEqual(chk.issues.filter((i) => i.check === "pass_models").map((i) => i.against), ["U2"]);
+});
+test("a corner that keeps a route off a second enemy stays when the first is passed through anyway", () => {
+  // Through U2 at (12,10) is drawn; the path then bends round U3 at (19,10) instead of through it.
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4, move: 30 }), a = inf(2, "p2", 12, 10, 1, { baseSize: 25.4 }), b = inf(3, "p2", 19, 10, 1, { baseSize: 25.4 });
+  const s = game([me, a, b]), ctx = E.terrainContext([]);
+  const raw = [...Array.from({ length: 16 }, (_, i) => [5 + i * 0.7, 10, 0]), [16, 13, 0], [19, 14, 0], [22, 13, 0], [24, 10, 0]];
+  const tidy = E.tidyPath(s, me, 0, raw, ctx);
+  assert.ok(tidy.length >= 3, "the bend round U3 keeps a corner");
+  for (let k = 0; k + 1 < tidy.length; k++) assert.ok(!E.legIssues(s, me, 0, tidy[k], tidy[k + 1], ctx).some((i) => i.against === "U3"), "no leg passes through U3");
+});

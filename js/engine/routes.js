@@ -102,8 +102,10 @@ export function extendRoutes(u, paths) {
   u.routes = routes;
 }
 
-/** The fewest corners that keep every leg legal, using only points of the path: from the last kept point, extend the
-    leg while the next leg stays legal, else keep the previous point as a corner. */
+/** The fewest corners, using only points of the path: from the last kept point, extend the leg to the next point while
+    the longer leg is legal, or while every problem it has (a check and what it runs into) is one the legs it replaces
+    already had. A corner is kept only where cutting it would add a problem, so a path drawn straight through an enemy
+    is one leg with one problem. */
 export function tidyPath(state, u, mi, path, ctx, lifted = new Set()) {
   if (path.length < 2) return path.map((p) => [...p]);
   const last = path[path.length - 1], pts = [path[0]];
@@ -112,12 +114,20 @@ export function tidyPath(state, u, mi, path, ctx, lifted = new Set()) {
     if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
   }
   pts.push(last);
-  const ok = (a, b) => legLegal(state, u, mi, a, b, ctx, lifted), out = [pts[0]];
+  const problems = (a, b) => new Set(legIssues(state, u, mi, a, b, ctx, lifted).map((i) => i.check + "|" + (i.against ?? "")));
+  const out = [pts[0]];
   let anchor = 0;
   while (anchor < pts.length - 1) {
-    if (ok(pts[anchor], last)) { out.push(last); break; }
-    let j = anchor + 1;
-    while (j + 1 < pts.length && ok(pts[anchor], pts[j + 1])) j++;
+    if (legLegal(state, u, mi, pts[anchor], last, ctx, lifted)) { out.push(last); break; }
+    let j = anchor + 1, cur = problems(pts[anchor], pts[j]);
+    while (j + 1 < pts.length) {
+      const merged = problems(pts[anchor], pts[j + 1]);
+      if (merged.size) {
+        const step = problems(pts[j], pts[j + 1]);
+        if (![...merged].every((k) => cur.has(k) || step.has(k))) break;
+      }
+      cur = merged; j++;
+    }
     out.push(pts[j]); anchor = j;
   }
   return out.map((p) => [...p]);

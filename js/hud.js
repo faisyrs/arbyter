@@ -955,7 +955,7 @@ window.drawRoutes = function (g) {
         g.restore();
       }
       if (!raw && !stored && !(isSel && window.awayFromStart?.(u))) continue;
-      const chk = raw || isSel ? movedCheck(u) : null;
+      const chk = movedCheck(u);
       const bad = new Set((chk?.issues || []).filter((i) => i.leg != null).map((i) => i.model + ":" + i.leg));
       v.routes.forEach((r, i) => {
         const keep = stored ? u.routes[i].length : 1; // points before the drag; the rest is the trail drawn so far
@@ -969,17 +969,46 @@ window.drawRoutes = function (g) {
         for (let k = 1; k < Math.min(keep, r.length - 1); k++) { g.beginPath(); g.arc(r[k][0] * Sx, r[k][1] * Sx, 0.15 * Sx, 0, Math.PI * 2); g.fill(); }
         g.restore();
       });
-      const flagged = new Set((chk?.issues || []).filter((i) => i.model != null).map((i) => i.model));
-      for (const i of flagged) {
+    }
+  } catch (e) { console.warn("routes", e); }
+};
+/** Over the models: a red ring round each model a move check flags, outside the selection outline. */
+window.drawRouteRings = function (g) {
+  try {
+    const Sx = 20;
+    for (const u of units) {
+      if (u.locationState !== "deployed") continue;
+      const chk = movedCheck(u);
+      for (const i of new Set((chk?.issues || []).filter((x) => x.model != null).map((x) => x.model))) {
         const m = u.models[i];
         if (!m) continue;
         const c = E.modelCenter(u, m), d = E.modelDims(u, m);
-        g.save(); g.globalAlpha = 0.9; g.strokeStyle = ROUTE_RED; g.lineWidth = 2.5;
-        g.beginPath(); g.arc(c.x * Sx, c.y * Sx, (Math.max(d.w, d.h) / 2 + 0.15) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
+        g.save(); g.globalAlpha = 0.95; g.strokeStyle = ROUTE_RED; g.lineWidth = 3;
+        g.beginPath(); g.arc(c.x * Sx, c.y * Sx, (Math.max(d.w, d.h) / 2 + 0.25) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
       }
     }
   } catch (e) { console.warn("routes", e); }
 };
+/** The cost and what is left of a unit's move, as the move check counts them (null before it has moved): the info chip
+    and the status line show these. */
+window.moveUsed = (u) => movedCheck(u)?.cost ?? null;
+window.moveLeft = (u) => movedCheck(u)?.left ?? null;
+/** The move check's problems as lines: the same problem (a check and what it runs into) on several legs or models is
+    one line, naming them. */
+function issueLines(chk) {
+  const groups = new Map();
+  for (const i of chk?.issues || []) {
+    const text = i.text.replace(/^(leg|model) \d+ /, ""), key = i.check + "|" + (i.against ?? "") + "|" + text;
+    if (!groups.has(key)) groups.set(key, { text, legs: new Set(), models: new Set() });
+    if (i.leg != null) groups.get(key).legs.add(i.leg + 1);
+    else if (/^model \d+ /.test(i.text)) groups.get(key).models.add(i.model + 1);
+  }
+  const list = (word, set) => {
+    const l = [...set].sort((a, b) => a - b), run = l.length > 2 && l[l.length - 1] - l[0] === l.length - 1;
+    return l.length === 1 ? word + " " + l[0] : word + "s " + (run ? l[0] + "–" + l[l.length - 1] : l.join(", "));
+  };
+  return [...groups.values()].map(({ text, legs, models }) => text + (legs.size ? " (" + list("leg", legs) + ")" : models.size ? " (" + list("model", models) + ")" : ""));
+}
 
 /* The move readout: above the mode chip, while the selected unit has moved 0.05″ or more this phase, or while dragging. */
 document.head.append(el("style", {}, `
@@ -1040,7 +1069,7 @@ function updateReadout() {
   const head = u.name + " · " + KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″") + " · used " + format(chk.cost) + "″ ("
     + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + format(Math.max(0, chk.left)) + "″ left");
   const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, head)];
-  for (const text of [...new Set(chk.issues.map((i) => i.text))]) lines.push(el("div", { class: "bad" }, "! " + text));
+  for (const text of issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
   const box = (rule, check, on, when) => {
     const cb = el("input", { type: "checkbox" });
     cb.checked = on;
@@ -1162,7 +1191,7 @@ function updateCard() {
   {
     // The move's problems, as the move readout lists them.
     const chk = movedCheck(u);
-    const issues = chk ? [...new Set(chk.issues.map((i) => i.text))] : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0) : [];
+    const issues = chk ? issueLines(chk) : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0) : [];
     if (issues.length) head.append(el("span", { title: issues.join("; "), style: "color:#ff8a65" }, "⚠"));
     if (issues.length) body.append(el("div", { style: "color:#ff8a65" }, ruleText(issues.join("; "))));
   }

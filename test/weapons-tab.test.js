@@ -345,3 +345,15 @@ test("the move readout shows cost, issues, Tidy route and the type chip", () => 
   assert.match(src, /E\.tidyRoutes\(/);
   assert.doesNotMatch(src, /E\.terrainMoveIssues\(terrain\(\)/, "the unit card shows the move check's issues");
 });
+
+test("a flagged model's red ring is drawn over the models; the info chip and status line count the route", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8"), src = appSource();
+  assert.match(html, /drawMarker\(u,[^;]*\)\);window\.drawRouteRings\?\.\(ctx\)/, "rings after the markers");
+  assert.match(src, /window\.drawRouteRings = /);
+  const up = html.slice(html.indexOf("canvas.addEventListener('pointerup'"), html.indexOf("canvas.addEventListener('pointercancel'"));
+  assert.match(up, /finishRoute\?\.\(drag\);[^}]*moveStatus\(gu\)/, "the status line is written again once the route is tidied");
+  assert.match(html, /'″ left'/);
+  assert.match(html, /window\.moveLeft\?\.\(u\)\?\?\(allowOf\(u\)-u\.spent\)\)\)\+'″ left'/, "the info chip shows the move check's left");
+  assert.match(src, /function issueLines\(/, "one line per problem and target, with its legs");
+  assert.match(src, /const chk = movedCheck\(u\);\n\s+const bad = /, "every drawn route is checked, not just the selected unit's");
+});
