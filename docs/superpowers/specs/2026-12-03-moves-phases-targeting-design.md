@@ -97,7 +97,7 @@ In a phase where a unit can't be dragged, a drag on it pans the board.
 
 ### Rotating while dragging
 
-- **Mouse:** while a drag is held, the scroll wheel turns the unit (or, in model mode, the model) about where it is now: 15° a notch, 1° with Shift. Dragging carries on afterwards. With no drag, the wheel zooms as before.
+- **Mouse and keyboard:** while a drag is held, holding Shift turns the unit (or, in model mode, the model) about its centre to follow the pointer, without moving it. Letting go of Shift moves it again from where it now stands. The scroll wheel also turns it, 15° a notch (1° with Shift). With no drag, the wheel zooms as before.
 - **Touch:** a second finger put down during a drag switches to turning. Twisting the two fingers turns the unit. Lifting the second finger goes back to dragging. A pinch-zoom no longer interrupts a drag; Undo backs a drag out.
 - **A unit and its attached leader** turn together, about the centre of all their models.
 - **Cost:** a turn moves models, and they're measured like any other move, from where they started. A turn that would take a model past its allowance doesn't happen.

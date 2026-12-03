@@ -261,6 +261,14 @@ test("wheel and a second finger rotate during a drag", () => {
   assert.match(html, /drag\.rotated/);
 });
 
+test("holding Shift during a drag turns what is dragged to follow the pointer; letting go moves it again", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /function dragPivot\(/);
+  assert.match(html, /e\.shiftKey&&drag\.type==='move'/);
+  assert.match(html, /drag\.spin=/);
+  assert.match(html, /if\(drag\.spin\)\{delete drag\.spin;rebaseDrag\(p\)\}/);
+});
+
 test("a pan from a gated unit and a wheel turn never trip the hold menu; phase steps don't stack", () => {
   const src = appSource(), html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.match(html, /if\(drag\.type==='pan'\)\{if\(longStart&&Math\.hypot/, "moving past the threshold while panning cancels the hold");
