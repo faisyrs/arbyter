@@ -1543,6 +1543,7 @@ function modelsInRange(attacker, target, range) {
   return { count: range == null ? void 0 : out.filter((m) => m.inRange).length, total: out.length, models: out };
 }
 var round2 = (n) => Math.round(n * 100) / 100;
+var edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
 function terrainContext(features = [], obstacles = []) {
   const ruins = [], dense = [], light = [], solid = [], low = [];
   const ta = features.filter((f) => f.feature_type === "terrain_area");
@@ -1593,8 +1594,65 @@ function terrainContext(features = [], obstacles = []) {
     parts.open.push(...rings(f.geometry));
     if (f.feature_type === "piece_floor") parts.floors.push(...rings(f.geometry));
   }
-  return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low, pieces };
+  return { ruins: uniq(ruins), areas, joins: cornerJoins(areas), dense: uniq(dense), light: uniq(light), solid, low, pieces };
 }
+var JOIN_TOL = 0.05;
+var JOIN_R = 0.25;
+function cornerJoins(areas) {
+  const list = [];
+  areas.forEach((g, gi) => g.forEach((r) => list.push({ r, gi, b: polyBounds(r) })));
+  const near = (b1, b2) => b1.x0 - JOIN_TOL <= b2.x1 && b2.x0 - JOIN_TOL <= b1.x1 && b1.y0 - JOIN_TOL <= b2.y1 && b2.y0 - JOIN_TOL <= b1.y1;
+  const out = [];
+  for (let i = 0; i < list.length; i++) for (let j2 = i + 1; j2 < list.length; j2++) {
+    const A = list[i], B = list[j2];
+    if (!near(A.b, B.b)) continue;
+    const contacts = [...A.r.filter((v) => edgeDist(v, B.r) < JOIN_TOL), ...B.r.filter((v) => edgeDist(v, A.r) < JOIN_TOL)];
+    const clusters = [];
+    for (const c of contacts) {
+      const k = clusters.find((k2) => Math.hypot(k2[0][0] - c[0], k2[0][1] - c[1]) < 2 * JOIN_R);
+      if (k) k.push(c);
+      else clusters.push([c]);
+    }
+    for (const k of clusters) {
+      const c = [k.reduce((s, p) => s + p[0], 0) / k.length, k.reduce((s, p) => s + p[1], 0) / k.length];
+      const hull = convexHull([...k, ...boundaryNear(A.r, c, JOIN_R), ...boundaryNear(B.r, c, JOIN_R)]);
+      if (hull.length >= 3 && Math.abs(polyArea(hull)) > 1e-6) out.push({ ring: hull, groups: [A.gi, B.gi] });
+    }
+  }
+  return out;
+}
+function boundaryNear(ring, c, r) {
+  const pts = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], fx = a[0] - c[0], fy = a[1] - c[1];
+    const qa = dx * dx + dy * dy;
+    if (qa < 1e-12) continue;
+    const qb = 2 * (fx * dx + fy * dy), disc = qb * qb - 4 * qa * (fx * fx + fy * fy - r * r);
+    if (disc < 0) continue;
+    const t0 = Math.max(0, (-qb - Math.sqrt(disc)) / (2 * qa)), t1 = Math.min(1, (-qb + Math.sqrt(disc)) / (2 * qa));
+    if (t0 > t1) continue;
+    pts.push([a[0] + dx * t0, a[1] + dy * t0], [a[0] + dx * t1, a[1] + dy * t1]);
+  }
+  return pts;
+}
+function convexHull(points) {
+  const ps = [...points].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  if (ps.length < 3) return ps;
+  const half = (list) => {
+    const h = [];
+    for (const p of list) {
+      while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop();
+      h.push(p);
+    }
+    h.pop();
+    return h;
+  };
+  return [...half(ps), ...half(ps.reverse())];
+}
+var polyArea = (ring) => ring.reduce((s, p, i) => {
+  const q = ring[(i + 1) % ring.length];
+  return s + p[0] * q[1] - q[0] * p[1];
+}, 0) / 2;
 function polyBounds(poly) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of poly) {
@@ -1626,11 +1684,23 @@ function bboxHit(b, p, q) {
   }
   return true;
 }
-var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
+var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((own, gi) => {
+  const pieces = [...own, ...(ctx.joins || []).filter((j2) => j2.groups.includes(gi)).map((j2) => j2.ring)];
   const bs = pieces.map(polyBounds);
-  return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
+  return { pieces, own: own.length, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
 });
-var areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []);
+function areaRuns(a, p, q) {
+  const all = [], own = [];
+  a.pieces.forEach((poly, i) => {
+    if (!bboxHit(a.bs[i], p, q)) return;
+    const rs = insideRuns(p, q, poly);
+    if (i < a.own) {
+      own.push(...rs);
+      all.push(...rs);
+    } else all.push(...rs.filter(([t0, t1]) => t0 > 1e-4 && t1 < 1 - 1e-4));
+  });
+  return { all, own };
+}
 var solidList = (ctx) => ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) }));
 var pieceList = (ctx) => ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) }));
 function wallRuns(pc, p, q) {
@@ -1681,8 +1751,8 @@ function sightBlocked(ctx, p, q) {
   for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) return "dense";
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
-    const runs = areaRuns(a, p, q);
-    if (runs.length && !runs.some(([t0]) => t0 <= 1e-4) && !runs.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
+    const { all, own } = areaRuns(a, p, q);
+    if (all.length && !own.some(([t0]) => t0 <= 1e-4) && !own.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
   }
   return null;
 }
@@ -1817,7 +1887,6 @@ function canCrossDense(u) {
   if (!k.length) return !u.vehicle;
   return false;
 }
-var edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
 function onPiece(pc, poly) {
   const onFloor = (p) => pc.floors.some((f) => pointPoly(p, f) < EPS);
   if (outlinePoints(poly, 0.2).some((p) => insidePoly(p, pc.poly) && edgeDist(p, pc.poly) > EPS && !onFloor(p))) return true;

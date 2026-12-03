@@ -1277,3 +1277,29 @@ test("traced pieces (not placed from the catalogue) keep today's rules: no wall 
   const tank = inf(1, "p1", 5, 12, 1, { vehicle: true, keywords: ["VEHICLE"] });
   assert.deepEqual(E.terrainMoveIssues(ctx, tank, 12, 12), []);
 });
+
+test("line of sight: no sight line passes between two terrain areas that touch at a corner", () => {
+  const sq = (x, y, w = 4) => [[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]];
+  const area = (ring, group) => ({ feature_type: "terrain_area", geometry: { type: "Polygon", physical_component: true, logical_group_id: group, coordinates: [ring] } });
+  const through = [[10, 6], [18, 14]]; // free quadrant → shared corner (14, 10) → free quadrant
+  for (const [label, dx] of [["touching", 0], ["0.002″ apart", 0.002], ["0.002″ overlapping", -0.002]]) {
+    const A = sq(10, 10), B = sq(14 + dx, 6);
+    const separate = E.terrainContext([area(A), area(B)]);
+    assert.equal(E.sightBlocked(separate, ...through), "terrain", `two areas ${label}`);
+    const joined = E.terrainContext([area(A, "g"), area(B, "g"), { feature_type: "terrain_area", feature_id: "g", geometry: { type: "MultiPolygon", physical_component: false, coordinates: [[A], [B]] } }]);
+    assert.equal(E.sightBlocked(joined, ...through), "terrain", `one area of two pieces ${label}`);
+    const iv = E.visibleIntervals(separate, ...through);
+    assert.ok(iv.length === 1 && Math.abs(iv[0][1] - 0.5) < 0.05, `the ray stops at the corner (${label}): ${JSON.stringify(iv)}`);
+  }
+  const ctx = E.terrainContext([area(sq(10, 10)), area(sq(14, 6))]);
+  assert.equal(E.sightBlocked(ctx, [15, 11], [20, 16]), null, "a line clear of both areas is untouched");
+  assert.equal(E.sightBlocked(ctx, [10, 6], [13.9, 9.9]), null, "a line that stops short of the corner is untouched");
+  assert.equal(E.sightBlocked(ctx, [12, 12], [16, 8]), null, "from inside one area into the other");
+  assert.equal(E.sightBlocked(ctx, [14.05, 10.05], [5, 12]), "terrain", "standing in the pinch is not standing in an area: no seeing out through it");
+  assert.equal(E.sightBlocked(ctx, [14.05, 10.05], [12, 12]), null, "from the pinch into an area");
+  assert.ok(!E.visibleIntervals(ctx, [14.05, 10.05], [5, 12]).some(([a, b]) => a < 0.95 && b > 0.95), "fans agree");
+  // Areas sharing a side leave no gap to see through, and the corner of the step between them stays open.
+  const step = E.terrainContext([area(sq(10, 10)), area(sq(14, 8))]);
+  assert.equal(E.sightBlocked(step, [20, 20], [14.1, 12.1]), null, "into the notch beside the step");
+  assert.equal(E.sightBlocked(step, [20, 20], [14.6, 13]), null, "past the notch");
+});

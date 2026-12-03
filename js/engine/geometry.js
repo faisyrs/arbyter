@@ -195,6 +195,7 @@ export function modelsInRange(attacker, target, range) {
 }
 
 export const round2 = (n) => Math.round(n * 100) / 100;
+const edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
 
 /**
  * Terrain context for line-of-sight checks.
@@ -243,8 +244,64 @@ export function terrainContext(features = [], obstacles = []) {
     parts.open.push(...rings(f.geometry));
     if (f.feature_type === "piece_floor") parts.floors.push(...rings(f.geometry));
   }
-  return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low, pieces };
+  return { ruins: uniq(ruins), areas, joins: cornerJoins(areas), dense: uniq(dense), light: uniq(light), solid, low, pieces };
 }
+
+/* Where two terrain areas touch at a corner, a sight line could slip through the touching point between them. A join is
+ * a small shape filling that pinch: the hull of both outlines within JOIN_R of the point. It counts as part of both
+ * areas for sight only, so a line through the point passes through terrain. Outlines closer than JOIN_TOL touch, which
+ * also closes snapping gaps. Where areas share a side or meet in a step, the hull lies inside them or in the notch
+ * between their edges, so every line that crosses it enters an area anyway and nothing else changes. */
+const JOIN_TOL = 0.05, JOIN_R = 0.25;
+function cornerJoins(areas) {
+  const list = [];
+  areas.forEach((g, gi) => g.forEach((r) => list.push({ r, gi, b: polyBounds(r) })));
+  const near = (b1, b2) => b1.x0 - JOIN_TOL <= b2.x1 && b2.x0 - JOIN_TOL <= b1.x1 && b1.y0 - JOIN_TOL <= b2.y1 && b2.y0 - JOIN_TOL <= b1.y1;
+  const out = [];
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const A = list[i], B = list[j];
+    if (!near(A.b, B.b)) continue;
+    const contacts = [...A.r.filter((v) => edgeDist(v, B.r) < JOIN_TOL), ...B.r.filter((v) => edgeDist(v, A.r) < JOIN_TOL)];
+    const clusters = [];
+    for (const c of contacts) {
+      const k = clusters.find((k) => Math.hypot(k[0][0] - c[0], k[0][1] - c[1]) < 2 * JOIN_R);
+      if (k) k.push(c); else clusters.push([c]);
+    }
+    for (const k of clusters) {
+      const c = [k.reduce((s, p) => s + p[0], 0) / k.length, k.reduce((s, p) => s + p[1], 0) / k.length];
+      const hull = convexHull([...k, ...boundaryNear(A.r, c, JOIN_R), ...boundaryNear(B.r, c, JOIN_R)]);
+      if (hull.length >= 3 && Math.abs(polyArea(hull)) > 1e-6) out.push({ ring: hull, groups: [A.gi, B.gi] });
+    }
+  }
+  return out;
+}
+/** End points of the parts of a ring's edges within r of c. */
+function boundaryNear(ring, c, r) {
+  const pts = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], fx = a[0] - c[0], fy = a[1] - c[1];
+    const qa = dx * dx + dy * dy;
+    if (qa < 1e-12) continue;
+    const qb = 2 * (fx * dx + fy * dy), disc = qb * qb - 4 * qa * (fx * fx + fy * fy - r * r);
+    if (disc < 0) continue;
+    const t0 = Math.max(0, (-qb - Math.sqrt(disc)) / (2 * qa)), t1 = Math.min(1, (-qb + Math.sqrt(disc)) / (2 * qa));
+    if (t0 > t1) continue;
+    pts.push([a[0] + dx * t0, a[1] + dy * t0], [a[0] + dx * t1, a[1] + dy * t1]);
+  }
+  return pts;
+}
+function convexHull(points) {
+  const ps = [...points].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  if (ps.length < 3) return ps;
+  const half = (list) => {
+    const h = [];
+    for (const p of list) { while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); }
+    h.pop();
+    return h;
+  };
+  return [...half(ps), ...half(ps.reverse())];
+}
+const polyArea = (ring) => ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
 
 function polyBounds(poly) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -270,12 +327,24 @@ function bboxHit(b, p, q) {
   }
   return true;
 }
-const areaList = (ctx) => (ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
+const areaList = (ctx) => (ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((own, gi) => {
+  // An area's sight shape includes the joins where it touches another area at a corner. Joins only stop lines: a point
+  // in a join is not inside the area, so a line starting or ending there does not see in or out.
+  const pieces = [...own, ...(ctx.joins || []).filter((j) => j.groups.includes(gi)).map((j) => j.ring)];
   const bs = pieces.map(polyBounds);
-  return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
+  return { pieces, own: own.length, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
 }));
-/** Inside-runs of p→q across every piece of one terrain area. */
-const areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => (bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []));
+/** Inside-runs of p→q across one terrain area: `own` within its pieces, `all` adds the joins the line passes through. */
+function areaRuns(a, p, q) {
+  const all = [], own = [];
+  a.pieces.forEach((poly, i) => {
+    if (!bboxHit(a.bs[i], p, q)) return;
+    const rs = insideRuns(p, q, poly);
+    if (i < a.own) { own.push(...rs); all.push(...rs); }
+    else all.push(...rs.filter(([t0, t1]) => t0 > 1e-4 && t1 < 1 - 1e-4)); // a join stops only lines passing through it
+  });
+  return { all, own };
+}
 const solidList = (ctx) => (ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) })));
 const pieceList = (ctx) => (ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) })));
 /** Stretches [t0, t1] of p→q inside a piece's walls: inside its outline and outside all its open parts. */
@@ -332,9 +401,9 @@ export function sightBlocked(ctx, p, q) {
   for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) return "dense";
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
-    const runs = areaRuns(a, p, q);
+    const { all, own } = areaRuns(a, p, q);
     // Blocked only when the line passes through the area: starts outside all its pieces and ends outside all of them.
-    if (runs.length && !runs.some(([t0]) => t0 <= 1e-4) && !runs.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
+    if (all.length && !own.some(([t0]) => t0 <= 1e-4) && !own.some(([, t1]) => t1 >= 1 - 1e-4)) return "terrain";
   }
   return null;
 }
@@ -354,10 +423,11 @@ export function visibleIntervals(ctx, p, q) {
   }
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
-    const runs = areaRuns(a, p, q);
-    if (!runs.length || runs.some(([t0]) => t0 <= 1e-6)) continue; // never entered, or we start inside it
-    groups.push(runs);
-    for (const [t0, t1] of runs) { cuts.add(t0); cuts.add(t1); }
+    const { all, own } = areaRuns(a, p, q);
+    if (!all.length || own.some(([t0]) => t0 <= 1e-6)) continue; // never entered, or we start inside it
+    const entered = Math.min(...all.map(([t0]) => t0));
+    groups.push({ entered, own });
+    for (const [t0, t1] of all) { cuts.add(t0); cuts.add(t1); }
   }
   const ts = [...cuts].filter((t) => t <= solidStop).concat(solidStop).sort((x, y) => x - y), out = [];
   for (let i = 0; i < ts.length - 1; i++) {
@@ -365,7 +435,7 @@ export function visibleIntervals(ctx, p, q) {
     if (t1 - t0 < 1e-6) continue;
     const m = (t0 + t1) / 2;
     // A point is hidden by an area if the ray entered that area earlier and the point is not inside one of its pieces.
-    const hidden = groups.some((runs) => runs[0][0] < m && !runs.some(([a, b]) => a <= m && m <= b));
+    const hidden = groups.some((g) => g.entered < m && !g.own.some(([a, b]) => a <= m && m <= b));
     if (!hidden) { if (out.length && Math.abs(out[out.length - 1][1] - t0) < 1e-6) out[out.length - 1][1] = t1; else out.push([t0, t1]); }
   }
   return out;
@@ -562,7 +632,6 @@ export function canCrossDense(u) {
 }
 
 /** Does footprint poly stand on any part of a piece other than its floors? */
-const edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
 function onPiece(pc, poly) {
   const onFloor = (p) => pc.floors.some((f) => pointPoly(p, f) < EPS);
   // Footprint points inside the piece (not just touching its edge) and off its floors.

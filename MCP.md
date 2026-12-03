@@ -95,6 +95,8 @@ Sight lines run from any point of a model's base/hull outline to any point of th
 only if it passes through it (enters from outside and leaves again); lines into or out of an area are clear. Solid obstacles
 block any line touching them. A terrain area made of several pieces (a logical group / MultiPolygon) is one area: a line
 that starts or ends inside any piece is clear; one that starts and ends outside all pieces but crosses any piece is blocked.
+Where two areas touch at a corner (outlines within 0.05"), no line passes between them: a line through the touching point
+is blocked unless it starts or ends inside one of the two areas. Standing beside the corner does not count as inside.
 Visibility is per model: `find_targets` / `check_visibility` report how many attacking models
 can fire, how many can fire each weapon (visible + in range), and how many only see target models in cover.
 The app's Sight toggle shades the union of ray fans cast from points on the unit's outlines (`sightFans`).
