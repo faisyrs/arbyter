@@ -156,3 +156,49 @@ test("tidying 20 models of 200 raw points each takes under 250 ms", () => {
   assert.ok(ms < 250, `took ${ms.toFixed(0)} ms`);
   assert.ok(me.routes.every((r) => r.length >= 2 && r.length < 200));
 });
+const foeGame = () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const s = game([me, foe]); s.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(me); return { s, me };
+};
+test("a first drag seeds the route from the origin only, never the destination as a mid-route vertex", () => {
+  const { s, me } = foeGame(); me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]);
+  assert.deepEqual(xy(me.routes[0]), [[5, 10], [10, 13], [15, 10]]);
+  E.tidyRoutes(s, me, E.terrainContext([]));
+  assert.equal(me.moveCost, E.round2(2 * Math.hypot(5, 3)));
+});
+test("a first drag that ends short of its last drawn point still ends the route at the model", () => {
+  const { me } = foeGame(); me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0]]]);
+  assert.deepEqual(xy(me.routes[0]), [[5, 10], [10, 13], [15, 10]]);
+});
+test("a route cost is not logged once the unit has moved some other way", () => {
+  const { s, me } = foeGame(); me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
+  me.x = 5; E.recordMoves(s);
+  assert.equal(s.log.filter((e) => e.kind === "move").length, 0);
+  me.x = 15; me.y = 11; E.recordMoves(s);
+  assert.equal(s.log.findLast((e) => e.kind === "move").distance, E.round2(Math.hypot(10, 1)));
+});
+test("a correction visit keeps the move type override and ticked reminders", () => {
+  let s = visitGame(); const u = s.units[0];
+  u.x = 16; E.extendRoutes(u, [[[16, 10, 0]]]); E.tidyRoutes(s, u, E.terrainContext([])); u.moveKind = "advance"; u.moveTicks = ["Rule A"];
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;
+  assert.equal(s.units[0].moveKind, undefined);
+  s = E.apply(s, { type: "phase", return: true }).state;
+  assert.equal(s.units[0].moveKind, "advance");
+  assert.deepEqual(s.units[0].moveTicks, ["Rule A"]);
+});
+test("visiting back to a phase whose move was made restores its routes and cost", () => {
+  const { s: s0, me } = foeGame(); let s = s0; me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
+  const routes = structuredClone(me.routes), cost = me.moveCost;
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  assert.equal(s.units[0].routes, undefined, "the new phase starts fresh");
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  assert.deepEqual(s.units[0].routes, routes);
+  assert.equal(s.units[0].moveCost, cost);
+  s = E.apply(s, { type: "phase", return: true }).state;
+  assert.equal(s.units[0].routes, undefined, "back in the later phase, nothing is carried over");
+});

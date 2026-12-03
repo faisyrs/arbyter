@@ -2,6 +2,7 @@
 import { RULESET } from "../ruleset.js";
 import { catalog, findUnit, maxWounds } from "./datasheets.js";
 import { modelCenter, round2, unitDistance } from "./geometry.js";
+import { currentMoveCost } from "./routes.js";
 import { EPS, PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
 import { ARRIVAL, canonicalArrival, label } from "./vocabulary.js";
 
@@ -27,10 +28,13 @@ export function recordMoves(state) {
     const e = i >= 0 ? state.log[i] : null;
     const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
     const ms = (u.models || []).map((m) => modelCenter(u, m));
-    const distance = Number.isFinite(u.moveCost) ? round2(u.moveCost) : round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
+    const straight = round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
+    // The route's cost counts only while it is still about where the models are, and the unit is not back where it started.
+    const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
+    const distance = routed ? round2(cost) : straight, routes = routed ? u.routes.map((r) => r.map((p) => p.map(round2))) : null;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
-    if (e) { if (still) state.log.splice(i, 1); else Object.assign(e, { name: u.name, to, distance }); }
-    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance });
+    if (e) { if (still) state.log.splice(i, 1); else { Object.assign(e, { name: u.name, to, distance }); if (routes) e.routes = routes; else delete e.routes; } }
+    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance, ...(routes ? { routes } : {}) });
   }
 }
 

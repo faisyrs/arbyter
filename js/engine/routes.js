@@ -80,10 +80,24 @@ export function routesOf(u) {
   });
 }
 
-/** Append each model's raw drag points (an empty path leaves its route as it was), then end every route at the model's centre. */
+/** The model centres, rounded: what a stored move cost was computed for. */
+export const centresOf = (u) => (u.models || []).map((m) => { const c = modelCenter(u, m); return [round2(c.x), round2(c.y)]; });
+/** u.moveCost when it is still about where the models are now (it is stored with the centres it was computed for), else null. */
+export function currentMoveCost(u) {
+  if (!Number.isFinite(u.moveCost) || !Array.isArray(u.moveCostAt)) return null;
+  const now = centresOf(u);
+  return now.length === u.moveCostAt.length && now.every((p, i) => Math.abs(p[0] - u.moveCostAt[i][0]) < 0.011 && Math.abs(p[1] - u.moveCostAt[i][1]) < 0.011) ? u.moveCost : null;
+}
+
+/** Append each model's raw drag points (an empty path leaves its route as it was), then end every route at the model's
+    centre. With no stored route, a route starts at the origin alone: the straight [origin, now] is not drawn. */
 export function extendRoutes(u, paths) {
-  const routes = routesOf(u).map((r, i) => [...r, ...(paths?.[i] || [])]);
-  routes.forEach((r, i) => { r[r.length - 1] = pt(modelCenter(u, u.models[i]), u.angle ?? 0); });
+  const had = Array.isArray(u.routes) && u.routes.length === (u.models || []).length;
+  const routes = routesOf(u).map((r, i) => [...(had ? r : r.slice(0, 1)), ...(paths?.[i] || [])]);
+  routes.forEach((r, i) => {
+    const now = pt(modelCenter(u, u.models[i]), u.angle ?? 0), l = r[r.length - 1];
+    if (r.length > 1 && Math.hypot(l[0] - now[0], l[1] - now[1]) < MIN_STEP) r[r.length - 1] = now; else r.push(now);
+  });
   u.routes = routes;
 }
 
@@ -123,4 +137,5 @@ export function moveCost(state, u, ctx, lifted = new Set()) {
 export function tidyRoutes(state, u, ctx, lifted = new Set()) {
   u.routes = routesOf(u).map((r, i) => tidyPath(state, u, i, r, ctx, lifted));
   u.moveCost = moveCost(state, u, ctx, lifted).cost;
+  u.moveCostAt = centresOf(u);
 }
