@@ -20,8 +20,9 @@ export function placeShape(ring, { x = 0, y = 0, angle = 0, mirrored = false } =
 /**
  * The map's features with its placements applied. A placed piece or area replaces the traced row it was fitted to
  * (source_feature_id) and a piece adds one `piece_floor` or `piece_low` row per part, parented to the placed piece.
- * Area groups (one objective area of several joined areas) are rebuilt from their placed areas. Without placements,
- * or for a placement whose catalogue entry is missing or whose fit is poor, the traced rows stand.
+ * Area groups (one objective area of several joined areas) are rebuilt from their placed areas. A map with piece
+ * placements has only its placed pieces. Without placements, or for an area whose catalogue entry is missing or whose
+ * fit is poor, the traced rows stand.
  */
 export function placeTerrain(catalogue, placements, traced) {
   if (!placements?.length) return traced;
@@ -30,7 +31,10 @@ export function placeTerrain(catalogue, placements, traced) {
   if (!used.length) return traced;
   const replaced = new Set(used.map((p) => p.source_feature_id).filter(Boolean));
   const tracedBy = new Map(traced.map((f) => [f.feature_id, f]));
-  const out = traced.filter((f) => !replaced.has(f.feature_id));
+  // Every real piece is an instance of a catalogue piece: once a map has piece placements, traced pieces that weren't
+  // placed (tracing leftovers) are dropped.
+  const placesPieces = used.some((p) => byId.get(p.catalogue_id).kind === "piece");
+  const out = traced.filter((f) => !replaced.has(f.feature_id) && !(placesPieces && (f.feature_type === "dense" || f.feature_type === "light")));
   const groups = new Set();
   for (const p of used) {
     const c = byId.get(p.catalogue_id), src = tracedBy.get(p.source_feature_id);

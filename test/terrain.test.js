@@ -42,7 +42,7 @@ test("placeTerrain replaces a traced piece by its placed shape and adds its floo
   const floor = out.find((f) => f.feature_type === "piece_floor");
   assert.equal(floor.parent_feature_id, "p1");
   for (const p of floor.geometry.coordinates[0]) assert.ok(E.pointPoly(p, piece.geometry.coordinates[0]) < 1e-9 || E.insidePoly(p, piece.geometry.coordinates[0]));
-  assert.ok(out.find((f) => f.feature_id === "layer-2"), "unplaced pieces stay traced");
+  assert.equal(out.some((f) => f.feature_id === "layer-2"), false, "a placed map's pieces are its placed instances only: unplaced traced bits are dropped");
   assert.ok(out.find((f) => f.feature_id === "obj-1"), "other features stay");
 });
 
@@ -63,7 +63,7 @@ test("placeTerrain places a mirrored area and rebuilds its group from the placed
 
 test("placeTerrain ignores placements whose catalogue entry is missing", () => {
   const out = E.placeTerrain(catalogue, [{ placement_id: "p9", catalogue_id: "piece-gone", x: 1, y: 1, angle: 0, source_feature_id: "layer-1" }], traced);
-  assert.ok(out.find((f) => f.feature_id === "layer-1"));
+  assert.equal(out, traced);
 });
 
 test("placeTerrain ignores placements that fit their traced outline poorly (fit_error over 0.5)", () => {

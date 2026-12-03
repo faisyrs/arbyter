@@ -3098,7 +3098,8 @@ function placeTerrain(catalogue, placements, traced) {
   if (!used.length) return traced;
   const replaced = new Set(used.map((p) => p.source_feature_id).filter(Boolean));
   const tracedBy = new Map(traced.map((f) => [f.feature_id, f]));
-  const out = traced.filter((f) => !replaced.has(f.feature_id));
+  const placesPieces = used.some((p) => byId.get(p.catalogue_id).kind === "piece");
+  const out = traced.filter((f) => !replaced.has(f.feature_id) && !(placesPieces && (f.feature_type === "dense" || f.feature_type === "light")));
   const groups = /* @__PURE__ */ new Set();
   for (const p of used) {
     const c = byId.get(p.catalogue_id), src = tracedBy.get(p.source_feature_id);
