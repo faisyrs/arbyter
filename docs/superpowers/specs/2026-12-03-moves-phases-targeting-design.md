@@ -132,8 +132,11 @@ Going back is not undo. It is for fixing mistakes and for nudging the board to m
 - **A drag records the path** the finger or mouse actually takes, shown as a faint trail while dragging.
 - **On release, the path is tidied automatically.** A corner stays only where cutting it would make a leg illegal (crossing a wall or an enemy base the model can't cross). With nothing in the way, a plain drag becomes one straight leg, as today.
 - **Tidying uses only points on the drawn path,** so a wide route around a wall costs what was drawn.
+- **Tidying is a forward greedy over the drawn points:** from the last kept point it extends the leg while the next leg stays legal, and keeps the previous point as a corner when it stops. Drawn points closer than 0.25″ to the last kept one are dropped first. A corner stays only if removing it adds a problem, and each wall and each enemy unit counts as its own problem, so a corner is not dropped for trading one wall for another. *(builder's call)*
+- **The drag still stops at the straight-line allowance.** A route that costs more than the allowance is a warning in the readout, not a stop. *(builder's call)*
 - **Each model's route** is drawn faintly from where it started the move: legs in the unit's colour, and corners as small dots.
 - **One move per unit per phase:** dragging a unit again in the same phase extends its route, and the whole route is tidied again. Drawing back along the path therefore removes corners. The same allowance applies. Selecting other units in between changes nothing. A fresh allowance needs "Move…" (a new move) or the next turn. *(builder's call, from the anti-goal: a plain drag never needs an extra step)*
+- **Routes are kept per model.** Dragging again in the phase, or an AI move of the same unit, extends each model's route. Going back a phase shows the earlier route for display only; a correction made there is measured on its own, from where the visit began. *(builder's call)*
 - **Model mode** does the same for a single model's route.
 - **Turning mid-drag** (Part 2) swings models along an arc, and their routes include it. A model's cost is still the straight line from its start whenever that line is legal.
 
@@ -153,6 +156,7 @@ For each model, the cost is the straight line from its start if that line is leg
 | Cost over the allowance | all moves |
 
 - **Pass-through test:** each model's base is swept along each of its legs, and the swept shape is tested against enemy bases and terrain walls. The engine owns this sweep.
+- **Sweep detail:** the base is inset by 0.05″ on every side before it is swept, so touching is not passing through. A leg whose ends differ in angle is tested in steps of at most 5°, so a hull's corners swinging out during a turn are caught. *(builder's call)*
 - **How a problem shows:** the offending leg turns red, the end spot gets a red ring, and a line in the readout says why.
 - **Fall Back:** it may end outside 2″ only. Passing through enemies is still a problem unless a rule allows it.
 
@@ -176,15 +180,20 @@ The move type comes from the game state:
 - **Fight phase:** Pile In or Consolidate.
 - **Started from "Move…":** the type chosen there.
 
-The chip in the readout shows the type, and tapping it changes it.
+The chip in the readout shows the type, and tapping it changes it. The chosen type is kept for the rest of the move and cleared when the move is reset or the next one starts. *(builder's call)*
+
+### Back to start
+
+The hold menu has "Back to start", and Backspace does the same: it returns the unit (or, in Model mode, the hovered model) to where its current move began, so a charge can be redone, and the move drops from the log. *(builder's call)*
 
 ### Exceptions from rules
 
 These work like the attack card:
 
 - **Rules the board can check** are applied and named in the readout. For example, a unit whose rules let it move through enemy models when charging has the pass-through check lifted for Charge moves, and the readout says which rule did it.
-- **Rules it can't check** appear as reminders with a tick box.
+- **Rules it can't check** appear as reminders with a tick box. Ticking one applies its lift for that move; ticks are cleared when the move is reset or the next one starts. *(builder's call)*
 - **Source:** rules are matched by tags on the content's rule text, through the engine's tagger. The tags say which check a rule lifts and for which move types. There are no special cases in code.
+- **The tag group is `lifts`,** a list of strings `"<check>"` or `"<check>:<move type>"`. The checks that can be lifted are `pass_models`, `cross_dense`, `cross_solid` and `end_engaged`. Content may state lifts explicitly, as a fourth element of an ability row or a `lifts` field on a rule; explicit tags are merged with those derived from the text. *(builder's call)*
 - **Part 3 includes the content work:** the tag scheme in arbyter, plus tags in the private gdb-data repo for every rule in the two current armies that changes these checks. Keyword rules (FLY, and the `CROSS_DENSE` and `CROSS_SOLID` lists) stay keyword rules. *(builder's call)*
 
 ### The AI opponent

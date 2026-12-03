@@ -33,6 +33,7 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
   - `datasheets.js`: datasheet look-ups and matching, army-list import.
   - `log.js`: the action log, entry text, the events feed, compact summaries.
   - `rules.js`: rule look-up and tags, stratagems, rules that change an attack.
+  - `routes.js`: routed moves: the swept leg test, route tidying, cost, move type, the move check and rule lifts.
   - `attack.js`: weapon keywords and the attack steps from dice.
   - `scoring.js`: scoring and secondaries. `agent.js`: guidance for AI players.
   - `actions.js`: `apply`/`applyAll`, the action vocabulary and the journal. Change a game only through an action
