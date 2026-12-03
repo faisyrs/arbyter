@@ -1573,7 +1573,22 @@ function terrainContext(features = [], obstacles = []) {
       return !seen.has(k) && seen.add(k);
     });
   };
-  return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low };
+  const byId = /* @__PURE__ */ new Map(), pieces = [], seenPiece = /* @__PURE__ */ new Set();
+  for (const f of features) {
+    if (f.feature_type !== "dense" && f.feature_type !== "light") continue;
+    const open = byId.get(f.feature_id) || [];
+    if (f.feature_id != null) byId.set(f.feature_id, open);
+    for (const r of rings(f.geometry)) {
+      const k = JSON.stringify(r);
+      if (!seenPiece.has(k)) {
+        seenPiece.add(k);
+        pieces.push({ poly: r, type: f.feature_type, open });
+      }
+    }
+  }
+  for (const f of features) if ((f.feature_type === "piece_floor" || f.feature_type === "piece_low") && byId.has(f.parent_feature_id))
+    byId.get(f.parent_feature_id).push(...rings(f.geometry));
+  return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low, pieces };
 }
 function polyBounds(poly) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -1585,13 +1600,53 @@ function polyBounds(poly) {
   }
   return { x0, y0, x1, y1 };
 }
-var bboxHit = (b, p, q) => !(Math.max(p[0], q[0]) < b.x0 || Math.min(p[0], q[0]) > b.x1 || Math.max(p[1], q[1]) < b.y0 || Math.min(p[1], q[1]) > b.y1);
+var boxOverlap = (b, p, q) => !(Math.max(p[0], q[0]) < b.x0 || Math.min(p[0], q[0]) > b.x1 || Math.max(p[1], q[1]) < b.y0 || Math.min(p[1], q[1]) > b.y1);
+function bboxHit(b, p, q) {
+  if (!boxOverlap(b, p, q)) return false;
+  const dx = q[0] - p[0], dy = q[1] - p[1], e = 1e-9;
+  let t0 = 0, t1 = 1;
+  for (const [pp, qq] of [[-dx, p[0] - b.x0 + e], [dx, b.x1 - p[0] + e], [-dy, p[1] - b.y0 + e], [dy, b.y1 - p[1] + e]]) {
+    if (pp === 0) {
+      if (qq < 0) return false;
+      continue;
+    }
+    const r = qq / pp;
+    if (pp < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+  }
+  return true;
+}
 var areaList = (ctx) => ctx._areas ??= (ctx.areas || ctx.ruins.map((r) => [r])).map((pieces) => {
   const bs = pieces.map(polyBounds);
   return { pieces, bs, b: { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) } };
 });
 var areaRuns = (a, p, q) => a.pieces.flatMap((poly, i) => bboxHit(a.bs[i], p, q) ? insideRuns(p, q, poly) : []);
 var solidList = (ctx) => ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) }));
+var pieceList = (ctx) => ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) }));
+function wallRuns(pc, p, q) {
+  let runs = insideRuns(p, q, pc.poly);
+  for (const ring of pc.open) {
+    if (!runs.length) break;
+    const cut = insideRuns(p, q, ring), next = [];
+    for (let [a, b] of runs) {
+      for (const [c, d] of cut) {
+        if (d <= a || c >= b) continue;
+        if (c > a) next.push([a, c]);
+        a = Math.max(a, d);
+        if (a >= b) break;
+      }
+      if (a < b) next.push([a, b]);
+    }
+    runs = next;
+  }
+  const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  return runs.filter(([a, b]) => (b - a) * len > 0.01);
+}
 function crossings(p, q, poly) {
   const ts = [], dx = q[0] - p[0], dy = q[1] - p[1];
   for (let i = 0; i < poly.length; i++) {
@@ -1618,6 +1673,7 @@ function insideRuns(p, q, poly) {
 }
 function sightBlocked(ctx, p, q) {
   for (const s of solidList(ctx)) if (bboxHit(s.b, p, q) && segmentPolyIntersects(p, q, s.poly)) return "solid";
+  for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) return "dense";
   for (const a of areaList(ctx)) {
     if (!bboxHit(a.b, p, q)) continue;
     const runs = areaRuns(a, p, q);
@@ -1645,6 +1701,16 @@ function modelSight(ctx, a, b) {
   }
   return { visible: false, line: null, blockers: [...blockers] };
 }
+function modelObscured(ctx, a, b) {
+  const all = pieceList(ctx);
+  if (!all.length) return false;
+  const bp = outlinePoints(b, 0.6);
+  for (const p of outlinePoints(a, 0.6)) {
+    const others = all.filter((pc) => !insidePoly(p, pc.poly));
+    if (bp.every((q) => !others.some((pc) => bboxHit(pc.b, p, q) && segmentPolyIntersects(p, q, pc.poly)))) return false;
+  }
+  return true;
+}
 var modelInCover = (ctx, poly) => [...ctx.light, ...ctx.ruins].some((r) => polyDistance(poly, r) < EPS);
 function unitVisibility(ctx, attacker, target, opts = {}) {
   const pa = modelPolygons(attacker), pt = modelPolygons(target);
@@ -1666,7 +1732,7 @@ function unitVisibility(ctx, attacker, target, opts = {}) {
         seenBy[j2]++;
       }
     });
-    const clearShot = sees.some((j2) => !tCover[j2]);
+    const clearShot = sees.some((j2) => !tCover[j2] && !modelObscured(ctx, poly, pt[j2]));
     return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near), cover: sees.length > 0 && !clearShot };
   });
   const seeing = models.filter((m) => m.sees > 0);
@@ -1703,7 +1769,7 @@ function unitVisibility(ctx, attacker, target, opts = {}) {
     targetObscuredByDense: pt.length > 0 && pt.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
     weapons,
     models,
-    note: "2D: sight runs base-to-base; terrain areas block lines passing through them. Cover is per firing model (all models it sees are in cover)."
+    note: "2D: sight runs base-to-base; terrain areas block lines passing through them and dense pieces' walls block lines crossing them (floors and low sections don't). Cover is per firing model (all models it sees are in cover): a target model is in cover if it touches a terrain area (INFANTRY/SWARM) or is obscured (no point on the firing model sees all of it past every terrain piece)."
   };
 }
 function coherency(state2, u) {

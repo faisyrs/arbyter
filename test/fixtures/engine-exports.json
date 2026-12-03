@@ -117,6 +117,7 @@
  "modelFootprint",
  "modelInCover",
  "modelLabel",
+ "modelObscured",
  "modelPolygon",
  "modelPolygons",
  "modelProfile",

@@ -1201,3 +1201,43 @@ test("coherency (11th edition): every model within 2″ of another model of its 
   assert.match(c.issues.join(" | "), /More than 2″ from the rest of its unit: /);
   assert.doesNotMatch(c.issues.join(" | "), /neighbour/);
 });
+
+/* ---------- terrain pieces: sight and cover ---------- */
+const sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+const poly = (id, type, ring, extra = {}) => ({ feature_id: id, feature_type: type, geometry: { type: "Polygon", coordinates: [ring] }, ...extra });
+const denseWithFloor = [poly("p", "dense", sq(10, 10, 14, 14)), poly("p/floor-0", "piece_floor", sq(10, 10, 14, 12), { parent_feature_id: "p" })];
+
+test("terrainContext lists pieces with their open parts", () => {
+  const ctx = E.terrainContext([...denseWithFloor, poly("l", "light", sq(20, 20, 22, 22))]);
+  assert.equal(ctx.pieces.length, 2);
+  assert.equal(ctx.pieces.find((p) => p.type === "dense").open.length, 1);
+  assert.equal(ctx.pieces.find((p) => p.type === "light").open.length, 0);
+});
+
+test("a dense piece's walls block sight; its floor and light pieces do not", () => {
+  const ctx = E.terrainContext([...denseWithFloor, poly("l", "light", sq(20, 20, 22, 22))]);
+  assert.equal(E.sightBlocked(ctx, [5, 13], [20, 13]), "dense");
+  assert.equal(E.sightBlocked(ctx, [5, 11], [20, 11]), null);
+  assert.equal(E.sightBlocked(ctx, [15, 21], [25, 21]), null);
+  assert.equal(E.sightBlocked(ctx, [12, 11], [20, 20]), "dense", "a model on a floor is still walled in");
+  const iv = E.visibleIntervals(ctx, [5, 13], [20, 13]);
+  assert.ok(iv.length === 1 && Math.abs(iv[0][1] - 5 / 15) < 1e-6, JSON.stringify(iv));
+});
+
+test("obscured: in cover unless one attacker point sees the whole target model clear", () => {
+  const ctx = E.terrainContext([poly("l", "light", sq(10, 10, 14, 14))]);
+  const target = sq(19.5, 11.5, 20.5, 12.5).slice(0, 4);
+  assert.equal(E.modelObscured(ctx, sq(4.5, 11.5, 5.5, 12.5).slice(0, 4), target), true);
+  assert.equal(E.modelObscured(ctx, sq(4, 2, 6, 12).slice(0, 4), target), false, "seen clear over the piece from the attacker's far edge");
+  assert.equal(E.modelObscured(E.terrainContext([]), sq(4.5, 11.5, 5.5, 12.5).slice(0, 4), target), false);
+  assert.equal(E.modelObscured(ctx, sq(11, 11, 12, 12).slice(0, 4), sq(19.5, 11.5, 20.5, 12.5).slice(0, 4)), false, "the attacker's own piece does not obscure");
+});
+
+test("a target obscured by a piece has cover whatever its keywords; seen clear it has none", () => {
+  const a = inf(1, "p1", 5, 12, 1), tank = inf(2, "p2", 20, 12, 1, { vehicle: true });
+  assert.equal(E.unitVisibility(E.terrainContext([poly("l", "light", sq(10, 10, 14, 14))]), a, tank).targetInCover, true);
+  assert.equal(E.unitVisibility(E.terrainContext([poly("l", "light", sq(10, 30, 14, 34))]), a, tank).targetInCover, false);
+  const v = E.unitVisibility(E.terrainContext(denseWithFloor), inf(3, "p1", 5, 11, 1), inf(4, "p2", 20, 11, 1, { vehicle: true }));
+  assert.equal(v.visible, true, "seen through the floor");
+  assert.equal(v.targetInCover, true, "the floor obscures");
+});
