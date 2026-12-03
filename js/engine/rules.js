@@ -393,11 +393,14 @@ const LIFT_CHECKS = [
   ["cross_solid", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
 ];
 const LIFT_TYPES = [["charge", /charge move/i], ["fall_back", /fall(?:s|ing)? back/i], ["advance", /advance/i], ["move", /normal move/i], ["pile_in", /pile[- ]?in/i], ["consolidate", /consolidat/i]];
+const NEGATED = /\b(?:cannot|can['\u2019]t|can not|may not|must not|(?:is|are) not able to)\s+(?:ever\s+)?$/i;
+/** Does the sentence say a unit can move that way, and not that it cannot? */
+const liftMatch = (sentence, re) => { const m = re.exec(sentence); return !!m && !NEGATED.test(sentence.slice(0, m.index)); };
 function liftsFromText(txt) {
   const out = [];
   for (const sentence of String(txt).split(/(?<=[.;!?])\s+/)) {
     const types = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
-    for (const [check, re] of LIFT_CHECKS) if (re.test(sentence)) for (const t of types.length ? types : [null]) out.push(t ? check + ":" + t : check);
+    for (const [check, re] of LIFT_CHECKS) if (liftMatch(sentence, re)) for (const t of types.length ? types : [null]) out.push(t ? check + ":" + t : check);
   }
   return out;
 }

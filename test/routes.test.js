@@ -274,3 +274,19 @@ test("an ability row's explicit lifts are merged", () => {
   const rs = E.rulesForUnit({ rules: { core: [] }, abilities: { x: [["A", "unit", "Does a thing.", { lifts: ["cross_dense"] }]] } }, [sheet]);
   assert.ok(rs.find((r) => r.name === "A").lifts.includes("cross_dense"));
 });
+
+test("a rule that forbids moving through models or terrain gives no lift", () => {
+  for (const t of ["This unit cannot move through enemy models.", "It can't move through terrain.", "This unit may not move through walls.", "It must not move through models.", "This unit is not able to move through enemy models.", "A unit can not move through ruins."])
+    assert.deepEqual(E.tagRule({ name: "N", summary: t }).lifts, [], t);
+  assert.deepEqual(E.tagRule({ name: "P", summary: "This unit can move through enemy models." }).lifts, ["pass_models"]);
+});
+test("a unit ending within 2 inches of an enemy is flagged for move, advance and fall back, not charge, and a rule can lift it", () => {
+  const u = inf(1, "p1", 10, 10, 1, { baseSize: 25.4, move: 30 }), foe = inf(2, "p2", 10, 11, 1, { baseSize: 25.4 });
+  const s = game([u, foe]), ctx = E.terrainContext([]);
+  E.resetOrigin(u);
+  const has = (kind, rules) => { u.moveKind = kind; return E.moveCheck(s, u, ctx, { rules }).issues.some((i) => i.check === "end_engaged"); };
+  for (const k of ["move", "advance", "fall_back"]) assert.equal(has(k), true, k);
+  assert.equal(has("charge"), false);
+  const lift = E.tagRule({ name: "Stay", summary: "Explicit.", lifts: ["end_engaged"] });
+  assert.equal(has("advance", [lift]), false);
+});
