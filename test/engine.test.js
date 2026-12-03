@@ -1337,3 +1337,29 @@ test("engagedUnits stays quick with many units out of range (it runs on every fr
   for (let k = 0; k < 10; k++) E.engagedUnits(s, s.units[0]);
   assert.ok((performance.now() - t) / 10 < 20, "ms per call: " + ((performance.now() - t) / 10).toFixed(1));
 });
+
+test("canDragUnit: drags follow the phase", () => {
+  const s = game([inf(1, "p1", 10, 10), inf(2, "p2", 30, 30)]);
+  const [u1, u2] = s.units;
+  assert.equal(E.canDragUnit(s, u1), true);
+  assert.equal(E.canDragUnit(s, u2), true);
+  s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  assert.equal(E.canDragUnit(s, u1), true);
+  assert.equal(E.canDragUnit(s, u2), false);
+  for (const phase of ["shooting", "command"]) {
+    s.turn.phase = phase;
+    assert.equal(E.canDragUnit(s, u1), false, phase);
+    assert.equal(E.canDragUnit(s, u2), false, phase);
+  }
+  s.turn.phase = "charge";
+  assert.equal(E.canDragUnit(s, u1), false);
+  E.addEffect(s, u1, { label: "Charged", expires: "end_of_turn" });
+  assert.equal(E.canDragUnit(s, u1), true);
+  assert.equal(E.canDragUnit(s, u2), false);
+  s.turn.phase = "fight";
+  assert.equal(E.canDragUnit(s, u1), true);
+  assert.equal(E.canDragUnit(s, u2), true);
+  s.turn.phase = "shooting";
+  u2.extraMove = true;
+  assert.equal(E.canDragUnit(s, u2), true);
+});

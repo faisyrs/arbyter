@@ -55,6 +55,7 @@
  "canAppend",
  "canCrossDense",
  "canCrossSolid",
+ "canDragUnit",
  "canSendBack",
  "canonicalArrival",
  "canonicalTag",

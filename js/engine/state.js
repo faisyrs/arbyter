@@ -270,6 +270,21 @@ export function setPhase(state, { round, active, phase }) {
   return state.turn;
 }
 
+/** Whether a drag on the board may move this unit now. Before the battle anything goes; a move started with
+    "Move…" (extraMove) drags in any phase; otherwise Movement drags the active side, Charge the units that
+    declared a charge, Fight either side, and Command and Shooting nothing. */
+export function canDragUnit(state, unit) {
+  const t = state?.turn;
+  if (!t?.started) return true;
+  if (unit?.extraMove) return true;
+  switch (t.phase) {
+    case "movement": return unit.side === t.active;
+    case "charge": return hasEffect(unit, "Charged");
+    case "fight": return true;
+    default: return false;
+  }
+}
+
 /** Contextual reminders for the current phase (used by UI and MCP). */
 export function phasePrompts(state) {
   const t = state.turn, p = [];
