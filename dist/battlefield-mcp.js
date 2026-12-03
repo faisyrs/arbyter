@@ -1096,6 +1096,7 @@ var OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
 var PILE_IN = RULESET.pileIn;
 var EPS = 5e-3;
 var CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
+var CROSS_DENSE = ["INFANTRY", "BEAST", "BEASTS", "SWARM", "MOBILE"];
 var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 var other = (side) => side === "p1" ? "p2" : "p1";
 var isOnTable = (u) => (u.locationState ?? "deployed") === "deployed";
@@ -1576,18 +1577,22 @@ function terrainContext(features = [], obstacles = []) {
   const byId = /* @__PURE__ */ new Map(), pieces = [], seenPiece = /* @__PURE__ */ new Set();
   for (const f of features) {
     if (f.feature_type !== "dense" && f.feature_type !== "light") continue;
-    const open = byId.get(f.feature_id) || [];
-    if (f.feature_id != null) byId.set(f.feature_id, open);
+    const parts = byId.get(f.feature_id) || { open: [], floors: [] };
+    if (f.feature_id != null) byId.set(f.feature_id, parts);
     for (const r of rings(f.geometry)) {
       const k = JSON.stringify(r);
       if (!seenPiece.has(k)) {
         seenPiece.add(k);
-        pieces.push({ poly: r, type: f.feature_type, open });
+        pieces.push({ poly: r, type: f.feature_type, open: parts.open, floors: parts.floors });
       }
     }
   }
-  for (const f of features) if ((f.feature_type === "piece_floor" || f.feature_type === "piece_low") && byId.has(f.parent_feature_id))
-    byId.get(f.parent_feature_id).push(...rings(f.geometry));
+  for (const f of features) {
+    const parts = (f.feature_type === "piece_floor" || f.feature_type === "piece_low") && byId.get(f.parent_feature_id);
+    if (!parts) continue;
+    parts.open.push(...rings(f.geometry));
+    if (f.feature_type === "piece_floor") parts.floors.push(...rings(f.geometry));
+  }
   return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low, pieces };
 }
 function polyBounds(poly) {
@@ -1806,6 +1811,18 @@ function coherencyAll(state2, side) {
   }
   return out;
 }
+function canCrossDense(u) {
+  const k = unitKeywords(u);
+  if (k.some((x) => CROSS_DENSE.includes(x))) return true;
+  if (!k.length) return !u.vehicle;
+  return false;
+}
+var edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
+function onPiece(pc, poly) {
+  const onFloor = (p) => pc.floors.some((f) => pointPoly(p, f) < EPS);
+  if (outlinePoints(poly, 0.2).some((p) => insidePoly(p, pc.poly) && edgeDist(p, pc.poly) > EPS && !onFloor(p))) return true;
+  return outlinePoints(pc.poly, 0.2).some((p) => insidePoly(p, poly) && edgeDist(p, poly) > EPS && !onFloor(p));
+}
 function canCrossSolid(u) {
   const k = unitKeywords(u);
   if (k.some((x) => CROSS_SOLID.includes(x))) return true;
@@ -1824,6 +1841,24 @@ function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
     for (const s of ctx.low) if (polyDistance(poly, s) < EPS) {
       issues.push("Model would end on low terrain");
       break;
+    }
+    const b = polyBounds(poly);
+    for (const pc of pieceList(ctx)) {
+      if (pc.b.x1 < b.x0 || pc.b.x0 > b.x1 || pc.b.y1 < b.y0 || pc.b.y0 > b.y1) continue;
+      if (onPiece(pc, poly)) {
+        issues.push("Model would end on a terrain piece");
+        break;
+      }
+    }
+  }
+  if (!canCrossDense(u)) {
+    const from = (u.models || []).map((m) => modelCenter(u, m)), to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
+    outer: for (let i = 0; i < from.length; i++) {
+      const p = [from[i].x, from[i].y], q = [to[i].x, to[i].y];
+      for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) {
+        issues.push("Path crosses a dense terrain piece");
+        break outer;
+      }
     }
   }
   if (!canCrossSolid(u)) {

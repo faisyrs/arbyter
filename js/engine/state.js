@@ -43,6 +43,8 @@ export const PILE_IN = RULESET.pileIn;
 export const EPS = 0.005;
 // Keywords that may move through solid terrain geometry.
 export const CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
+/** Keywords that move through a dense terrain piece's walls (11th core rules). */
+export const CROSS_DENSE = ["INFANTRY", "BEAST", "BEASTS", "SWARM", "MOBILE"];
 
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const other = (side) => (side === "p1" ? "p2" : "p1");

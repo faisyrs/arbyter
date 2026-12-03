@@ -1241,3 +1241,28 @@ test("a target obscured by a piece has cover whatever its keywords; seen clear i
   assert.equal(v.visible, true, "seen through the floor");
   assert.equal(v.targetInCover, true, "the floor obscures");
 });
+
+/* ---------- terrain pieces: movement ---------- */
+const lowAndFloor = [poly("p", "dense", sq(10, 10, 14, 14)), poly("p/floor-0", "piece_floor", sq(10, 10, 14, 12), { parent_feature_id: "p" }),
+  poly("p/low-0", "piece_low", sq(10, 13, 14, 14), { parent_feature_id: "p" }), poly("l", "light", sq(20, 20, 22, 22))];
+
+test("models that can't cross dense walls get a warning crossing one, not crossing its floor or low section", () => {
+  const ctx = E.terrainContext(lowAndFloor);
+  const tank = inf(1, "p1", 5, 12.5, 1, { vehicle: true, keywords: ["VEHICLE"] });
+  assert.ok(E.terrainMoveIssues(ctx, tank, 20, 12.5).includes("Path crosses a dense terrain piece"));
+  assert.equal(E.terrainMoveIssues(ctx, { ...tank, y: 11 }, 20, 11).includes("Path crosses a dense terrain piece"), false, "across the floor");
+  assert.equal(E.terrainMoveIssues(ctx, { ...tank, y: 13.5 }, 20, 13.5).includes("Path crosses a dense terrain piece"), false, "across the low section");
+  const boy = inf(2, "p1", 5, 12.5, 1, { keywords: ["INFANTRY"] });
+  assert.deepEqual(E.terrainMoveIssues(ctx, boy, 20, 12.5), []);
+});
+
+test("no model ends a move on a terrain piece except on a floor", () => {
+  const ctx = E.terrainContext(lowAndFloor);
+  const boy = inf(2, "p1", 5, 11, 1, { keywords: ["INFANTRY"] });
+  assert.deepEqual(E.terrainMoveIssues(ctx, boy, 12, 11), [], "wholly on the floor");
+  assert.ok(E.terrainMoveIssues(ctx, boy, 12, 12.6).includes("Model would end on a terrain piece"), "on the wall");
+  assert.ok(E.terrainMoveIssues(ctx, boy, 12, 11.8).includes("Model would end on a terrain piece"), "partly on the wall");
+  assert.ok(E.terrainMoveIssues(ctx, boy, 12, 13.5).includes("Model would end on a terrain piece"), "on the low section");
+  assert.ok(E.terrainMoveIssues(ctx, boy, 21, 21).includes("Model would end on a terrain piece"), "on a light piece");
+  assert.deepEqual(E.terrainMoveIssues(ctx, boy, 30, 30), []);
+});

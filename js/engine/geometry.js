@@ -1,7 +1,7 @@
 // Engine module: geometry. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
 import { attachedGroup, modelCarries, modelView, rootOf } from "./datasheets.js";
-import { CROSS_SOLID, ENGAGEMENT_RANGE, EPS, clamp, isOnTable, unitKeywords } from "./state.js";
+import { CROSS_DENSE, CROSS_SOLID, ENGAGEMENT_RANGE, EPS, clamp, isOnTable, unitKeywords } from "./state.js";
 
 /* ---------- geometry ---------- */
 
@@ -229,15 +229,19 @@ export function terrainContext(features = [], obstacles = []) {
   const byId = new Map(), pieces = [], seenPiece = new Set();
   for (const f of features) {
     if (f.feature_type !== "dense" && f.feature_type !== "light") continue;
-    const open = byId.get(f.feature_id) || [];
-    if (f.feature_id != null) byId.set(f.feature_id, open);
+    const parts = byId.get(f.feature_id) || { open: [], floors: [] };
+    if (f.feature_id != null) byId.set(f.feature_id, parts);
     for (const r of rings(f.geometry)) {
       const k = JSON.stringify(r);
-      if (!seenPiece.has(k)) { seenPiece.add(k); pieces.push({ poly: r, type: f.feature_type, open }); }
+      if (!seenPiece.has(k)) { seenPiece.add(k); pieces.push({ poly: r, type: f.feature_type, open: parts.open, floors: parts.floors }); }
     }
   }
-  for (const f of features) if ((f.feature_type === "piece_floor" || f.feature_type === "piece_low") && byId.has(f.parent_feature_id))
-    byId.get(f.parent_feature_id).push(...rings(f.geometry));
+  for (const f of features) {
+    const parts = (f.feature_type === "piece_floor" || f.feature_type === "piece_low") && byId.get(f.parent_feature_id);
+    if (!parts) continue;
+    parts.open.push(...rings(f.geometry));
+    if (f.feature_type === "piece_floor") parts.floors.push(...rings(f.geometry));
+  }
   return { ruins: uniq(ruins), areas, dense: uniq(dense), light: uniq(light), solid, low, pieces };
 }
 
@@ -547,6 +551,25 @@ export function coherencyAll(state, side) {
 
 /* ---------- terrain movement validation ---------- */
 
+/** Can the unit move through a dense piece's walls (11th: INFANTRY, BEASTS, SWARM and MOBILE)? */
+export function canCrossDense(u) {
+  const k = unitKeywords(u);
+  if (k.some((x) => CROSS_DENSE.includes(x))) return true;
+  // Without datasheet keywords, assume non-vehicles are infantry-like.
+  if (!k.length) return !u.vehicle;
+  return false;
+}
+
+/** Does footprint poly stand on any part of a piece other than its floors? */
+const edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
+function onPiece(pc, poly) {
+  const onFloor = (p) => pc.floors.some((f) => pointPoly(p, f) < EPS);
+  // Footprint points inside the piece (not just touching its edge) and off its floors.
+  if (outlinePoints(poly, 0.2).some((p) => insidePoly(p, pc.poly) && edgeDist(p, pc.poly) > EPS && !onFloor(p))) return true;
+  // A piece (or a stretch of wall) smaller than the footprint: its own outline points inside the footprint.
+  return outlinePoints(pc.poly, 0.2).some((p) => insidePoly(p, poly) && edgeDist(p, poly) > EPS && !onFloor(p));
+}
+
 export function canCrossSolid(u) {
   const k = unitKeywords(u);
   if (k.some((x) => CROSS_SOLID.includes(x))) return true;
@@ -563,6 +586,18 @@ export function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
   for (const poly of after) {
     for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) { issues.push("Model would end on solid terrain"); break; }
     for (const s of ctx.low) if (polyDistance(poly, s) < EPS) { issues.push("Model would end on low terrain"); break; }
+    const b = polyBounds(poly);
+    for (const pc of pieceList(ctx)) {
+      if (pc.b.x1 < b.x0 || pc.b.x0 > b.x1 || pc.b.y1 < b.y0 || pc.b.y0 > b.y1) continue;
+      if (onPiece(pc, poly)) { issues.push("Model would end on a terrain piece"); break; }
+    }
+  }
+  if (!canCrossDense(u)) {
+    const from = (u.models || []).map((m) => modelCenter(u, m)), to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
+    outer: for (let i = 0; i < from.length; i++) {
+      const p = [from[i].x, from[i].y], q = [to[i].x, to[i].y];
+      for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) { issues.push("Path crosses a dense terrain piece"); break outer; }
+    }
   }
   if (!canCrossSolid(u)) {
     const from = (u.models || []).map((m) => modelCenter(u, m));
