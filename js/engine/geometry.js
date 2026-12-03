@@ -290,7 +290,7 @@ function boundaryNear(ring, c, r) {
   }
   return pts;
 }
-function convexHull(points) {
+export function convexHull(points) {
   const ps = [...points].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   if (ps.length < 3) return ps;
   const half = (list) => {
@@ -316,7 +316,7 @@ const center = (poly) => { const b = polyBounds(poly); return [(b.x0 + b.x1) / 2
 
 const boxOverlap = (b, p, q) => !(Math.max(p[0], q[0]) < b.x0 || Math.min(p[0], q[0]) > b.x1 || Math.max(p[1], q[1]) < b.y0 || Math.min(p[1], q[1]) > b.y1);
 /** Does segment p→q meet box b (Liang–Barsky clip)? An exact pre-filter before polygon tests. */
-function bboxHit(b, p, q) {
+export function bboxHit(b, p, q) {
   if (!boxOverlap(b, p, q)) return false;
   const dx = q[0] - p[0], dy = q[1] - p[1], e = 1e-9;
   let t0 = 0, t1 = 1;
@@ -349,9 +349,9 @@ function joinCrossings(ctx, p, q) {
   return out;
 }
 const solidList = (ctx) => (ctx._solids ??= ctx.solid.map((poly) => ({ poly, b: polyBounds(poly) })));
-const pieceList = (ctx) => (ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) })));
+export const pieceList = (ctx) => (ctx._pieces ??= (ctx.pieces || []).map((pc) => ({ ...pc, b: polyBounds(pc.poly) })));
 /** Stretches [t0, t1] of p→q inside a piece's walls: inside its outline and outside all its open parts. */
-function wallRuns(pc, p, q) {
+export function wallRuns(pc, p, q) {
   let runs = insideRuns(p, q, pc.poly);
   for (const ring of pc.open) {
     if (!runs.length) break;
