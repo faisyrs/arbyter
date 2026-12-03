@@ -82,7 +82,7 @@ document.head.append(el("style", {}, `
 #hudLayers{position:absolute;left:8px;top:72px;z-index:3;background:#14242de0;font:600 12px system-ui;padding:5px 8px;border-radius:6px;border:1px solid #5d7786;color:#eef5f8}
 #phaseBar{flex:0 0 auto;display:flex;gap:4px;align-items:center;padding:4px 6px;background:#16242e;border-top:1px solid #344956;overflow-x:auto;z-index:6}
 #phaseBar button{flex:0 0 auto;padding:7px 9px;font-size:12.5px;white-space:nowrap}
-#phaseBar .nav{margin-left:auto;display:flex;gap:4px;position:sticky;right:0;background:#16242e;box-shadow:-8px 0 10px #16242e}#phaseBar .next{background:#226c89;font-weight:700}#phaseBar .prev{padding:0 9px}
+#phaseBar .visitTag{align-self:center;padding:3px 8px;border-radius:10px;border:1px solid #ffe080;color:#ffe080;font-size:12px;font-weight:700;white-space:nowrap}#phaseBar .nav{margin-left:auto;display:flex;gap:4px;position:sticky;right:0;background:#16242e;box-shadow:-8px 0 10px #16242e}#phaseBar .next{background:#226c89;font-weight:700}#phaseBar .prev{padding:0 9px}
 #phaseBar .tag{font:700 11px system-ui;color:#9fb6c3;padding:0 4px;white-space:nowrap}
 #unitCard{position:absolute;right:8px;top:8px;z-index:4;max-width:min(300px,62vw);background:#14242df0;border:1px solid #4e6878;border-radius:10px;padding:7px 9px;font-size:12px;box-shadow:0 6px 18px #0008}
 #unitCard h3{margin:0;font-size:13px;display:flex;gap:6px;align-items:center}
@@ -163,7 +163,38 @@ const header = document.querySelector("header");
 const turnBtn = el("button", { id: "hudTurn", title: "Turn and phase" });
 const scoreBtn = el("button", { id: "hudScore", title: "Victory points and CP" });
 
-turnBtn.onclick = () => openLog();
+/* The turn button: a tap opens the log; a swipe right goes to the next phase and a swipe left goes back (a correction
+   visit). The scroll wheel over it, and the ] and [ keys, do the same. */
+let turnSwipe = null, turnSwiped = false, turnWheelAt = 0;
+const phaseStep = async (dir) => {
+  if (replay || !gs().turn?.started) return;
+  await (dir > 0 ? nextPhase() : prevPhase());
+  const t = gs().turn;
+  toast(posLabel(t) + (t.visit ? " · correcting" : ""), 1500);
+};
+turnBtn.style.touchAction = "none";
+turnBtn.addEventListener("pointerdown", (e) => { turnSwipe = { x: e.clientX, y: e.clientY }; turnSwiped = false; });
+turnBtn.addEventListener("pointerup", (e) => {
+  if (!turnSwipe) return;
+  const dx = e.clientX - turnSwipe.x, dy = e.clientY - turnSwipe.y;
+  turnSwipe = null;
+  if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) { turnSwiped = true; phaseStep(dx > 0 ? 1 : -1); }
+});
+turnBtn.addEventListener("pointercancel", () => { turnSwipe = null; });
+turnBtn.onclick = () => { if (turnSwiped) { turnSwiped = false; return; } openLog(); };
+turnBtn.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const now = Date.now();
+  if (!e.deltaY || now - turnWheelAt < 400) return;
+  turnWheelAt = now;
+  phaseStep(e.deltaY > 0 ? 1 : -1);
+}, { passive: false });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "]" && e.key !== "[") return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,select,textarea,[contenteditable]") || document.querySelector("dialog[open]")) return;
+  e.preventDefault();
+  phaseStep(e.key === "]" ? 1 : -1);
+});
 scoreBtn.onclick = () => openSummary();
 const phaseBar = el("div", { id: "phaseBar", role: "toolbar", "aria-label": "Phase actions" });
 $("bottom-bar").before(phaseBar);
@@ -802,7 +833,7 @@ function updateTop() {
   const dep = E.deploymentStatus(st);
   if (dep.pending) turnBtn.replaceChildren("Deployment");
   else if (dep.active) turnBtn.replaceChildren("Deployment", dep.next ? el("span", {}, " · ", el("span", { style: "color:" + SIDE_COLOR[dep.next] }, SIDE_SHORT[dep.next])) : " · done");
-  else turnBtn.replaceChildren("R" + t.round + " · ", el("span", { style: "color:" + SIDE_COLOR[t.active] }, SIDE_SHORT[t.active]), " · ", el("span", { class: "ph" }, t.over ? "Game over" : E.PHASE_LABEL[t.phase]));
+  else turnBtn.replaceChildren("R" + t.round + " · ", el("span", { style: "color:" + SIDE_COLOR[t.active] }, SIDE_SHORT[t.active]), " · ", el("span", { class: "ph" }, t.over ? "Game over" : E.PHASE_LABEL[t.phase] + (t.visit ? " (correcting)" : "")));
   scoreBtn.replaceChildren(...E.SIDES.flatMap((s, i) => [i ? " | " : "", el("span", { style: "color:" + SIDE_COLOR[s] }, SIDE_SHORT[s] + " "), el("b", {}, E.vpTotal(st.score[s])), el("span", { class: "cp" }, " " + st.score[s].cp + "CP")]));
 }
 
@@ -857,8 +888,10 @@ function updatePhaseBar() {
   if (slainN) kids.push(btn("☠ Remove casualties (" + slainN + ")", openCasualties, { cls: "primary", title: "Slain models marked by attacks, waiting to be removed" }));
   kids.push(btn("Dice", openDice), btn(chatLabel(), openChat), btn("Log", openLog));
   const pv = prevPosition(t);
-  kids.push(el("span", { class: "nav" }, btn("◂", prevPhase, { cls: "prev", disabled: !pv, title: pv ? "Back to " + posLabel(pv) : "At the start of the game" }),
-    btn(t.over ? "Game over" : nextLabel(t) + " ▸", nextPhase, { cls: "next", disabled: !!t.over })));
+  if (t.visit) kids.push(el("span", { class: "visitTag", title: "Going back is a correction visit: nothing was rewound" }, "Correcting " + E.PHASE_LABEL[t.phase]));
+  const nextText = t.visit ? "Return to " + E.PHASE_LABEL[t.visit.from.phase] + " ▸" : t.over ? "Game over" : nextLabel(t) + " ▸";
+  kids.push(el("span", { class: "nav" }, btn("◂", prevPhase, { cls: "prev", disabled: !pv, title: pv ? "Back to " + posLabel(pv) + " to correct the board" : "At the start of the game" }),
+    btn(nextText, nextPhase, { cls: "next", disabled: !!t.over && !t.visit, title: t.visit ? "Back to " + posLabel(t.visit.from) : "" })));
   phaseBar.replaceChildren(...kids);
 }
 function nextLabel(t) { const i = E.PHASES.indexOf(t.phase); return i < E.PHASES.length - 1 ? E.PHASE_LABEL[E.PHASES[i + 1]] : "End turn"; }
@@ -937,10 +970,8 @@ function nerveTest(u) {
   if (r >= ld) commit("effect", u.name + " passes the " + E.label("nerveTest").toLowerCase() + " (" + r + " vs " + ld + "+)");
   else commit("effect", u.name + " is " + E.label("shaken").toLowerCase() + " (" + r + " vs " + ld + "+)");
 }
-/* Going back a phase. Right after advancing (nothing changed since), Back restores the table exactly as it was —
-   expired effects, CP and movement included. Otherwise it only moves the phase marker back and keeps later changes. */
-const phaseBack = []; // stack of { game, after (state key) }: Back right after an advance undoes it; consecutive advances undo one by one
-const stateKey = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((q) => [q, x[q]])) : x)); // key order independent
+/* Going back a phase is a correction visit, never an undo: nothing is rewound and nothing asks for confirmation. The
+   engine remembers the phase it came from; Next (or a swipe right) goes straight back there. */
 const posLabel = (p) => "R" + p.round + " " + SIDE_SHORT[p.active] + " " + E.PHASE_LABEL[p.phase];
 function prevPosition(t) {
   if (t.over) return { round: t.round, active: t.active, phase: "fight" };
@@ -951,27 +982,24 @@ function prevPosition(t) {
   return null;
 }
 async function prevPhase() {
-  const st = gs(), t = st.turn;
+  const t = gs().turn;
   hideTips();
-  const top = phaseBack.at(-1);
-  const exact = top && top.game === (cloudGameId ?? null) && top.after === stateKey(cloudState());
-  if (!exact) phaseBack.length = 0;
-  if (exact) { // nothing changed since the advance: undo it, restoring expired effects, CP and movement exactly
-    phaseBack.pop();
-    rings = false; losTarget = null;
-    await undoAction();
-    return;
-  }
   const pv = prevPosition(t);
   if (!pv) return toast("Already at the start of the game.");
-  if (!confirm("Go back to " + posLabel(pv) + "?\n\nChanges made since stay as they are. Effects that expired and CP gained when the phase advanced are not restored; adjust them by hand if needed.")) return;
   snap();
-  act({ type: "phase", round: pv.round, active: pv.active, to: pv.phase, reopen: true });
+  act({ type: "phase", visit: true, round: pv.round, active: pv.active, to: pv.phase });
   rings = false; losTarget = null;
-  await commit("turn", "Back to " + posLabel(pv));
+  await commit("turn", "Back to " + posLabel(pv) + " (correction)");
 }
 async function nextPhase() {
   const st = gs(), t = st.turn;
+  if (t.visit) { // the end of a correction visit: straight back, with no start-of-phase steps
+    snap();
+    const r = act({ type: "phase", to: "next" }).applied[0];
+    rings = false; losTarget = null;
+    await commit("turn", "Returned to " + posLabel(r.to));
+    return;
+  }
   if (t.phase === "movement") {
     const c = E.coherencyAll(st, t.active);
     if (c.length && !confirm("Coherency warnings:\n" + c.map((x) => x.unit + ": " + x.issues.join("; ")).join("\n") + "\n\nConfirm end of phase? (Cancel to go back)")) return;
@@ -983,8 +1011,6 @@ async function nextPhase() {
   r = act({ type: "phase", to: "next" }).applied[0];
   rings = false; losTarget = null;
   await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : ""));
-  phaseBack.push({ game: cloudGameId ?? null, after: stateKey(cloudState()) });
-  if (phaseBack.length > 10) phaseBack.shift();
   if (!r.gameOver) phaseRules(r.to.phase, r.to.active);
   if (r.gameOver) { toast("Game over! " + E.SIDES.map((s) => SIDE_SHORT[s] + " " + E.vpTotal(st.score[s])).join(" – "), 10000); openSummary(); return; }
   if (endTurn || r.to.phase === "command") openObjectives({ prompt: endTurn ? "End of " + SIDE_SHORT[r.from.active] + " turn: score end-of-turn conditions." : "Command phase: score command-phase conditions.", side: endTurn ? r.from.active : r.to.active, round: endTurn ? r.from.round : r.to.round });

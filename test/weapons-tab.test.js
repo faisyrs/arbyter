@@ -241,3 +241,14 @@ test("drags follow the phase; Move… starts any other move", () => {
   assert.match(src, /window\.canDrag = \(u\) => E\.canDragUnit\(gs\(\), u\)/);
   assert.match(src, /type: "move_start"/);
 });
+
+test("swipe, wheel and keys change phase; going back is a visit", () => {
+  const src = appSource();
+  assert.match(src, /visit: true/);
+  assert.match(src, /"Correcting " \+/);
+  assert.match(src, /"Return to " \+/);
+  assert.match(src, /turnBtn\.addEventListener\("wheel"/);
+  assert.match(src, /e\.key === "\]"/);
+  assert.doesNotMatch(src, /confirm\("Go back to/);
+  assert.doesNotMatch(src, /phaseBack/, "going back is never an undo");
+});
