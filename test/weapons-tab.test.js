@@ -321,3 +321,27 @@ test("Back to start is in the hold menu and on Backspace", () => {
   assert.match(src, /window\.resetToStart = /);
   assert.match(src, /if \(modelMode && !h\) return;/); // Model mode acts on the hovered model only
 });
+
+test("a drag records its path and is tidied on release", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const move = html.slice(html.indexOf("canvas.addEventListener('pointermove'"), html.indexOf("canvas.addEventListener('pointerup'"));
+  assert.match(move, /drag\.raw/, "each move frame records the dragged models' points");
+  const up = html.slice(html.indexOf("canvas.addEventListener('pointerup'"), html.indexOf("canvas.addEventListener('pointercancel'"));
+  assert.match(up, /finishRoute[\s\S]*recordGesture/, "the route is tidied before the move is recorded");
+  const turn = html.slice(html.indexOf("function rotateDuringDrag("), html.indexOf("function rotateUnit("));
+  assert.match(turn, /recordRaw\(\)/, "a turn during a drag adds points too");
+  assert.match(html, /window\.drawRoutes\?\.\(ctx\)[\s\S]{0,200}drawMarker\(u,/, "routes are drawn under the markers");
+});
+
+test("the move readout shows cost, issues, Tidy route and the type chip", () => {
+  const src = appSource();
+  assert.match(src, /moveReadout/);
+  assert.match(src, /Tidy route/);
+  assert.match(src, /E\.moveCheck\(/);
+  assert.match(src, /type: "move_type"/);
+  assert.match(src, /window\.finishRoute = /);
+  assert.match(src, /window\.drawRoutes = /);
+  assert.match(src, /E\.extendRoutes\(/);
+  assert.match(src, /E\.tidyRoutes\(/);
+  assert.doesNotMatch(src, /E\.terrainMoveIssues\(terrain\(\)/, "the unit card shows the move check's issues");
+});

@@ -37,7 +37,7 @@ const selUnit = () => (typeof unit === "function" ? unit() : null);
 /* ---------- actions: every change to the game goes through the engine ----------
    act() applies one action (E.apply) and adopts the new state in place: the units array and loadedMetadata keep their
    identity, so the rest of the app reads the result as before. Unit objects are replaced; look units up again after. */
-const world = () => ({ map: activeCatalogMap ? { ...activeCatalogMap.map, features: features() } : null, terrain: terrain() });
+const world = () => ({ map: activeCatalogMap ? { ...activeCatalogMap.map, features: features() } : null, terrain: terrain(), rules: (u) => unitRules(unitById(u.id) || u) });
 function act(action) {
   const r = E.apply(gs(), action, world(), { allow_overrun: true });
   const { units: next, ...rest } = r.state;
@@ -859,6 +859,205 @@ window.drawPendingProposals = function () {
   } catch (e) { console.warn("overlay2", e); }
 };
 
+/* ---------- routes: the drawn route of a move, its check and the move readout ----------
+   A drag records each model's path (index.html); on release the path joins the unit's route for this phase and is
+   tidied by the engine. The check (cost, problems, move type, the rules that apply) is the engine's moveCheck, the same
+   one the MCP server runs for the AI's moves. Every problem is a warning, never a block. */
+const KIND_LABEL = { move: "Move", advance: "Advance", fall_back: "Fall Back", charge: "Charge", pile_in: "Pile In", consolidate: "Consolidate", surge: "Surge", other: "Other move" };
+const LIFT_LABEL = { pass_models: "moving through models", cross_dense: "crossing dense walls", cross_solid: "crossing solid terrain", end_engaged: "ending within engagement range" };
+const ROUTE_RED = "#ff5252";
+// The rules that can lift a move's checks: the unit's own and its attached units', the army's and the detachment's, built
+// as the MCP server builds them. The library loads once, in the background; until then a unit has no such rules.
+let moveLib = null, moveLibP = null;
+const unitRulesCache = new Map();
+function unitRules(u) {
+  if (!u) return [];
+  if (!moveLib) { primeMoveRules(); return []; }
+  const st = gs(), sheets = groupOf(u).map((v) => sheetFor(v)).filter(Boolean);
+  const faction = sheets[0] ? E.stratFaction(sheets[0]) : E.sideFaction(st, u.side), detachment = E.playerSetup(st, u.side).detachment || null;
+  const key = [detachment, faction, ...sheets.map((s) => s.name)].join("|"), hit = unitRulesCache.get(u.id);
+  if (hit?.key === key) return hit.rules;
+  const rules = E.rulesForUnit({ rules: moveLib.rules, strats: [], abilities: moveLib.abilities }, sheets, { detachment, faction });
+  unitRulesCache.set(u.id, { key, rules });
+  return rules;
+}
+// Loading starts as soon as the page is up (and again for each game), so a drag's tidy normally has the rules.
+const primeMoveRules = () => { if (!moveLib) moveLibP ??= loadLib().then((l) => { moveLib = { rules: l.rules, abilities: l.abilities || {} }; unitRulesCache.clear(); render(); })
+  .catch(() => { moveLib = { rules: null, abilities: {} }; }); };
+const resetMoveRules = () => { moveLib = null; moveLibP = null; unitRulesCache.clear(); setTimeout(primeMoveRules, 0); };
+setTimeout(primeMoveRules, 0);
+
+/* The check is memoised per unit on everything it reads: the unit's models, route, type, ticks and allowance, the phase,
+   the enemy positions and the terrain. While a drag is on, it is worked out at most once per animation frame. */
+const checkMemo = new Map();
+const frameBusy = new Set();
+let frameStale = false;
+function checkKey(st, u, rules) {
+  const enemies = (st.units || []).filter((v) => v.side !== u.side && E.isOnTable(v)).map((v) => [v.id, v.x, v.y, v.angle, (v.models || []).filter((m) => !m.slain).length]);
+  return JSON.stringify([st.turn?.round, st.turn?.phase, st.turn?.active, u.x, u.y, u.angle, (u.models || []).map((m) => [m.x, m.y, m.angle || 0]), u.routes, u.origin,
+    E.moveType(st, u), u.moveTicks || [], E.allowance(u), u.moveCost, rules.length, enemies, (st.obstacles || []).length, activeCatalogMap?.map?.id ?? null]);
+}
+function checkOf(u) {
+  const st = gs(), rules = unitRules(u), key = checkKey(st, u, rules), hit = checkMemo.get(u.id);
+  if (hit?.key === key) return hit.value;
+  const dragging = drag?.type === "move" && drag.raw;
+  if (dragging && frameBusy.has(u.id)) { frameStale = true; return hit?.value ?? null; }
+  const value = E.moveCheck(st, u, terrain(), { rules });
+  checkMemo.set(u.id, { key, value });
+  if (dragging) {
+    frameBusy.add(u.id);
+    requestAnimationFrame(() => { frameBusy.delete(u.id); if (frameStale) { frameStale = false; render(); } });
+  }
+  return value;
+}
+/** The unit as its move stands: while it is being dragged, its route with the path drawn so far (the unit itself is
+    changed only on release). */
+function routeView(u) {
+  const raw = drag?.type === "move" ? drag.raw?.find((r) => r.id === u.id) : null, v = { ...u };
+  E.extendRoutes(v, raw ? raw.paths : []);
+  return { v, raw };
+}
+/** The check of a unit that has moved this phase (it stands away from where its move began), else null. */
+function movedCheck(u) {
+  if (!u || !E.isOnTable(u) || !u.origin || replay) return null;
+  const { v, raw } = routeView(u);
+  if (!raw && !window.awayFromStart?.(u)) return null;
+  return checkOf(raw ? v : u);
+}
+const liftsFor = (u) => E.moveLifts(unitRules(u), E.moveType(gs(), u), u.moveTicks || []).lifted;
+
+/** On release of a drag that moved: each dragged unit's path joins its route, which is tidied. */
+window.finishRoute = (d) => {
+  if (replay || !d || E.deploymentStatus(gs()).active) return;
+  const st = gs(), ctx = terrain();
+  for (const r of d.raw || [{ id: d.id, paths: [] }]) {
+    const u = unitById(r.id);
+    if (!u || u.placing || !E.isOnTable(u)) continue;
+    const lifted = liftsFor(u);
+    E.extendRoutes(u, r.paths);
+    E.tidyRoutes(st, u, ctx, lifted);
+  }
+};
+/** The routes on the board, under the models: the selected unit's and every unit's moved this phase, faintly in the
+    side's tint with corners as dots; a leg with a problem in red, with a red ring at the flagged model; while dragging,
+    the path drawn so far as a dotted trail. A route seen again on a correction visit is dashed. */
+window.drawRoutes = function (g) {
+  try {
+    const Sx = 20, sel = selUnit();
+    for (const u of units) {
+      if (u.locationState !== "deployed") continue;
+      const isSel = window.inSelectedUnit ? window.inSelectedUnit(u) : u === sel;
+      const stored = Array.isArray(u.routes) && u.routes.length === u.models.length;
+      const { v, raw } = routeView(u);
+      if (Array.isArray(u.priorRoutes)) {
+        g.save(); g.globalAlpha = 0.3; g.strokeStyle = DOT[u.side] || "#ccc"; g.lineWidth = 2; g.setLineDash([6, 5]);
+        for (const r of u.priorRoutes) if (r?.length > 1) { g.beginPath(); r.forEach((p, k) => (k ? g.lineTo(p[0] * Sx, p[1] * Sx) : g.moveTo(p[0] * Sx, p[1] * Sx))); g.stroke(); }
+        g.restore();
+      }
+      if (!raw && !stored && !(isSel && window.awayFromStart?.(u))) continue;
+      const chk = raw || isSel ? movedCheck(u) : null;
+      const bad = new Set((chk?.issues || []).filter((i) => i.leg != null).map((i) => i.model + ":" + i.leg));
+      v.routes.forEach((r, i) => {
+        const keep = stored ? u.routes[i].length : 1; // points before the drag; the rest is the trail drawn so far
+        for (let k = 0; k + 1 < r.length; k++) {
+          const red = bad.has(i + ":" + k), trail = raw && k >= keep - 1;
+          g.save(); g.globalAlpha = red ? 0.9 : trail ? 0.7 : 0.45; g.strokeStyle = red ? ROUTE_RED : DOT[u.side] || "#ccc";
+          g.lineWidth = red ? 2.5 : 2; g.lineCap = "round"; if (trail) g.setLineDash([1, 5]);
+          g.beginPath(); g.moveTo(r[k][0] * Sx, r[k][1] * Sx); g.lineTo(r[k + 1][0] * Sx, r[k + 1][1] * Sx); g.stroke(); g.restore();
+        }
+        g.save(); g.globalAlpha = 0.45; g.fillStyle = DOT[u.side] || "#ccc";
+        for (let k = 1; k < Math.min(keep, r.length - 1); k++) { g.beginPath(); g.arc(r[k][0] * Sx, r[k][1] * Sx, 0.15 * Sx, 0, Math.PI * 2); g.fill(); }
+        g.restore();
+      });
+      const flagged = new Set((chk?.issues || []).filter((i) => i.model != null).map((i) => i.model));
+      for (const i of flagged) {
+        const m = u.models[i];
+        if (!m) continue;
+        const c = E.modelCenter(u, m), d = E.modelDims(u, m);
+        g.save(); g.globalAlpha = 0.9; g.strokeStyle = ROUTE_RED; g.lineWidth = 2.5;
+        g.beginPath(); g.arc(c.x * Sx, c.y * Sx, (Math.max(d.w, d.h) / 2 + 0.15) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
+      }
+    }
+  } catch (e) { console.warn("routes", e); }
+};
+
+/* The move readout: above the mode chip, while the selected unit has moved 0.05″ or more this phase, or while dragging. */
+document.head.append(el("style", {}, `
+#moveReadout{position:absolute;left:8px;bottom:44px;z-index:5;max-width:min(440px,calc(100% - 32px));max-height:45%;overflow:auto;background:#14242df0;border:1px solid #4e6878;border-radius:10px;padding:6px 9px;font-size:12px;line-height:1.35;color:#eef5f8;box-shadow:0 6px 18px #0008}
+#moveReadout[hidden]{display:none}#moveReadout .head{font-weight:700}#moveReadout .bad{color:#ff8a80}#moveReadout .ok{color:#8fe3a8}
+#moveReadout .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;align-items:center}#moveReadout label{display:flex;gap:6px;align-items:center;margin-top:3px}
+#moveReadout input[type=checkbox]{width:20px;height:20px;margin:0}#moveReadout button,#moveReadout select{padding:4px 8px;font-size:12px}
+@media(max-width:640px){#moveReadout{left:16px;right:16px;max-width:none}}`));
+const moveReadout = el("div", { id: "moveReadout", hidden: true });
+$("boardArea").append(moveReadout);
+let readoutKey = null;
+/** Set the ticked reminder rules of a unit (and the rest of its unit): a ticked rule lifts its check. The stored cost
+    follows, so the move's log entry matches the readout. */
+function setTick(id, rule, on) {
+  const u = unitById(id);
+  if (!u) return;
+  snap();
+  for (const v of membersOf(u)) {
+    const t = new Set(v.moveTicks || []);
+    if (on) t.add(rule); else t.delete(rule);
+    v.moveTicks = [...t];
+  }
+  restoreCost(u);
+  commit("move", u.name + ": " + rule + (on ? " applies" : " does not apply"));
+}
+function restoreCost(u) {
+  for (const v of membersOf(u)) {
+    if (!Number.isFinite(v.moveCost)) continue;
+    v.moveCost = E.moveCost(gs(), v, terrain(), liftsFor(v)).cost; v.moveCostAt = E.centresOf(v);
+  }
+}
+function tidyRoute(id) {
+  const u = unitById(id);
+  if (!u) return;
+  snap();
+  for (const v of membersOf(u)) if (v.origin && E.isOnTable(v)) E.tidyRoutes(gs(), v, terrain(), liftsFor(v));
+  commit("move", u.name + ": route tidied");
+}
+function setKind(id, kind) {
+  const u = unitById(id);
+  if (!u) return;
+  snap();
+  try { act({ type: "move_type", unit: u.id, kind }); } catch (e) { history.pop(); toast(e.message); return; }
+  restoreCost(unitById(u.id));
+  commit("move", u.name + ": " + KIND_LABEL[kind]);
+}
+function updateReadout() {
+  const moving = drag?.type === "move" && drag.raw?.some((r) => r.paths.some((p) => p.length > 1));
+  const dragged = moving ? unitById(drag.id) : null, u = dragged || selUnit();
+  const chk = u ? movedCheck(u) : null;
+  if (!chk || (!dragged && !(chk.cost >= 0.05))) { moveReadout.hidden = true; readoutKey = null; return; }
+  const ticks = u.moveTicks || [];
+  const key = JSON.stringify([u.id, !!dragged, chk, ticks]);
+  moveReadout.hidden = false;
+  if (key === readoutKey) return; // an open type chip or a focused tick box survives a redraw
+  readoutKey = key;
+  const al = chk.allowance;
+  const head = u.name + " · " + KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″") + " · used " + format(chk.cost) + "″ ("
+    + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + format(Math.max(0, chk.left)) + "″ left");
+  const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, head)];
+  for (const text of [...new Set(chk.issues.map((i) => i.text))]) lines.push(el("div", { class: "bad" }, "! " + text));
+  const box = (rule, check, on, when) => {
+    const cb = el("input", { type: "checkbox" });
+    cb.checked = on;
+    cb.onchange = () => setTick(u.id, rule, cb.checked);
+    return el("label", { title: when ? "Applies " + when + ": tick it when it does" : "" }, cb, rule + " lifts " + (LIFT_LABEL[check] || check) + (when ? " (" + when + ")" : ""));
+  };
+  for (const a of chk.applied) lines.push(ticks.includes(a.rule) ? box(a.rule, a.check, true) : el("div", { class: "ok" }, "✓ " + a.rule + " lifts " + (LIFT_LABEL[a.check] || a.check)));
+  for (const r of chk.reminders) lines.push(box(r.rule, r.check, false, r.when));
+  const kind = el("select", { title: "The move's type: it sets which checks and rules apply" }, E.MOVE_KINDS.map((k) => el("option", { value: k }, KIND_LABEL[k] || k)));
+  kind.value = chk.kind;
+  kind.onchange = () => setKind(u.id, kind.value);
+  lines.push(el("div", { class: "row" },
+    btn("Tidy route", () => tidyRoute(u.id), { title: "Remove every corner the route can do without", disabled: !!dragged }),
+    btn("Back to start", () => { const v = unitById(u.id); if (v) window.resetToStart(v, -1); }, { title: "Return the unit to where its move began", disabled: !!dragged }), kind));
+  moveReadout.replaceChildren(...lines);
+}
+
 let labelBoxes = [];
 const baseRender = window.render;
 window.render = function () { labelBoxes = []; syncCorrections(); baseRender(); try { updateHud(); syncRedo(); syncAsOf(); syncSight(); syncEditBar(); } catch (e) { console.warn("hud", e); } };
@@ -867,6 +1066,7 @@ const baseLoad = window.cloudLoadState;
 let gameMapId = null;
 window.cloudLoadState = async function (state) {
   gameMapId = state?.map_id || null;
+  resetMoveRules();
   await baseLoad(state);
   for (const u of units) if (E.isOnTable(u) && u.models?.length === 1) E.recentreUnit(u); // a lone model is the unit: its centre sits on it
   gs();
@@ -959,8 +1159,10 @@ function updateCard() {
   const members = membersOf(u);
   if (members.length > 1) body.append(el("div", { class: "row members" }, members.map((v) => btn(v.name + " · " + v.models.filter((m) => !m.slain).length, () => { selected = v.id; cardMin = false; render(); }, { cls: v.id === u.id ? "on" : "", title: "This member's datasheet, models and wounds" }))));
   if (p) body.append(el("div", { class: "stats" }, ["M", "T", "Sv", "W", "Ld", "OC"].map((k) => k + " " + (p[k] ?? "–")).join(" · ") + (p.invuln ? " · " + p.invuln + "++" : "")));
-  if (E.isOnTable(u) && gs().obstacles?.length && u.origin) {
-    const issues = E.terrainMoveIssues(terrain(), { ...u, x: u.origin.x, y: u.origin.y, angle: u.origin.angle, models: u.models }, u.x, u.y, u.angle);
+  {
+    // The move's problems, as the move readout lists them.
+    const chk = movedCheck(u);
+    const issues = chk ? [...new Set(chk.issues.map((i) => i.text))] : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0) : [];
     if (issues.length) head.append(el("span", { title: issues.join("; "), style: "color:#ff8a65" }, "⚠"));
     if (issues.length) body.append(el("div", { style: "color:#ff8a65" }, ruleText(issues.join("; "))));
   }
@@ -996,7 +1198,7 @@ function updateCard() {
   card.replaceChildren(head, body);
 }
 
-function updateHud() { updateTop(); updatePhaseBar(); updateCard(); }
+function updateHud() { updateTop(); updatePhaseBar(); updateCard(); updateReadout(); }
 
 /* ---------- actions ---------- */
 function tag(u, label) { if (!u) return; snap(); const q = E.quickEffects().find((x) => x.label === label || x.key === label) || { label }; act({ type: "effect", unit: u.id, ...q }); commit("effect", u.name + ": " + label); }
