@@ -286,3 +286,10 @@ test("the Game log's sections are tabs, opening on Turn", () => {
   assert.match(log, /class: "tabs"/);
   for (const tab of ["turn", "log", "destroyed", "terrain"]) assert.match(log, new RegExp('logTab === "' + tab + '"'));
 });
+
+test("a right-click on the board opens the unit menu, never the browser's menu", () => {
+  const src = appSource(), html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /canvas\.addEventListener\('contextmenu',e=>e\.preventDefault\(\)\)/);
+  assert.match(html, /canvas\.addEventListener\('pointerdown',e=>\{\nif\(e\.button===2\)\{/);
+  assert.match(src, /canvas\.addEventListener\("pointerdown", \(e\) => \{\n  if \(handingBack \|\| e\.button === 2\) return;/);
+});

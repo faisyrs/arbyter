@@ -1465,7 +1465,7 @@ document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if
    moves is a pan. Outside the Shooting phase, "Shoot…" in the unit menu starts choosing targets. */
 let handingBack = false; // a press being handed back to the page (a pinch began): hud lets it through untouched
 canvas.addEventListener("pointerdown", (e) => {
-  if (handingBack) return;
+  if (handingBack || e.button === 2) return; // a right-click opens the unit menu (the page handles it)
   if (!e.isPrimary && tapState?.kind === "tap") {
     // A second finger: give the first press back to the page so the two make a pinch.
     const st = tapState; tapState = null; clearTimeout(holdTimer);

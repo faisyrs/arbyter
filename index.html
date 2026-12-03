@@ -165,7 +165,9 @@ function drawPlacementZones(){if(!placement)return;const root=units.find(v=>v.id
 
 $('placementCancel').onclick=cancelPlacing;$('placementConfirm').onclick=confirmPlacement;$('placementOverride').onchange=()=>{if(placement)placement.override=$('placementOverride').checked};const rotatePlacing=(deg)=>{const u=units.find(v=>v.id===placement?.id&&v.placing);if(!u)return;snap();applyRotation(u,rotationPose(u),(u.angle+deg+360)%360);showPlacementControls();render()};$('placementRotate').onclick=()=>rotatePlacing(15);$('placementRotateL').onclick=()=>rotatePlacing(-15);
 function selectNearest(p){let best=null,dist=1e9;for(let u of units){if(u.locationState!=="deployed")continue;let d=Math.hypot(u.x-p.x,u.y-p.y);if(u.models.length){for(const m of u.models){const a=u.angle*Math.PI/180,rx=m.x*Math.cos(a)-m.y*Math.sin(a),ry=m.x*Math.sin(a)+m.y*Math.cos(a);d=Math.min(d,Math.hypot(u.x+rx-p.x,u.y+ry-p.y))}}if(d<dist&&d<Math.max(1.2,Math.max(fpDims(u).w,fpDims(u).h)/2+0.5)){best=u;dist=d}}return best}
+canvas.addEventListener('contextmenu',e=>e.preventDefault()); // the game's own menu, not the browser's (or an extension's)
 canvas.addEventListener('pointerdown',e=>{
+if(e.button===2){hideContext();const u=window.replayActive?.()||placement?null:selectNearest(pt(e));if(u)showContext(u);return} // right-click: the unit menu at once
 pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 canvas.setPointerCapture(e.pointerId);
 if(pointers.size===2&&drag?.type==='move'&&drag.pid!=null&&e.pointerId!==drag.pid&&pointers.has(drag.pid)){clearTimeout(longTimer);longStart=null;const a=pointers.get(drag.pid),b=pointers.get(e.pointerId);drag.twist={id:e.pointerId,angle:Math.atan2(b.y-a.y,b.x-a.x)};return}
