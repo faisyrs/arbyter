@@ -1,6 +1,7 @@
 // Engine module: board. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
-import { coherency, insidePoly, modelPolygons, pointPoly, polyDistance, rings, round2 } from "./geometry.js";
+import { coherency, insidePoly, meleeReach, modelPolygons, pointPoly, polyDistance, rings, round2 } from "./geometry.js";
+import { attachedGroup } from "./datasheets.js";
 import { ENGAGEMENT_RANGE, EPS, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, hasEffect, isOnTable } from "./state.js";
 
 /* ---------- objectives ---------- */
@@ -117,3 +118,11 @@ export function placementError(state, u, p, rule) {
   return null;
 }
 
+
+/** The enemy units engaged with a unit: every enemy unit on the table (each member of an attached group listed on its own)
+    with a model within engagement range of a model of the unit or of a unit attached with it. In state order. */
+export function engagedUnits(state, unit) {
+  if (!isOnTable(unit)) return [];
+  const group = attachedGroup(state, unit).filter((m) => isOnTable(m));
+  return state.units.filter((v) => v.side !== unit.side && isOnTable(v) && group.some((m) => meleeReach(m, v).engaged)).map((v) => v.id);
+}

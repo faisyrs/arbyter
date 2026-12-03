@@ -5,7 +5,7 @@ export { ACTION_TYPES, AGENT_ACTIONS, apply, applyAll, recordAction, startJourna
 export { EFFECTS, LABELS, RULESET, clampPm1 } from "./ruleset.js";
 export { NOTE_TOOL_GROUPS, PHASE_GUIDE, TOOL_GUIDE, buildReadme, noteMatches } from "./engine/agent.js";
 export { attackDamages, attackSetup, diceFixed, hitOutcome, hitStep, ignoreWoundsOn, modifyCharacteristic, parseDice, rerollDie, rerollIndexes, rollDice, rollExpr, saveStep, weaponRules, woundOutcome, woundStep, woundTarget } from "./engine/attack.js";
-export { deploymentIssues, deploymentZone, objectiveControl, objectivesFromFeatures, overlapsAny, placementError, sideRole, unitOC, whollyWithin } from "./engine/board.js";
+export { deploymentIssues, deploymentZone, engagedUnits, objectiveControl, objectivesFromFeatures, overlapsAny, placementError, sideRole, unitOC, whollyWithin } from "./engine/board.js";
 export { correctSheets } from "./engine/corrections.js";
 export { applyDatasheet, applyRoster, attachedGroup, bestLeadership, isLeading, unitMembers, datasheetKey, detachmentList, equippedProfiles, findUnit, gearMatches, groupModels, inferLoadout, matchDatasheet, maxWounds, modelCarries, modelLabel, modelProfile, modelView, normName, parseArmyList, profilesFor, rootOf, rosterModelCount, rosterPlan, setModelGear, sheetOf, unitLoadout, unmatchedGear, upgradeUnit, useDatasheets, vpTotal } from "./engine/datasheets.js";
 export { fireQuery, labelGroups, labelWarnings, unplaceDestroyed, weaponLabels } from "./engine/firing.js";

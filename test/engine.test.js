@@ -1307,3 +1307,21 @@ test("line of sight: no sight line passes between two terrain areas that touch a
   assert.equal(E.sightBlocked(step, [20, 20], [14.1, 12.1]), null, "into the notch beside the step");
   assert.equal(E.sightBlocked(step, [20, 20], [14.6, 13]), null, "past the notch");
 });
+
+test("engagedUnits: enemy units within 2 inches of any model of the unit or its attached group", () => {
+  const B = 32 / 25.4; // base diameter in inches
+  const s = game([
+    inf(1, "p1", 10, 10),
+    inf(2, "p2", 10, 10 + B + 1.9, 1),
+    inf(3, "p2", 15.6, 10 + B + 2.1, 1),
+    inf(4, "p1", 10, 10 - B - 1, 1),
+    inf(5, "p2", 12.8, 10 - B - 1, 1, { locationState: "reserves" }),
+  ]);
+  assert.deepEqual(E.engagedUnits(s, s.units[0]).map(String), ["2"]);
+  s.units.push(inf(6, "p1", 15.6, 10 + B + 2.1 + B + 1, 1, { attachedTo: 1 }));
+  E.upgradeState(s);
+  assert.deepEqual(E.engagedUnits(s, s.units[0]).map(String), ["2", "3"]);
+  assert.deepEqual(E.engagedUnits(s, s.units.find((u) => u.id === 6)).map(String), ["2", "3"]);
+  s.units[0].locationState = "reserves";
+  assert.deepEqual(E.engagedUnits(s, s.units[0]), []);
+});
