@@ -40,6 +40,8 @@ export function setPlayerSetup(state, side, patch) {
 export const OBJECTIVE_RANGE = RULESET.objectiveRange; // fallback only: inches from the marker edge when no terrain area holds the marker
 export const OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
 export const PILE_IN = RULESET.pileIn;
+/** The kinds of move "Move…" can start; each keys the unit's move entry in the log. */
+export const MOVE_MODES = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
 export const EPS = 0.005;
 // Keywords that may move through solid terrain geometry.
 export const CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
@@ -253,7 +255,7 @@ export function advancePhase(state, opts = {}) {
   }
   for (const s of SIDES) state.score[s].cpByRound[t.round] = state.score[s].cp;
   // Each phase starts with fresh movement origins; modifiers (advance, charge) clear.
-  for (const u of state.units) { u.bonus = 0; delete u.moveMode; if (u.locationState === "deployed") resetOrigin(u); }
+  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; if (u.locationState === "deployed") resetOrigin(u); }
   t.started = true;
   log(state, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
   return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state) };
@@ -265,7 +267,7 @@ export function setPhase(state, { round, active, phase }) {
   if (round != null) state.turn.round = clamp(Math.floor(round), 1, 5);
   if (active && SIDES.includes(active)) state.turn.active = active;
   if (phase && PHASES.includes(phase)) state.turn.phase = phase;
-  for (const u of state.units) { u.bonus = 0; delete u.moveMode; if (u.locationState === "deployed") resetOrigin(u); }
+  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; if (u.locationState === "deployed") resetOrigin(u); }
   log(state, { kind: "phase_set", to: { ...state.turn } });
   return state.turn;
 }

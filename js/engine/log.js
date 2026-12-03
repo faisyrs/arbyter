@@ -7,7 +7,7 @@ import { ARRIVAL, canonicalArrival, label } from "./vocabulary.js";
 
 /* ---------- the action log: moves, rolls, placements, stratagems ---------- */
 
-const MOVE_VERB = { move: "moves", charge: "charges", pile_in: "piles in", consolidate: "consolidates" };
+const MOVE_VERB = { move: "moves", advance: "advances", fall_back: "falls back", charge: "charges", pile_in: "piles in", consolidate: "consolidates", surge: "surges", reactive: "makes a reactive move", other: "moves" };
 const at = (u) => ({ x: round2(u.x), y: round2(u.y), angle: round2(u.angle ?? 0) });
 const sameTurn = (e, t) => e.round === t.round && e.side === t.active && e.phase === t.phase;
 

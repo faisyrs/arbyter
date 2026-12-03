@@ -1363,3 +1363,36 @@ test("canDragUnit: drags follow the phase", () => {
   u2.extraMove = true;
   assert.equal(E.canDragUnit(s, u2), true);
 });
+
+test("move_start: a reactive move in another phase, measured from where the unit stands", () => {
+  let s = game([inf(1, "p1", 10, 10), inf(2, "p2", 30, 30)]);
+  s.turn = { ...s.turn, round: 1, active: "p2", first: "p2", phase: "shooting", started: true };
+  s = E.apply(s, { type: "move_start", unit: 1, mode: "reactive", allowance: 3 }).state;
+  const [u1, u2] = s.units;
+  assert.equal(E.canDragUnit(s, u1), true);
+  assert.equal(E.canDragUnit(s, u2), false);
+  assert.equal(E.allowance(u1), 3);
+  u1.y += 2;
+  E.recordMoves(s);
+  const e = s.log.at(-1);
+  assert.equal(e.mode, "reactive");
+  assert.match(E.entryText(e), /makes a reactive move/);
+});
+
+test("move_start: a bad mode fails, and the extra move ends with the phase", () => {
+  let s = game([inf(1, "p1", 10, 10), inf(2, "p2", 30, 30)]);
+  s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "shooting", started: true };
+  assert.throws(() => E.apply(s, { type: "move_start", unit: 1, mode: "fly" }), /mode must be one of/);
+  s = E.apply(s, { type: "move_start", unit: 2, mode: "surge" }).state;
+  assert.equal(E.allowance(s.units[1]), 6);
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  assert.equal(s.turn.phase, "charge");
+  assert.equal(s.units[1].extraMove, undefined);
+  assert.equal(E.canDragUnit(s, s.units[1]), false);
+});
+
+test("move_start: an off-board unit fails", () => {
+  const s = game([inf(1, "p1", 10, 10, 5, { locationState: "reserves" })]);
+  s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "shooting", started: true };
+  assert.throws(() => E.apply(s, { type: "move_start", unit: 1, mode: "other", allowance: 2 }), /unit is off-board/);
+});

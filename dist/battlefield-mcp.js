@@ -141,7 +141,7 @@ function keywordEffect(text) {
 }
 
 // js/engine/log.js
-var MOVE_VERB = { move: "moves", charge: "charges", pile_in: "piles in", consolidate: "consolidates" };
+var MOVE_VERB = { move: "moves", advance: "advances", fall_back: "falls back", charge: "charges", pile_in: "piles in", consolidate: "consolidates", surge: "surges", reactive: "makes a reactive move", other: "moves" };
 var at = (u) => ({ x: round2(u.x), y: round2(u.y), angle: round2(u.angle ?? 0) });
 var sameTurn = (e, t) => e.round === t.round && e.side === t.active && e.phase === t.phase;
 function recordMoves(state2) {
@@ -1094,6 +1094,7 @@ function setPlayerSetup(state2, side, patch) {
 var OBJECTIVE_RANGE = RULESET.objectiveRange;
 var OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
 var PILE_IN = RULESET.pileIn;
+var MOVE_MODES = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
 var EPS = 5e-3;
 var CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
 var CROSS_DENSE = ["INFANTRY", "BEAST", "BEASTS", "SWARM", "MOBILE"];
@@ -1271,6 +1272,7 @@ function advancePhase(state2, opts = {}) {
   for (const u of state2.units) {
     u.bonus = 0;
     delete u.moveMode;
+    delete u.extraMove;
     if (u.locationState === "deployed") resetOrigin(u);
   }
   t.started = true;
@@ -1286,6 +1288,7 @@ function setPhase(state2, { round, active, phase }) {
   for (const u of state2.units) {
     u.bonus = 0;
     delete u.moveMode;
+    delete u.extraMove;
     if (u.locationState === "deployed") resetOrigin(u);
   }
   log(state2, { kind: "phase_set", to: { ...state2.turn } });
@@ -2265,7 +2268,8 @@ var ACTION_TYPES = [
   "roster_import",
   "terrain",
   "layout",
-  "datasheet_fix"
+  "datasheet_fix",
+  "move_start"
 ];
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -2363,6 +2367,20 @@ function applyAll(input, actions, world = {}, opts = {}) {
           relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail);
           together(u, from, c, op, fail);
         } else applied.push({ op, unit: u.name, allowance: allowance(u) });
+        break;
+      }
+      case "move_start": {
+        if (!u) fail("unit required");
+        if (!MOVE_MODES.includes(c.mode)) fail("mode must be one of " + MOVE_MODES.join(", "));
+        if (u.locationState !== "deployed") fail("unit is off-board");
+        if (c.allowance != null && !(Number(c.allowance) >= 0)) fail("allowance must be a number of inches");
+        recordMoves(state2);
+        for (const v of [u, ...mates(u)]) {
+          resetOrigin(v, c.mode);
+          v.extraMove = true;
+          v.bonus = Number(c.allowance ?? v.move ?? 0) - Number(v.move || 0);
+        }
+        applied.push({ op: "move_start", unit: u.name, mode: c.mode, allowance: allowance(u) });
         break;
       }
       case "advance":

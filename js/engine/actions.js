@@ -14,7 +14,7 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start"];
 
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -106,6 +106,21 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         for (const v of mates(u)) { E.resetOrigin(v, op); v.bonus = E.PILE_IN - Number(v.move || 0); }
         if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) { const from = { x: u.x, y: u.y }; relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail); together(u, from, c, op, fail); }
         else applied.push({ op, unit: u.name, allowance: E.allowance(u) });
+        break;
+      }
+      case "move_start": {
+        // A move of a chosen type, in any phase, measured from where the unit stands, with its own allowance (Move…).
+        if (!u) fail("unit required");
+        if (!E.MOVE_MODES.includes(c.mode)) fail("mode must be one of " + E.MOVE_MODES.join(", "));
+        if (u.locationState !== "deployed") fail("unit is off-board");
+        if (c.allowance != null && !(Number(c.allowance) >= 0)) fail("allowance must be a number of inches");
+        E.recordMoves(state); // moves so far are logged before the new move is measured
+        for (const v of [u, ...mates(u)]) {
+          E.resetOrigin(v, c.mode);
+          v.extraMove = true;
+          v.bonus = Number(c.allowance ?? v.move ?? 0) - Number(v.move || 0);
+        }
+        applied.push({ op: "move_start", unit: u.name, mode: c.mode, allowance: E.allowance(u) });
         break;
       }
       case "advance": if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); E.rollAdvance(state, u, c.roll); for (const v of mates(u)) { v.bonus = Number(c.roll); if (!E.hasEffect(v, "Advanced")) E.addEffect(state, v, { label: "Advanced", expires: "end_of_turn" }); } applied.push({ op: "advance", unit: u.name, allowance: E.allowance(u) }); break;
