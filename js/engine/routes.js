@@ -1,6 +1,7 @@
 // Engine module: routes. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
-import { EPS, isOnTable } from "./state.js";
-import { bboxHit, canCrossDense, canCrossSolid, convexHull, modelCenter, modelDims, modelPolygon, outlinePoints, pieceList, polyDistance, round2, wallRuns } from "./geometry.js";
+import { ENGAGEMENT_RANGE, EPS, allowance, hasEffect, isOnTable } from "./state.js";
+import { ruleCondition } from "./rules.js";
+import { bboxHit, canCrossDense, canCrossSolid, convexHull, modelCenter, endTerrainIssues, modelDims, modelPolygon, outlinePoints, pieceList, polyDistance, round2, wallRuns } from "./geometry.js";
 
 /* A leg is one straight stretch of a model's route. It is legal when the model's base, shrunk by SWEEP_INSET inches and
    swept from one end to the other, meets nothing the model may not cross. Every check is a warning, never a block. */
@@ -138,4 +139,74 @@ export function tidyRoutes(state, u, ctx, lifted = new Set()) {
   u.routes = routesOf(u).map((r, i) => tidyPath(state, u, i, r, ctx, lifted));
   u.moveCost = moveCost(state, u, ctx, lifted).cost;
   u.moveCostAt = centresOf(u);
+}
+
+/* ---------- move type, lifts and the full check ---------- */
+
+export const MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "other"];
+
+/** Did any of the unit's models start its move within engagement range of an enemy? */
+function startedEngaged(state, u) {
+  const o = u.origin;
+  if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
+  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, o.angle ?? 0));
+  return (state.units || []).some((e) => e.side !== u.side && isOnTable(e) && (e.models || []).some((em) => !em.slain
+    && mine.some((p) => polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS)));
+}
+
+/** What kind of move the unit is making: the override, else the move mode, else what the game state says. */
+export function moveType(state, u) {
+  if (u.moveKind) return u.moveKind;
+  if (u.moveMode && u.moveMode !== "move") return u.moveMode;
+  const phase = state.turn?.phase;
+  if (phase === "movement") {
+    if (hasEffect(u, "Advanced")) return "advance";
+    if (startedEngaged(state, u)) return "fall_back";
+    return "move";
+  }
+  if (phase === "charge" && hasEffect(u, "Charged")) return "charge";
+  return "move";
+}
+
+/** The checks the rules lift for this kind of move. A rule with a condition the engine can't check is a reminder until
+    its name is in `ticks`; then it applies. */
+export function moveLifts(rules, kind, ticks = []) {
+  const lifted = new Set(), applied = [], reminders = [];
+  for (const r of rules || []) {
+    for (const tag of r.lifts || []) {
+      const [check, type] = String(tag).split(":");
+      if (type && type !== kind) continue;
+      const when = ruleCondition([r.name, r.summary, r.text].filter(Boolean).join(" ")).when;
+      if (when && !ticks.includes(r.name)) { if (!reminders.some((x) => x.rule === r.name && x.check === check)) reminders.push({ rule: r.name, check, when }); continue; }
+      lifted.add(check);
+      if (!applied.some((x) => x.rule === r.name && x.check === check)) applied.push({ rule: r.name, check });
+    }
+  }
+  return { lifted, applied, reminders };
+}
+
+/** The whole check of a unit's move: its type, cost against the allowance, and every problem with its model and leg. */
+export function moveCheck(state, u, ctx, { rules = [] } = {}) {
+  const kind = moveType(state, u), { lifted, applied, reminders } = moveLifts(rules, kind, u.moveTicks || []);
+  const mc = moveCost(state, u, ctx, lifted), routes = routesOf(u), issues = [];
+  mc.models.forEach((m, i) => {
+    if (m.used === "straight") return;
+    const r = routes[i];
+    for (let k = 0; k + 1 < r.length; k++)
+      for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: is.text.replace("{leg}", k + 1) });
+  });
+  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back"].includes(kind))
+    (u.models || []).forEach((m, i) => {
+      const p = modelPolygon(u, m);
+      for (const e of state.units || []) {
+        if (e.side === u.side || !isOnTable(e)) continue;
+        if ((e.models || []).some((em) => !em.slain && polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS))
+          issues.push({ check: "end_engaged", model: i, text: `model ${i + 1} ends within ${ENGAGEMENT_RANGE}″ of ${e.name}`, against: e.name });
+      }
+    });
+  for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
+  const al = allowance(u);
+  if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}″ is over the ${al}″ allowance` });
+  return { kind, allowance: al, cost: mc.cost, left: al == null ? null : round2(al - mc.cost), used: mc.models.some((m) => m.used === "route") ? "route" : "straight",
+    legs: Math.max(1, ...mc.models.map((m) => m.legs)), models: mc.models, issues, applied, reminders };
 }

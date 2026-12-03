@@ -658,8 +658,8 @@ export function canCrossSolid(u) {
   return false;
 }
 
-/** Validate a straight move of unit u to (x,y,angle) against terrain obstacles. */
-export function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+/** Where a unit would end at (x, y, angle): the terrain its models would stand on. */
+export function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0) {
   const issues = [];
   const after = modelPolygons(u, x, y, angle);
   for (const poly of after) {
@@ -671,6 +671,12 @@ export function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
       if (onPiece(pc, poly)) { issues.push("Model would end on a terrain piece"); break; }
     }
   }
+  return [...new Set(issues)];
+}
+
+/** Validate a straight move of unit u to (x,y,angle) against terrain obstacles. */
+export function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+  const issues = endTerrainIssues(ctx, u, x, y, angle);
   if (!canCrossDense(u)) {
     const from = (u.models || []).map((m) => modelCenter(u, m)), to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
     outer: for (let i = 0; i < from.length; i++) {

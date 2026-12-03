@@ -386,6 +386,21 @@ export function turnFromText(txt) {
 }
 
 /** Add derived tags to a rule {name, summary|text|when_text…}. Explicit arrays on the rule are kept and merged. */
+/* The move checks a rule's text lets a unit ignore: "<check>" or "<check>:<move type>", the type read from the same sentence. */
+const LIFT_CHECKS = [
+  ["pass_models", /move(?:s|d)? (?:horizontally )?through (?:enemy )?models/i],
+  ["cross_dense", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
+  ["cross_solid", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
+];
+const LIFT_TYPES = [["charge", /charge move/i], ["fall_back", /fall(?:s|ing)? back/i], ["advance", /advance/i], ["move", /normal move/i], ["pile_in", /pile[- ]?in/i], ["consolidate", /consolidat/i]];
+function liftsFromText(txt) {
+  const out = [];
+  for (const sentence of String(txt).split(/(?<=[.;!?])\s+/)) {
+    const types = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
+    for (const [check, re] of LIFT_CHECKS) if (re.test(sentence)) for (const t of types.length ? types : [null]) out.push(t ? check + ":" + t : check);
+  }
+  return out;
+}
 export function tagRule(rule) {
   if (rule._tagged) return rule;
   const txt = [rule.name, rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ");
@@ -395,6 +410,7 @@ export function tagRule(rule) {
   rule.events = merge(rule.events, pick("events"));
   rule.conditions = merge(rule.conditions, pick("conditions"));
   rule.affects = merge(rule.affects, pick("affects"));
+  rule.lifts = merge(rule.lifts, liftsFromText(txt));
   const ph = rule.events.map((e) => PHASE_OF_EVENT[e]).filter(Boolean);
   rule.phases = merge(rule.phases?.length ? rule.phases : [], rule.phases?.length ? [] : ph.length ? ph : ["any"]);
   rule.turn ??= turnFromText(txt);
@@ -429,11 +445,11 @@ export function rulesForUnit(lib, sheets, opts = {}) {
   for (const s of sheets) {
     if (!s) continue;
     const full = lib.abilities?.[s.slug] || null;
-    const abil = full ? full.map(([name, kind, summary]) => ({ name, kind, summary })) : s.abilities || [];
+    const abil = full ? full.map(([name, kind, summary, extra]) => ({ name, kind, summary, ...(extra?.lifts ? { lifts: extra.lifts } : {}) })) : s.abilities || [];
     for (const a of abil) {
       if (a.kind === "faction") continue; // army rules come from the faction list below
       const core = !a.summary && findCore(a.name);
-      add({ name: a.name, kind: a.kind || "ability", summary: a.summary || core?.summary || "" , unit: s.name }, sheets.length > 1 ? s.name : "Unit");
+      add({ name: a.name, kind: a.kind || "ability", summary: a.summary || core?.summary || "", unit: s.name, ...(a.lifts ? { lifts: a.lifts } : {}) }, sheets.length > 1 ? s.name : "Unit");
     }
     for (const [kind, event, phase] of [["ranged", "select_to_shoot", "shooting"], ["melee", "select_to_fight", "fight"]])
       for (const w of weaponAbilityNames(s, kind)) {

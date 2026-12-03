@@ -215,3 +215,62 @@ test("a nudge in a visit costs the nudge, not the move already made", () => {
   E.recordMoves(s);
   assert.equal(s.log.findLast((e) => e.kind === "move" && e.correction).distance, 1);
 });
+
+test("move type follows the game state, and an override wins", () => {
+  const u = inf(1, "p1", 20, 20, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 20, 30, 1, { baseSize: 25.4 });
+  const s = game([u, foe]);
+  s.turn.phase = "movement";
+  E.resetOrigin(u);
+  assert.equal(E.moveType(s, u), "move");
+  E.addEffect(s, u, { label: "Advanced", expires: "end_of_turn" });
+  assert.equal(E.moveType(s, u), "advance");
+  E.removeEffect(s, u, "Advanced");
+  u.origin.models = [{ x: 20, y: 28.5 }]; // started 1" from the enemy's edge
+  assert.equal(E.moveType(s, u), "fall_back");
+  s.turn.phase = "charge";
+  assert.equal(E.moveType(s, u), "move");
+  E.addEffect(s, u, { label: "Charged", expires: "end_of_turn" });
+  assert.equal(E.moveType(s, u), "charge");
+  u.moveKind = "surge";
+  assert.equal(E.moveType(s, u), "surge");
+  assert.ok(E.MOVE_KINDS.includes("surge"));
+});
+test("the full check lists each problem once, with its leg and model", () => {
+  const u = inf(1, "p1", 10, 10, 1, { baseSize: 25.4, move: 30 }), a = inf(2, "p2", 14.5, 11, 1, { baseSize: 25.4 }), b = inf(3, "p2", 19, 13, 1, { baseSize: 25.4 });
+  const s = game([u, a, b]), ctx = E.terrainContext([]);
+  s.turn.phase = "movement";
+  E.resetOrigin(u);
+  u.x = 19; u.y = 12; // ends touching enemy b
+  u.routes = [[[10, 10, 0], [12, 10, 0], [19, 12, 0]]]; // the second leg runs through enemy a
+  const c = E.moveCheck(s, u, ctx);
+  const pass = c.issues.filter((i) => i.check === "pass_models");
+  assert.equal(pass.length, 1);
+  assert.equal(pass[0].leg, 1);
+  assert.equal(pass[0].model, 0);
+  assert.match(pass[0].text, /^leg 2 passes through/);
+  assert.equal(c.issues.filter((i) => i.check === "end_engaged").length, 1);
+  assert.equal(c.kind, "move");
+  s.turn.phase = "charge"; u.moveKind = "charge";
+  assert.equal(E.moveCheck(s, u, ctx).issues.some((i) => i.check === "end_engaged"), false);
+  const over = inf(4, "p1", 30, 30, 1, { move: 3 });
+  over.origin = { x: 30, y: 30, angle: 0, models: [{ x: 30, y: 30 }] }; over.x = 36;
+  const g = E.moveCheck(game([over]), over, ctx);
+  assert.ok(g.issues.some((i) => i.check === "allowance" && i.text === "6″ is over the 3″ allowance"), JSON.stringify(g.issues));
+  assert.equal(g.left, -3);
+});
+test("a rule that lets the unit move through models on a charge lifts that check for charges only", () => {
+  const r = E.tagRule({ name: "Barge", summary: "When this unit makes a charge move it can move through models." });
+  assert.deepEqual(r.lifts, ["pass_models:charge"]);
+  assert.equal(E.moveLifts([r], "charge").lifted.has("pass_models"), true);
+  assert.equal(E.moveLifts([r], "move").lifted.has("pass_models"), false);
+});
+test("a lift with a condition the engine can't check is a reminder until ticked", () => {
+  const r = E.tagRule({ name: "Sneak", summary: "If this unit is within range of an objective, it can move through models." });
+  assert.equal(E.moveLifts([r], "move").reminders.length, 1);
+  assert.equal(E.moveLifts([r], "move", ["Sneak"]).lifted.has("pass_models"), true);
+});
+test("an ability row's explicit lifts are merged", () => {
+  const sheet = { slug: "x", name: "X", keywords: [], abilities: [] };
+  const rs = E.rulesForUnit({ rules: { core: [] }, abilities: { x: [["A", "unit", "Does a thing.", { lifts: ["cross_dense"] }]] } }, [sheet]);
+  assert.ok(rs.find((r) => r.name === "A").lifts.includes("cross_dense"));
+});

@@ -71,17 +71,6 @@ var EFFECTS = Object.freeze({
   snapShot: () => "hits only on an unmodified 6; no critical hits; no hit re-rolls"
 });
 
-// js/engine/routes.js
-var centresOf = (u) => (u.models || []).map((m) => {
-  const c = modelCenter(u, m);
-  return [round2(c.x), round2(c.y)];
-});
-function currentMoveCost(u) {
-  if (!Number.isFinite(u.moveCost) || !Array.isArray(u.moveCostAt)) return null;
-  const now = centresOf(u);
-  return now.length === u.moveCostAt.length && now.every((p, i) => Math.abs(p[0] - u.moveCostAt[i][0]) < 0.011 && Math.abs(p[1] - u.moveCostAt[i][1]) < 0.011) ? u.moveCost : null;
-}
-
 // js/engine/vocabulary.js
 var VOCAB = null;
 var KW = [];
@@ -751,6 +740,20 @@ function turnFromText(txt) {
   if (/\byour (turn|command|movement|shooting|charge|fight) phase|\bin your (turn|command|movement|shooting|charge|fight)/i.test(txt)) return "yours";
   return "either";
 }
+var LIFT_CHECKS = [
+  ["pass_models", /move(?:s|d)? (?:horizontally )?through (?:enemy )?models/i],
+  ["cross_dense", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
+  ["cross_solid", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i]
+];
+var LIFT_TYPES = [["charge", /charge move/i], ["fall_back", /fall(?:s|ing)? back/i], ["advance", /advance/i], ["move", /normal move/i], ["pile_in", /pile[- ]?in/i], ["consolidate", /consolidat/i]];
+function liftsFromText(txt) {
+  const out = [];
+  for (const sentence of String(txt).split(/(?<=[.;!?])\s+/)) {
+    const types = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
+    for (const [check, re] of LIFT_CHECKS) if (re.test(sentence)) for (const t of types.length ? types : [null]) out.push(t ? check + ":" + t : check);
+  }
+  return out;
+}
 function tagRule(rule) {
   if (rule._tagged) return rule;
   const txt = [rule.name, rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ");
@@ -762,6 +765,7 @@ function tagRule(rule) {
   rule.events = merge(rule.events, pick("events"));
   rule.conditions = merge(rule.conditions, pick("conditions"));
   rule.affects = merge(rule.affects, pick("affects"));
+  rule.lifts = merge(rule.lifts, liftsFromText(txt));
   const ph = rule.events.map((e) => PHASE_OF_EVENT[e]).filter(Boolean);
   rule.phases = merge(rule.phases?.length ? rule.phases : [], rule.phases?.length ? [] : ph.length ? ph : ["any"]);
   rule.turn ??= turnFromText(txt);
@@ -794,11 +798,11 @@ function rulesForUnit(lib, sheets, opts = {}) {
   for (const s of sheets) {
     if (!s) continue;
     const full = lib.abilities?.[s.slug] || null;
-    const abil = full ? full.map(([name, kind, summary]) => ({ name, kind, summary })) : s.abilities || [];
+    const abil = full ? full.map(([name, kind, summary, extra]) => ({ name, kind, summary, ...extra?.lifts ? { lifts: extra.lifts } : {} })) : s.abilities || [];
     for (const a of abil) {
       if (a.kind === "faction") continue;
       const core = !a.summary && findCore(a.name);
-      add({ name: a.name, kind: a.kind || "ability", summary: a.summary || core?.summary || "", unit: s.name }, sheets.length > 1 ? s.name : "Unit");
+      add({ name: a.name, kind: a.kind || "ability", summary: a.summary || core?.summary || "", unit: s.name, ...a.lifts ? { lifts: a.lifts } : {} }, sheets.length > 1 ? s.name : "Unit");
     }
     for (const [kind, event, phase] of [["ranged", "select_to_shoot", "shooting"], ["melee", "select_to_fight", "fight"]])
       for (const w of weaponAbilityNames(s, kind)) {
@@ -1090,6 +1094,17 @@ var GENERIC = {
   ],
   damage: [["gen:d+1", "+1 D", charStep("D", "add")], ["gen:d-1", "\u22121 D", charStep("D", "sub")]]
 };
+
+// js/engine/routes.js
+var centresOf = (u) => (u.models || []).map((m) => {
+  const c = modelCenter(u, m);
+  return [round2(c.x), round2(c.y)];
+});
+function currentMoveCost(u) {
+  if (!Number.isFinite(u.moveCost) || !Array.isArray(u.moveCostAt)) return null;
+  const now = centresOf(u);
+  return now.length === u.moveCostAt.length && now.every((p, i) => Math.abs(p[0] - u.moveCostAt[i][0]) < 0.011 && Math.abs(p[1] - u.moveCostAt[i][1]) < 0.011) ? u.moveCost : null;
+}
 
 // js/engine/state.js
 var APP_NAME = "Grim Dark Battles";
@@ -2031,7 +2046,7 @@ function canCrossSolid(u) {
   if (!k.length) return !u.vehicle;
   return false;
 }
-function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0) {
   const issues = [];
   const after = modelPolygons(u, x, y, angle);
   for (const poly of after) {
@@ -2052,6 +2067,10 @@ function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
       }
     }
   }
+  return [...new Set(issues)];
+}
+function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+  const issues = endTerrainIssues(ctx, u, x, y, angle);
   if (!canCrossDense(u)) {
     const from = (u.models || []).map((m) => modelCenter(u, m)), to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
     outer: for (let i = 0; i < from.length; i++) {
