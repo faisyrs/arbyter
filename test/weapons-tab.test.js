@@ -252,3 +252,11 @@ test("swipe, wheel and keys change phase; going back is a visit", () => {
   assert.doesNotMatch(src, /confirm\("Go back to/);
   assert.doesNotMatch(src, /phaseBack/, "going back is never an undo");
 });
+
+test("wheel and a second finger rotate during a drag", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /function rotateDuringDrag\(/);
+  assert.match(html, /e\.shiftKey\?1:15/);
+  assert.match(html, /drag\.twist=/);
+  assert.match(html, /drag\.rotated/);
+});
