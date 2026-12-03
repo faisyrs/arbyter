@@ -2241,27 +2241,6 @@ function openLog() {
   turnPick = null;
   sheet("Game log", (b, rebuild) => {
     const st = gs();
-    const rows = (st.log || []).slice(-60).reverse();
-    if (!rows.length) b.append(el("p", { class: "muted" }, "Nothing logged yet."));
-    else b.append(el("p", { class: "muted", style: "margin:0 0 4px" }, "Long-press an entry to roll the game back to that point (as a copy)."));
-    const moments = new Map(E.logMoments(st.log || [], st).map((m, i) => [st.log[i], m]));
-    for (const l of rows) {
-      const row = el("div", { style: "font-size:12px;border-bottom:1px solid #2c4150;padding:2px 0;user-select:none;-webkit-user-select:none" }, el("span", { class: "muted" }, moments.get(l) + " · "), ruleText(E.entryText(l, st)));
-      onLongPress(row, () => {
-        row.parentElement.querySelector(".rowMenu")?.remove();
-        row.after(el("div", { class: "btns rowMenu", style: "margin:3px 0 6px 10px" },
-          l.seq ? btn("Roll back to here (copy)", () => rollBackCopy((p) => E.revisionForEntry(p, l.seq), "just after “" + E.entryText(l, st) + "”"), { cls: "primary" })
-            : el("span", { class: "muted" }, "This entry is from before rolling back was possible."),
-          btn("Cancel", (e) => e.target.closest(".rowMenu").remove())));
-      });
-      b.append(row);
-    }
-    const destroyed = units.filter((u) => u.locationState === "destroyed");
-    if (destroyed.length) b.append(el("h3", {}, "Destroyed units"), ...destroyed.map((u) => el("div", { class: "btns" }, el("span", { style: "flex:1;color:" + SIDE_COLOR[u.side] }, u.name + " (R" + (u.destroyedRound ?? "?") + ")"), btn("Select", () => { selected = u.id; render(); }))));
-    b.append(el("h3", {}, "Terrain obstacles (movement)"), el("div", { class: "btns" },
-      btn("Draw solid", () => startObstacle("solid")), btn("Draw low", () => startObstacle("low")),
-      btn("Remove last", () => { act({ type: "terrain", remove: "last" }); commit("save", "Obstacle removed"); }), el("span", { class: "muted" }, (st.obstacles?.length || 0) + " defined")),
-      el("p", { class: "muted" }, "Solid: no model may end on it; only INFANTRY, SWARM, BEASTS, MONSTER, MOBILE (and FLY) cross it. Low: no model may end on it. Line of sight: a sight line passing through a terrain area is blocked; lines into or out of one are fine (Sight in the shooting bar or Layers shades what the selected unit can't see)."));
     // Turn, army and phase: pick a moment of the game, then record things at it (VP scored at the end of the
     // opponent's turn, a forgotten effect), move the turn marker to it, or roll back to it as a copy.
     const t = st.turn, order = [t.first || E.SIDES[0], E.otherSide(t.first || E.SIDES[0])];
@@ -2286,6 +2265,28 @@ function openLog() {
         btn("Roll back to here (copy)", () => { const tp = { ...turnPick }; rollBackCopy((p) => E.revisionForTurn(p, tp.round === "deployment" ? "deployment" : { round: tp.round, active: tp.side, phase: tp.phase }), tp.round === "deployment" ? "the start of deployment" : "the start of " + label()); },
           { title: "A copy of the game as it was when this turn and phase began; this game is not changed" }),
         btn("First: " + SIDE_NAME[t.first], () => { st.turn.first = E.otherSide(st.turn.first); commit("turn"); turnPick = null; rebuild(); }, { title: "Which army takes the first turn of each round" }))].filter(Boolean)); // DOM append would print a skipped row as "null"
+    const rows = (st.log || []).slice(-60).reverse();
+    b.append(el("h3", {}, "Log"));
+    if (!rows.length) b.append(el("p", { class: "muted" }, "Nothing logged yet."));
+    else b.append(el("p", { class: "muted", style: "margin:0 0 4px" }, "Long-press an entry to roll the game back to that point (as a copy)."));
+    const moments = new Map(E.logMoments(st.log || [], st).map((m, i) => [st.log[i], m]));
+    for (const l of rows) {
+      const row = el("div", { style: "font-size:12px;border-bottom:1px solid #2c4150;padding:2px 0;user-select:none;-webkit-user-select:none" }, el("span", { class: "muted" }, moments.get(l) + " · "), ruleText(E.entryText(l, st)));
+      onLongPress(row, () => {
+        row.parentElement.querySelector(".rowMenu")?.remove();
+        row.after(el("div", { class: "btns rowMenu", style: "margin:3px 0 6px 10px" },
+          l.seq ? btn("Roll back to here (copy)", () => rollBackCopy((p) => E.revisionForEntry(p, l.seq), "just after “" + E.entryText(l, st) + "”"), { cls: "primary" })
+            : el("span", { class: "muted" }, "This entry is from before rolling back was possible."),
+          btn("Cancel", (e) => e.target.closest(".rowMenu").remove())));
+      });
+      b.append(row);
+    }
+    const destroyed = units.filter((u) => u.locationState === "destroyed");
+    if (destroyed.length) b.append(el("h3", {}, "Destroyed units"), ...destroyed.map((u) => el("div", { class: "btns" }, el("span", { style: "flex:1;color:" + SIDE_COLOR[u.side] }, u.name + " (R" + (u.destroyedRound ?? "?") + ")"), btn("Select", () => { selected = u.id; render(); }))));
+    b.append(el("h3", {}, "Terrain obstacles (movement)"), el("div", { class: "btns" },
+      btn("Draw solid", () => startObstacle("solid")), btn("Draw low", () => startObstacle("low")),
+      btn("Remove last", () => { act({ type: "terrain", remove: "last" }); commit("save", "Obstacle removed"); }), el("span", { class: "muted" }, (st.obstacles?.length || 0) + " defined")),
+      el("p", { class: "muted" }, "Solid: no model may end on it; only INFANTRY, SWARM, BEASTS, MONSTER, MOBILE (and FLY) cross it. Low: no model may end on it. Line of sight: a sight line passing through a terrain area is blocked; lines into or out of one are fine (Sight in the shooting bar or Layers shades what the selected unit can't see)."));
   });
 }
 

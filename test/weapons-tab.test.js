@@ -277,3 +277,10 @@ test("New game can start over with the same armies, or the same deployment; name
   assert.match(src, /async function deploymentEndState\(/);
   assert.match(src, /function renameSide\(/);
 });
+
+test("the Game log opens with the Turn section, above the log entries", () => {
+  const src = appSource();
+  const log = src.slice(src.indexOf('sheet("Game log"'), src.indexOf("/* ---------- obstacle drawing"));
+  const turn = log.indexOf('el("h3", {}, "Turn")'), entries = log.indexOf("Nothing logged yet.");
+  assert.ok(turn > 0 && entries > 0 && turn < entries, "Turn section comes before the log entries");
+});
