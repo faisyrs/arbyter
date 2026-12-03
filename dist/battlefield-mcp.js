@@ -1153,11 +1153,15 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set())
   if (!lifted.has("cross_dense") && !canCrossDense(u)) {
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
     const pts = [[0, 0], ...outlinePoints(local, 0.25)], at2 = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
-    const hit = pcs.length && steps.slice(1).some((_, i) => at2[i].some((p, k) => pcs.some((pc) => bboxHit(pc.b, p, at2[i + 1][k]) && wallRuns(pc, p, at2[i + 1][k]).length)));
-    if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall" });
+    pcs.forEach((pc, n) => {
+      const hit = steps.slice(1).some((_, i) => at2[i].some((p, k) => bboxHit(pc.b, p, at2[i + 1][k]) && wallRuns(pc, p, at2[i + 1][k]).length));
+      if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall", against: "dense " + (pc.id ?? n) });
+    });
   }
-  if (!lifted.has("cross_solid") && !canCrossSolid(u) && (ctx.solid || []).some(meets))
-    out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain" });
+  if (!lifted.has("cross_solid") && !canCrossSolid(u))
+    (ctx.solid || []).forEach((poly, n) => {
+      if (meets(poly)) out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain", against: "solid " + n });
+    });
   return out;
 }
 var legLegal = (state2, u, mi, a, b, ctx, lifted) => legIssues(state2, u, mi, a, b, ctx, lifted).length === 0;
@@ -1932,7 +1936,7 @@ function terrainContext(features = [], obstacles = []) {
       const k = JSON.stringify(r);
       if (!seenPiece.has(k)) {
         seenPiece.add(k);
-        pieces.push({ poly: r, type: f.feature_type, open: parts.open, floors: parts.floors });
+        pieces.push({ id: f.feature_id ?? null, poly: r, type: f.feature_type, open: parts.open, floors: parts.floors });
       }
     }
   }
@@ -2682,7 +2686,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
       const chk = moveCheck(state2, u, ctx, { rules });
       used = chk.cost;
       allow = chk.allowance;
-      for (const is of chk.issues) if (is.check !== "allowance") warnings.push(u.name + ": " + is.text);
+      for (const t of new Set(chk.issues.filter((is) => is.check !== "allowance").map((is) => is.text))) warnings.push(u.name + ": " + t);
       if (allow != null && used > allow + 1e-6) {
         const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
         if (opts.allow_overrun) warnings.push(t);

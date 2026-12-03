@@ -54,11 +54,16 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set()) {
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
     // Outline points are made once in the model's own frame and placed at each end, so point k at one end is point k at the other.
     const pts = [[0, 0], ...outlinePoints(local, 0.25)], at = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
-    const hit = pcs.length && steps.slice(1).some((_, i) => at[i].some((p, k) => pcs.some((pc) => bboxHit(pc.b, p, at[i + 1][k]) && wallRuns(pc, p, at[i + 1][k]).length)));
-    if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall" });
+    // One problem per wall crossed, each named by its piece, so tidying never trades one wall for another.
+    pcs.forEach((pc, n) => {
+      const hit = steps.slice(1).some((_, i) => at[i].some((p, k) => bboxHit(pc.b, p, at[i + 1][k]) && wallRuns(pc, p, at[i + 1][k]).length));
+      if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall", against: "dense " + (pc.id ?? n) });
+    });
   }
-  if (!lifted.has("cross_solid") && !canCrossSolid(u) && (ctx.solid || []).some(meets))
-    out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain" });
+  if (!lifted.has("cross_solid") && !canCrossSolid(u))
+    (ctx.solid || []).forEach((poly, n) => {
+      if (meets(poly)) out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain", against: "solid " + n });
+    });
   return out;
 }
 

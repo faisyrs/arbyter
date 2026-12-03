@@ -998,7 +998,7 @@ window.moveLeft = (u) => movedCheck(u)?.left ?? null;
 function issueLines(chk) {
   const groups = new Map();
   for (const i of chk?.issues || []) {
-    const text = i.text.replace(/^(leg|model) \d+ /, ""), key = i.check + "|" + (i.against ?? "") + "|" + text;
+    const text = i.text.replace(/^(leg|model) \d+ /, ""), key = i.check + "|" + (i.check.startsWith("cross_") ? "" : i.against ?? "") + "|" + text; // walls of a kind read as one line
     if (!groups.has(key)) groups.set(key, { text, legs: new Set(), models: new Set() });
     if (i.leg != null) groups.get(key).legs.add(i.leg + 1);
     else if (/^model \d+ /.test(i.text)) groups.get(key).models.add(i.model + 1);

@@ -312,3 +312,23 @@ test("a corner that keeps a route off a second enemy stays when the first is pas
   assert.ok(tidy.length >= 3, "the bend round U3 keeps a corner");
   for (let k = 0; k + 1 < tidy.length; k++) assert.ok(!E.legIssues(s, me, 0, tidy[k], tidy[k + 1], ctx).some((i) => i.against === "U3"), "no leg passes through U3");
 });
+
+// A path drawn through wall A, then round wall B: the straight line from the start crosses both.
+const line = (pts) => pts.slice(1).flatMap((b, i) => { const a = pts[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5); return Array.from({ length: n }, (_, k) => [a[0] + ((b[0] - a[0]) * (k + 1)) / n, a[1] + ((b[1] - a[1]) * (k + 1)) / n, 0]); });
+const throughAroundB = [[5, 12, 0], ...line([[5, 12], [14, 12], [14, 23], [24, 23], [24, 12]])];
+const throughA = [[5, 12, 0], ...line([[5, 12], [14, 12]])];
+for (const kind of ["dense", "solid"]) {
+  test(`a corner that keeps a route off a second ${kind} wall stays when the path crosses a first one anyway`, () => {
+    const A = sq(8, 8, 9, 16), B = sq(16, 4, 18, 20);
+    const ctx = kind === "dense" ? E.terrainContext([poly("A", "dense", A), poly("B", "dense", B)]) : E.terrainContext([], [{ kind: "solid", polygon: A }, { kind: "solid", polygon: B }]);
+    const me = inf(1, "p1", 5, 12, 1, { baseSize: 25.4, move: 40, vehicle: true, keywords: ["VEHICLE"] }); // a vehicle may cross neither kind
+    const s = game([me]), check = "cross_" + kind;
+    const walls = (a, b) => E.legIssues(s, me, 0, a, b, ctx).filter((i) => i.check === check).map((i) => i.against);
+    assert.equal(new Set(walls([5, 12, 0], [24, 12, 0])).size, 2, "each wall crossed is its own problem");
+    const tidy = E.tidyPath(s, me, 0, throughAroundB, ctx);
+    assert.ok(tidy.length > 2, "the bend round B keeps its corners");
+    const crossed = tidy.slice(1).flatMap((b, k) => walls(tidy[k], b));
+    assert.equal(new Set(crossed).size, 1, "only wall A is crossed, as drawn");
+    assert.equal(E.tidyPath(s, me, 0, throughA, ctx).length, 2, "a path through A alone is one leg");
+  });
+}

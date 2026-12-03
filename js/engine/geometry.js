@@ -235,7 +235,7 @@ export function terrainContext(features = [], obstacles = []) {
     if (f.feature_id != null) byId.set(f.feature_id, parts);
     for (const r of rings(f.geometry)) {
       const k = JSON.stringify(r);
-      if (!seenPiece.has(k)) { seenPiece.add(k); pieces.push({ poly: r, type: f.feature_type, open: parts.open, floors: parts.floors }); }
+      if (!seenPiece.has(k)) { seenPiece.add(k); pieces.push({ id: f.feature_id ?? null, poly: r, type: f.feature_type, open: parts.open, floors: parts.floors }); }
     }
   }
   for (const f of features) {

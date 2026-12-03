@@ -90,7 +90,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       else E.tidyRoutes(state, u, ctx, lifted);
       const chk = E.moveCheck(state, u, ctx, { rules });
       used = chk.cost; allow = chk.allowance;
-      for (const is of chk.issues) if (is.check !== "allowance") warnings.push(u.name + ": " + is.text);
+      for (const t of new Set(chk.issues.filter((is) => is.check !== "allowance").map((is) => is.text))) warnings.push(u.name + ": " + t);
       if (allow != null && used > allow + 1e-6) { /* no allowance (Move "-", e.g. AIRCRAFT): no check */ const t = u.name + " moves " + used.toFixed(2) + "″ > allowance " + allow.toFixed(2) + "″"; if (opts.allow_overrun) warnings.push(t); else fail(t); }
     }
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
