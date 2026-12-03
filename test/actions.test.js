@@ -297,3 +297,27 @@ test("back to start fails when the unit has no origin", () => {
   assert.throws(() => E.apply(s, { type: "move_reset", unit: "U1" }), /no move to undo/);
   assert.ok(!E.AGENT_ACTIONS.includes("move_reset") && E.ACTION_TYPES.includes("move_reset"));
 });
+
+const worldHeading = (u, i) => ((u.models[i].angle ?? 0) + (u.angle ?? 0));
+const wrapDiff = (a, b) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+const turnedVehicle = () => {
+  const s = started([inf(1, "p1", 10, 10, 3, { angle: 10 })]);
+  s.units[0].models.forEach((m, i) => { m.angle = 15 * i; }); E.resetOrigin(s.units[0]);
+  return s;
+};
+
+test("back to start for one model restores its world heading after the unit turned", () => {
+  const s = turnedVehicle(), u0 = s.units[0], o = u0.origin;
+  const r = E.apply(s, { type: "move", unit: "U1", x: 12, y: 10, rotation: 40 }).state;
+  const back = E.apply(r, { type: "move_reset", unit: "U1", model: 1 }).state.units[0], c = centreOf(back, 1);
+  assert.ok(Math.abs(c.x - o.models[1].x) < 1e-9 && Math.abs(c.y - o.models[1].y) < 1e-9);
+  assert.ok(wrapDiff(worldHeading(back, 1), o.models[1].angle + o.angle) < 1e-9, "world heading " + worldHeading(back, 1));
+});
+
+test("back to start for a turned vehicle unit restores each model's angle", () => {
+  const s = turnedVehicle(), o = s.units[0].origin;
+  const r = E.apply(s, { type: "move", unit: "U1", x: 12, y: 10, rotation: 40 }).state;
+  const back = E.apply(r, { type: "move_reset", unit: "U1" }).state.units[0];
+  assert.equal(back.angle, o.angle);
+  back.models.forEach((m, i) => assert.ok(wrapDiff(m.angle, o.models[i].angle) < 1e-9, "model " + i));
+});

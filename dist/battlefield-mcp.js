@@ -2775,7 +2775,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
             const w = o.models[only], a = (v.angle ?? 0) * Math.PI / 180, dx = w.x - v.x, dy = w.y - v.y, m2 = v.models[only];
             m2.x = dx * Math.cos(a) + dy * Math.sin(a);
             m2.y = -dx * Math.sin(a) + dy * Math.cos(a);
-            if (w.angle != null) m2.angle = w.angle;
+            if (w.angle != null) m2.angle = ((w.angle + oa - (v.angle ?? 0)) % 360 + 360) % 360;
             const routes = routesOf(v).map((r) => r.map((p) => [...p]));
             routes[only] = [[w.x, w.y, oa]];
             v.routes = routes;

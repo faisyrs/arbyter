@@ -319,4 +319,5 @@ test("Back to start is in the hold menu and on Backspace", () => {
   assert.match(html, /act==='reset'/);
   assert.match(src, /e\.key !== "Backspace"\) return;[\s\S]{0,600}window\.resetToStart\(/);
   assert.match(src, /window\.resetToStart = /);
+  assert.match(src, /if \(modelMode && !h\) return;/); // Model mode acts on the hovered model only
 });

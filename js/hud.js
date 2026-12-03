@@ -206,9 +206,11 @@ document.addEventListener("keydown", (e) => {
 window.awayFromStart = (u, mi = -1) => {
   const o = u?.origin;
   if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
-  const far = (m, i) => { const c = E.modelCenter(u, m), w = o.models[i]; return Math.hypot(c.x - w.x, c.y - w.y) > 0.05 || (w.angle != null && Math.abs((((m.angle ?? 0) - w.angle) % 360 + 540) % 360 - 180) > 0.5); };
+  const wrap = (d) => Math.abs((((d % 360) + 540) % 360) - 180);
+  // Headings are compared in the world: a model's angle is local to its unit's.
+  const far = (m, i) => { const c = E.modelCenter(u, m), w = o.models[i]; return Math.hypot(c.x - w.x, c.y - w.y) > 0.05 || (w.angle != null && wrap((m.angle ?? 0) + (u.angle ?? 0) - w.angle - (o.angle ?? 0)) > 0.5); };
   if (mi >= 0) return !!u.models[mi] && far(u.models[mi], mi);
-  return Math.abs(((((u.angle ?? 0) - (o.angle ?? 0)) % 360) + 540) % 360 - 180) > 0.5 || u.models.some(far);
+  return wrap((u.angle ?? 0) - (o.angle ?? 0)) > 0.5 || u.models.some(far);
 };
 /** Back to start: the unit (or one model, mi) returns to where its current move began, with its route cleared. */
 window.resetToStart = (u, mi = -1) => {
@@ -220,10 +222,12 @@ window.resetToStart = (u, mi = -1) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Backspace") return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,select,textarea,[contenteditable]") || document.querySelector("dialog[open]")) return;
-  const h = hover && unitById(hover.id), u = h || unitById(selected);
+  const h = hover && unitById(hover.id);
+  if (modelMode && !h) return; // Model mode acts on the hovered model only
+  const u = h || unitById(selected);
   if (!u || u.locationState !== "deployed") return;
   e.preventDefault();
-  window.resetToStart(u, modelMode && h ? hover.mi : -1);
+  window.resetToStart(u, modelMode ? hover.mi : -1);
 });
 scoreBtn.onclick = () => openSummary();
 const phaseBar = el("div", { id: "phaseBar", role: "toolbar", "aria-label": "Phase actions" });

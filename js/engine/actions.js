@@ -171,7 +171,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
             // The unit may have turned since: express the origin point in the unit's present frame.
             const w = o.models[only], a = ((v.angle ?? 0) * Math.PI) / 180, dx = w.x - v.x, dy = w.y - v.y, m = v.models[only];
             m.x = dx * Math.cos(a) + dy * Math.sin(a); m.y = -dx * Math.sin(a) + dy * Math.cos(a);
-            if (w.angle != null) m.angle = w.angle;
+            // The entry's angle is local to the origin's unit angle; the unit may have turned since.
+            if (w.angle != null) m.angle = ((w.angle + oa - (v.angle ?? 0)) % 360 + 360) % 360;
             const routes = E.routesOf(v).map((r) => r.map((p) => [...p]));
             routes[only] = [[w.x, w.y, oa]];
             v.routes = routes;
