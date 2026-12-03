@@ -22,15 +22,15 @@ export function recordMoves(state) {
   state.log ??= [];
   for (const u of state.units) {
     if (u.locationState !== "deployed" || !u.origin) continue;
-    const mode = u.moveMode || "move";
-    const i = state.log.findIndex((e) => e.kind === "move" && String(e.unit) === String(u.id) && e.mode === mode && sameTurn(e, t));
+    const mode = u.moveMode || "move", fix = !!t.visit; // during a correction visit, moves are logged as corrections
+    const i = state.log.findIndex((e) => e.kind === "move" && String(e.unit) === String(u.id) && e.mode === mode && !!e.correction === fix && sameTurn(e, t));
     const e = i >= 0 ? state.log[i] : null;
     const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
     const ms = (u.models || []).map((m) => modelCenter(u, m));
     const distance = round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     if (e) { if (still) state.log.splice(i, 1); else Object.assign(e, { name: u.name, to, distance }); }
-    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, from, fromModels: start, to, distance });
+    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance });
   }
 }
 
@@ -181,7 +181,9 @@ export function entryText(e, state) {
   const pre = e.by === "ai" && e.kind !== "proposal" ? "AI: " : "";
   const t = (() => {
     switch (e.kind) {
-      case "move": return e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
+      case "move": return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
+      case "visit": return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
+      case "visit_end": return "Returned to Round " + e.to?.round + " · " + side(e.to?.active) + " · " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance": return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";
       case "charge": return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
       case "placement": return e.name + " " + (placeText(e.action) || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");

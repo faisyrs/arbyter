@@ -225,6 +225,11 @@ function expireEffects(state, moment) {
 /** Advance to the next phase. Ends turns and rounds automatically. Returns a summary. */
 export function advancePhase(state, opts = {}) {
   upgradeState(state);
+  if (state.turn?.visit) { // Next during a correction visit goes straight back: nothing expires, no CP, no prompts
+    const t0 = state.turn, from = { round: t0.round, active: t0.active, phase: t0.phase };
+    returnFromVisit(state);
+    return { from, to: { ...state.turn }, turnEnded: false, roundEnded: false, gameOver: false, expired: [], prompts: [], returned: true };
+  }
   recordMoves(state); // moves not yet saved are logged before this phase's origins go
   for (const u of state.units) if (u.models?.some((m) => m.slain)) removeSlain(state, u); // casualties still marked go now
   const t = state.turn;
@@ -267,9 +272,79 @@ export function setPhase(state, { round, active, phase }) {
   if (round != null) state.turn.round = clamp(Math.floor(round), 1, 5);
   if (active && SIDES.includes(active)) state.turn.active = active;
   if (phase && PHASES.includes(phase)) state.turn.phase = phase;
-  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; if (u.locationState === "deployed") resetOrigin(u); }
+  delete state.turn.visit; // setting the turn outright ends any correction visit
+  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; delete u.visitSpent; if (u.locationState === "deployed") resetOrigin(u); }
   log(state, { kind: "phase_set", to: { ...state.turn } });
   return state.turn;
+}
+
+/* ---------- correction visits ---------- */
+
+const centres = (u) => (u.models || []).map((m) => { const p = modelCenter(u, m); return [p.x, p.y]; });
+
+/** Go back to an earlier phase to correct the board. Nothing is rewound: units stay where they are, and the game is
+    really in that phase (anything it allows works). turn.visit remembers the phase it came from (the first one, when
+    going back again) and each unit's origin there. Each unit's move in the visited phase continues: u.visitSpent is
+    the distance logged for it, and its allowance (advance, charge roll, pile in) is restored, so a nudge shares it. */
+export function visitPhase(state, { round, active, phase }) {
+  upgradeState(state);
+  recordMoves(state);
+  const t = state.turn;
+  if (!t.visit) {
+    const saved = {};
+    for (const u of state.units) if (u.locationState === "deployed") {
+      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
+    }
+    t.visit = { from: { round: t.round, active: t.active, phase: t.phase, ...(t.over ? { over: true } : {}) }, saved };
+  }
+  delete t.over;
+  if (round != null) t.round = clamp(Math.floor(round), 1, 5);
+  if (active && SIDES.includes(active)) t.active = active;
+  if (phase && PHASES.includes(phase)) t.phase = phase;
+  const here = (e) => e.round === t.round && e.side === t.active && e.phase === t.phase;
+  for (const u of state.units) {
+    delete u.extraMove; delete u.visitSpent; u.bonus = 0; delete u.moveMode;
+    if (u.locationState !== "deployed") continue;
+    const mine = (e) => String(e.unit) === String(u.id) && here(e);
+    const e = (state.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
+    resetOrigin(u, e?.mode);
+    u.visitSpent = Number(e?.distance) || 0;
+    if (t.phase === "movement") { const a = (state.log || []).findLast((x) => x.kind === "advance" && mine(x)); if (a) u.bonus = Number(a.dice?.[0]) || 0; }
+    else if (t.phase === "charge") { const c = (state.log || []).findLast((x) => x.kind === "charge" && mine(x)); if (c) u.bonus = Number(c.roll) - Number(u.move || 0); }
+    else if (t.phase === "fight") u.bonus = PILE_IN - Number(u.move || 0);
+  }
+  log(state, { kind: "visit", to: { round: t.round, active: t.active, phase: t.phase } });
+  return t;
+}
+
+/** End a correction visit: back to the phase it came from, with no start-of-phase steps (nothing expires, no CP, no
+    prompts). Each unit's origin there is restored, shifted by however far a correction moved it, so a nudge never
+    counts as a move in the later phase. Without a visit, nothing changes. */
+export function returnFromVisit(state) {
+  const t = state.turn, v = t?.visit;
+  if (!v) return t;
+  recordMoves(state);
+  t.round = v.from.round; t.active = v.from.active; t.phase = v.from.phase;
+  if (v.from.over) t.over = true;
+  for (const u of state.units) {
+    delete u.visitSpent; delete u.extraMove; u.bonus = 0; delete u.moveMode;
+    if (u.locationState !== "deployed") continue;
+    const sv = v.saved?.[u.id];
+    if (!sv?.origin) { resetOrigin(u); continue; }
+    const o = structuredClone(sv.origin), now = centres(u);
+    if (now.length === sv.at.length && o.models?.length === now.length) {
+      o.models = o.models.map((p, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return dx || dy ? { ...p, x: p.x + dx, y: p.y + dy } : p; });
+      if (u.x !== sv.x || u.y !== sv.y) { o.x += u.x - sv.x; o.y += u.y - sv.y; }
+    }
+    u.origin = o;
+    if (sv.moveMode) u.moveMode = sv.moveMode;
+    u.bonus = sv.bonus;
+    if (sv.extraMove) u.extraMove = true;
+    measureOrigin(u);
+  }
+  delete t.visit;
+  log(state, { kind: "visit_end", to: { round: t.round, active: t.active, phase: t.phase } });
+  return t;
 }
 
 /** Whether a drag on the board may move this unit now. Before the battle anything goes; a move started with

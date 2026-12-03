@@ -1396,3 +1396,69 @@ test("move_start: an off-board unit fails", () => {
   s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "shooting", started: true };
   assert.throws(() => E.apply(s, { type: "move_start", unit: 1, mode: "other", allowance: 2 }), /unit is off-board/);
 });
+
+const visitGame = () => {
+  const s = game([inf(1, "p1", 10, 10), inf(2, "p2", 30, 40)]);
+  s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(s.units[0]); E.resetOrigin(s.units[1]);
+  return s;
+};
+
+test("visit: going back rewinds nothing and keeps the phase's move distance", () => {
+  let s = visitGame();
+  s.units[0].y += 5.8;
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  assert.equal(s.turn.phase, "charge");
+  const cp = s.score.p1.cp, y = s.units[0].y;
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  let u1 = s.units[0];
+  assert.equal(s.turn.phase, "movement");
+  assert.equal(s.turn.visit.from.phase, "charge");
+  assert.ok(Math.abs(u1.visitSpent - 5.8) < 0.01);
+  assert.equal(u1.y, y);
+  u1.y += 0.2;
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  u1 = s.units[0];
+  assert.equal(s.turn.phase, "charge");
+  assert.equal(s.turn.visit, undefined);
+  assert.equal(s.score.p1.cp, cp);
+  assert.equal(u1.visitSpent, undefined);
+  const moves = s.log.filter((e) => e.kind === "move" && e.unit === 1);
+  const fix = moves.find((e) => e.correction);
+  assert.ok(fix && Math.abs(fix.distance - 0.2) < 0.01);
+  assert.match(E.entryText(fix), /adjusted 0\.2″ \(correction\)/);
+  assert.ok(Math.abs(moves.find((e) => !e.correction).distance - 5.8) < 0.01);
+  // The nudge corrected where the unit was: the charge phase doesn't count it as a new move.
+  assert.equal(moves.filter((e) => e.phase === "charge").length, 0);
+  assert.equal(E.measureOrigin(u1), 0);
+});
+
+test("visit: going back twice keeps where it came from; a finished game reopens", () => {
+  let s = visitGame();
+  s.turn.phase = "fight"; s.turn.over = true;
+  const before = structuredClone(s.units[0].origin);
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "shooting" }).state;
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  assert.equal(s.turn.visit.from.phase, "fight");
+  assert.equal(s.turn.over, undefined);
+  s = E.apply(s, { type: "phase", return: true }).state;
+  assert.equal(s.turn.phase, "fight");
+  assert.deepEqual(s.units[0].origin, before);
+});
+
+test("visit: return without a visit changes nothing", () => {
+  const s = visitGame();
+  const after = E.apply(s, { type: "phase", return: true }).state;
+  const strip = (x) => { const { log, logSeq, journal, ...rest } = structuredClone(x); return rest; };
+  assert.deepEqual(strip(after), strip(s));
+});
+
+test("readme names a correction visit", () => {
+  let s = visitGame();
+  s = E.apply(s, { type: "phase", to: "next" }).state;
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
+  assert.match(E.buildReadme({ state: s, side: "p2" }).join("\n"), /Correction visit: .*Movement/);
+  s = E.apply(s, { type: "phase", return: true }).state;
+  assert.doesNotMatch(E.buildReadme({ state: s, side: "p2" }).join("\n"), /Correction visit/);
+});

@@ -65,6 +65,7 @@ export function buildReadme(ctx) {
     else if (side && dep.next === side) lines.push(`Your turn to place ONE unit (${dep.remaining[side].length} left): propose_deployment {unit, action:'deploy', x, y} wholly inside your deployment zone (or action:'reserves'), then wait for approval. TITANIC units count as two placements.`);
     else lines.push(`${nm(dep.next)} places next (${dep.remaining[dep.next]?.length ?? 0} left)` + (side ? "; wait with get_events_since." : "."));
   } else if (t) lines.push(`Round ${t.round} · ${sideName(st, t.active)} turn · ${PHASE_LABEL[t.phase] || t.phase}${side ? " · you are " + sideName(st, side) + " (" + (turn === "yours" ? "your turn" : "opponent's turn") + ")" : ""}`);
+  if (t?.visit) { const f = t.visit.from; lines.push(`Correction visit: the player went back to ${PHASE_LABEL[t.phase] || t.phase} to adjust the board; it returns to Round ${f.round} · ${sideName(st, f.active)} turn · ${PHASE_LABEL[f.phase] || f.phase} next. Moves logged as corrections are adjustments, not new moves.`); }
   const notes = (ctx.notes || []).filter((n) => noteMatches(n, { tool: ctx.tool, phase: t?.phase, turn, units: ctx.units }));
   for (const n of notes) lines.push("📌 " + n.text);
   const g = t && !dep?.active && PHASE_GUIDE[t.phase];

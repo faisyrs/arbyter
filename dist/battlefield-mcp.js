@@ -150,8 +150,8 @@ function recordMoves(state2) {
   state2.log ??= [];
   for (const u of state2.units) {
     if (u.locationState !== "deployed" || !u.origin) continue;
-    const mode = u.moveMode || "move";
-    const i = state2.log.findIndex((e2) => e2.kind === "move" && String(e2.unit) === String(u.id) && e2.mode === mode && sameTurn(e2, t));
+    const mode = u.moveMode || "move", fix = !!t.visit;
+    const i = state2.log.findIndex((e2) => e2.kind === "move" && String(e2.unit) === String(u.id) && e2.mode === mode && !!e2.correction === fix && sameTurn(e2, t));
     const e = i >= 0 ? state2.log[i] : null;
     const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
     const ms = (u.models || []).map((m) => modelCenter(u, m));
@@ -160,7 +160,7 @@ function recordMoves(state2) {
     if (e) {
       if (still) state2.log.splice(i, 1);
       else Object.assign(e, { name: u.name, to, distance });
-    } else if (!still) log(state2, { kind: "move", unit: u.id, name: u.name, mode, from, fromModels: start, to, distance });
+    } else if (!still) log(state2, { kind: "move", unit: u.id, name: u.name, mode, ...fix ? { correction: true } : {}, from, fromModels: start, to, distance });
   }
 }
 function rollAdvance(state2, u, roll) {
@@ -279,7 +279,11 @@ function entryText(e, state2) {
   const t = (() => {
     switch (e.kind) {
       case "move":
-        return e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
+        return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
+      case "visit":
+        return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
+      case "visit_end":
+        return "Returned to Round " + e.to?.round + " \xB7 " + side(e.to?.active) + " \xB7 " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance":
         return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";
       case "charge":
@@ -1234,6 +1238,11 @@ function expireEffects(state2, moment2) {
 }
 function advancePhase(state2, opts = {}) {
   upgradeState(state2);
+  if (state2.turn?.visit) {
+    const t0 = state2.turn, from2 = { round: t0.round, active: t0.active, phase: t0.phase };
+    returnFromVisit(state2);
+    return { from: from2, to: { ...state2.turn }, turnEnded: false, roundEnded: false, gameOver: false, expired: [], prompts: [], returned: true };
+  }
   recordMoves(state2);
   for (const u of state2.units) if (u.models?.some((m) => m.slain)) removeSlain(state2, u);
   const t = state2.turn;
@@ -1285,14 +1294,97 @@ function setPhase(state2, { round, active, phase }) {
   if (round != null) state2.turn.round = clamp(Math.floor(round), 1, 5);
   if (active && SIDES.includes(active)) state2.turn.active = active;
   if (phase && PHASES.includes(phase)) state2.turn.phase = phase;
+  delete state2.turn.visit;
   for (const u of state2.units) {
     u.bonus = 0;
     delete u.moveMode;
     delete u.extraMove;
+    delete u.visitSpent;
     if (u.locationState === "deployed") resetOrigin(u);
   }
   log(state2, { kind: "phase_set", to: { ...state2.turn } });
   return state2.turn;
+}
+var centres = (u) => (u.models || []).map((m) => {
+  const p = modelCenter(u, m);
+  return [p.x, p.y];
+});
+function visitPhase(state2, { round, active, phase }) {
+  upgradeState(state2);
+  recordMoves(state2);
+  const t = state2.turn;
+  if (!t.visit) {
+    const saved = {};
+    for (const u of state2.units) if (u.locationState === "deployed") {
+      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
+    }
+    t.visit = { from: { round: t.round, active: t.active, phase: t.phase, ...t.over ? { over: true } : {} }, saved };
+  }
+  delete t.over;
+  if (round != null) t.round = clamp(Math.floor(round), 1, 5);
+  if (active && SIDES.includes(active)) t.active = active;
+  if (phase && PHASES.includes(phase)) t.phase = phase;
+  const here = (e) => e.round === t.round && e.side === t.active && e.phase === t.phase;
+  for (const u of state2.units) {
+    delete u.extraMove;
+    delete u.visitSpent;
+    u.bonus = 0;
+    delete u.moveMode;
+    if (u.locationState !== "deployed") continue;
+    const mine = (e2) => String(e2.unit) === String(u.id) && here(e2);
+    const e = (state2.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
+    resetOrigin(u, e?.mode);
+    u.visitSpent = Number(e?.distance) || 0;
+    if (t.phase === "movement") {
+      const a = (state2.log || []).findLast((x) => x.kind === "advance" && mine(x));
+      if (a) u.bonus = Number(a.dice?.[0]) || 0;
+    } else if (t.phase === "charge") {
+      const c = (state2.log || []).findLast((x) => x.kind === "charge" && mine(x));
+      if (c) u.bonus = Number(c.roll) - Number(u.move || 0);
+    } else if (t.phase === "fight") u.bonus = PILE_IN - Number(u.move || 0);
+  }
+  log(state2, { kind: "visit", to: { round: t.round, active: t.active, phase: t.phase } });
+  return t;
+}
+function returnFromVisit(state2) {
+  const t = state2.turn, v = t?.visit;
+  if (!v) return t;
+  recordMoves(state2);
+  t.round = v.from.round;
+  t.active = v.from.active;
+  t.phase = v.from.phase;
+  if (v.from.over) t.over = true;
+  for (const u of state2.units) {
+    delete u.visitSpent;
+    delete u.extraMove;
+    u.bonus = 0;
+    delete u.moveMode;
+    if (u.locationState !== "deployed") continue;
+    const sv = v.saved?.[u.id];
+    if (!sv?.origin) {
+      resetOrigin(u);
+      continue;
+    }
+    const o = structuredClone(sv.origin), now = centres(u);
+    if (now.length === sv.at.length && o.models?.length === now.length) {
+      o.models = o.models.map((p, k) => {
+        const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1];
+        return dx || dy ? { ...p, x: p.x + dx, y: p.y + dy } : p;
+      });
+      if (u.x !== sv.x || u.y !== sv.y) {
+        o.x += u.x - sv.x;
+        o.y += u.y - sv.y;
+      }
+    }
+    u.origin = o;
+    if (sv.moveMode) u.moveMode = sv.moveMode;
+    u.bonus = sv.bonus;
+    if (sv.extraMove) u.extraMove = true;
+    measureOrigin(u);
+  }
+  delete t.visit;
+  log(state2, { kind: "visit_end", to: { round: t.round, active: t.active, phase: t.phase } });
+  return t;
 }
 function phasePrompts(state2) {
   const t = state2.turn, p = [];
@@ -2719,10 +2811,17 @@ function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       case "phase": {
-        if (c.to === "next" || !c.to && !c.phase && c.round == null) {
+        if (c.visit) {
+          visitPhase(state2, { round: c.round, active: c.active, phase: c.to || c.phase });
+          applied.push({ op: "phase", to: { ...state2.turn }, visit: true });
+        } else if (c.return) {
+          const was = !!state2.turn?.visit;
+          returnFromVisit(state2);
+          applied.push({ op: "phase", to: { ...state2.turn }, returned: was });
+        } else if (c.to === "next" || !c.to && !c.phase && c.round == null) {
           if (!state2.turn?.started && !(state2.units || []).some(isOnTable)) fail("Nothing is on the table yet: deploy (or place) units before the battle starts");
           const r = advancePhase(state2);
-          applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver });
+          applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver, ...r.returned ? { returned: true } : {} });
         } else {
           if (c.reopen && state2.turn) delete state2.turn.over;
           setPhase(state2, { round: c.round, active: c.active, phase: c.to || c.phase });
@@ -2828,6 +2927,10 @@ function buildReadme(ctx) {
     else if (side && dep.next === side) lines.push(`Your turn to place ONE unit (${dep.remaining[side].length} left): propose_deployment {unit, action:'deploy', x, y} wholly inside your deployment zone (or action:'reserves'), then wait for approval. TITANIC units count as two placements.`);
     else lines.push(`${nm(dep.next)} places next (${dep.remaining[dep.next]?.length ?? 0} left)` + (side ? "; wait with get_events_since." : "."));
   } else if (t) lines.push(`Round ${t.round} \xB7 ${sideName(st, t.active)} turn \xB7 ${PHASE_LABEL[t.phase] || t.phase}${side ? " \xB7 you are " + sideName(st, side) + " (" + (turn === "yours" ? "your turn" : "opponent's turn") + ")" : ""}`);
+  if (t?.visit) {
+    const f = t.visit.from;
+    lines.push(`Correction visit: the player went back to ${PHASE_LABEL[t.phase] || t.phase} to adjust the board; it returns to Round ${f.round} \xB7 ${sideName(st, f.active)} turn \xB7 ${PHASE_LABEL[f.phase] || f.phase} next. Moves logged as corrections are adjustments, not new moves.`);
+  }
   const notes = (ctx.notes || []).filter((n) => noteMatches(n, { tool: ctx.tool, phase: t?.phase, turn, units: ctx.units }));
   for (const n of notes) lines.push("\u{1F4CC} " + n.text);
   const g = t && !dep?.active && PHASE_GUIDE[t.phase];

@@ -228,7 +228,13 @@ in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with
 - the app's: `revive_model`, `unit_edit` (wounds override, footprint, datasheet link, gear), `nerve_test`,
   `player_setup` (detachment, role, disposition, army name), `attack` (a resolved attack's damage allocations and log
   entry), `dice`, `declare` (reserves or embarked before placing), `start_deployment`, `finish_deployment`,
-  `roster_import`, `terrain`, `layout`.
+  `roster_import`, `terrain`, `layout`, `move_start` (a move of a chosen `mode` (`E.MOVE_MODES`) in any phase, with its
+  own `allowance`; the unit can be dragged until the phase changes).
+
+`phase` moves the turn marker: `to: "next"` advances (effects expire, CP is gained); `round`, `active`, `to` set it
+outright (`reopen` resumes a finished game). `visit: true` with `round`, `active`, `to` is a correction visit: the
+player goes back to fix the board, nothing is rewound, and `turn.visit` remembers where it came from. During a visit,
+`to: "next"` (or `return: true`) goes straight back, with no start-of-phase steps: nothing expires, no CP, no prompts.
 
 The journal: each state carries `journal`, the actions applied since the last save (`{ action, by, at }`), so a saved
 revision's `next_state.journal` lists the actions that produced it. The server starts a fresh journal for each proposal
@@ -236,7 +242,8 @@ revision's `next_state.journal` lists the actions that produced it. The server s
 change the units directly and are recorded with `E.recordAction`.
 
 ## State model (v2)
-Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}`, `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,
+Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}` (plus `visit
+{from, saved}` during a correction visit, and units' `visitSpent`: the distance already logged for them in the visited phase), `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,
 `log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),
 `locationState: destroyed`, `datasheet`, `keywords`, `oc`, `loadout`.
 
@@ -257,9 +264,11 @@ e.g. `{W: 4}`). `get_unit` returns `stats` per model kind. Cover eligibility is 
 `state.log` (last 300 entries) is written by the engine, so app and AI changes log alike. Every entry has `round`, `side`,
 `phase` (when it happened) and `seq` (numbered per game, so the entries one revision added can be found with `E.revisionEntries`).
 Kinds:
-- `move`: one per unit per phase and kind of move (`mode`: `move`, `charge`, `pile_in`, `consolidate`), with `from`, `to` (x, y,
+- `move`: one per unit per phase and kind of move (`mode`: one of `E.MOVE_MODES`), with `from`, `to` (x, y,
   angle) and `distance` (furthest model). Updated in place by later saves in the same phase, never duplicated; it goes away if the
   unit ends where it started. Moves are recorded at each save and before a phase change resets origins. None before the game starts.
+  A move made during a correction visit is a separate entry with `correction: true` ("adjusted 0.2″ (correction)"): an
+  adjustment to the board, not a new move.
 - `advance` (`dice`, `allowance`) and `charge` (`dice`, `roll`, `allowance`, `target`, `distance`, `reachable`). A charge
   succeeds when the roll exceeds the straight-line distance between the closest models, ignoring terrain, and at least one
   model can make a legal move that ends within engagement range (2″) of the target. `reachable` checks the first
@@ -269,6 +278,7 @@ Kinds:
   entry follows the unit to its final spot.
 - `stratagem`: `side`, `name`, `cp`, `unit`/`unitName`, `cpFrom`, `cpTo`.
 - `casualties` lists the removed models by number, kind and gear (`models`).
+- `visit` and `visit_end`: a correction visit began (`to`: the phase visited) or ended (`to`: the phase returned to).
 - `attack`, `damage`, `destroyed`, `revive`, `restored`, `effect`, `phase`, `phase_set`, `score`,
   `deployment_start`, `deployment_end`.
 - `proposal`: added to an AI proposal with its note. Every entry the proposal added carries `by: "ai"`. When the proposal
