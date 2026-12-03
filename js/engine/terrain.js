@@ -2,6 +2,9 @@
 // Terrain pieces and area shapes are defined once (the catalogue) and placed on a map (placements). Placing builds the
 // same feature rows a traced map carries, so sight, cover, movement and drawing read one list either way.
 
+/** Placements fitted worse than this (mean inches between outlines) are not used: the traced outline stays. */
+export const MAX_FIT_ERROR = 0.5;
+
 const close = (ring) => {
   const a = ring[0], b = ring[ring.length - 1];
   return a && b && (a[0] !== b[0] || a[1] !== b[1]) ? [...ring, a] : ring;
@@ -18,12 +21,12 @@ export function placeShape(ring, { x = 0, y = 0, angle = 0, mirrored = false } =
  * The map's features with its placements applied. A placed piece or area replaces the traced row it was fitted to
  * (source_feature_id) and a piece adds one `piece_floor` or `piece_low` row per part, parented to the placed piece.
  * Area groups (one objective area of several joined areas) are rebuilt from their placed areas. Without placements,
- * or for a placement whose catalogue entry is missing, the traced rows stand.
+ * or for a placement whose catalogue entry is missing or whose fit is poor, the traced rows stand.
  */
 export function placeTerrain(catalogue, placements, traced) {
   if (!placements?.length) return traced;
   const byId = new Map((catalogue || []).map((c) => [c.id, c]));
-  const used = placements.filter((p) => byId.has(p.catalogue_id));
+  const used = placements.filter((p) => byId.has(p.catalogue_id) && !(p.fit_error > MAX_FIT_ERROR));
   if (!used.length) return traced;
   const replaced = new Set(used.map((p) => p.source_feature_id).filter(Boolean));
   const tracedBy = new Map(traced.map((f) => [f.feature_id, f]));
