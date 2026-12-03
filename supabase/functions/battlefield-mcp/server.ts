@@ -133,7 +133,13 @@ Deno.serve(async (req) => {
     const key = encodeURIComponent(mapId);
     const maps = await api("battlefield_maps?id=eq." + key + "&select=*");
     if (maps.length !== 1) throw Error("Map not found");
-    const features = await api("battlefield_map_features?map_id=eq." + key + "&select=feature_id,feature_type,geometry&limit=2000");
+    const traced = await api("battlefield_map_features?map_id=eq." + key + "&select=feature_id,feature_type,geometry&limit=2000");
+    // Terrain placed from the catalogue; the traced outlines stand if the catalogue or placements can't be read.
+    let features = traced;
+    try {
+      const [catalogue, placements] = await Promise.all([api("terrain_catalogue?select=*"), api("battlefield_map_placements?map_id=eq." + key + "&select=*&limit=2000")]);
+      features = E.placeTerrain(catalogue, placements, traced);
+    } catch (_) { features = traced; }
     const m = { map: maps[0], features };
     mapCache.set(mapId, m);
     return m;

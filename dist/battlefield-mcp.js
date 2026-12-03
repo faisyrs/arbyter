@@ -2977,6 +2977,75 @@ function setSecondary(state2, side, c) {
   return entry(card.mode === "fixed" ? "choose" : "draw", card);
 }
 
+// js/engine/terrain.js
+var MAX_FIT_ERROR = 0.5;
+var close = (ring) => {
+  const a = ring[0], b = ring[ring.length - 1];
+  return a && b && (a[0] !== b[0] || a[1] !== b[1]) ? [...ring, a] : ring;
+};
+function placeShape(ring, { x = 0, y = 0, angle = 0, mirrored = false } = {}) {
+  const a = Number(angle) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), m = mirrored ? -1 : 1;
+  return ring.map(([px, py]) => {
+    const qx = px * m;
+    return [x + qx * c - py * s, y + qx * s + py * c];
+  });
+}
+function placeTerrain(catalogue, placements, traced) {
+  if (!placements?.length) return traced;
+  const byId = new Map((catalogue || []).map((c) => [c.id, c]));
+  const used = placements.filter((p) => byId.has(p.catalogue_id) && !(p.fit_error > MAX_FIT_ERROR));
+  if (!used.length) return traced;
+  const replaced = new Set(used.map((p) => p.source_feature_id).filter(Boolean));
+  const tracedBy = new Map(traced.map((f) => [f.feature_id, f]));
+  const out = traced.filter((f) => !replaced.has(f.feature_id));
+  const groups = /* @__PURE__ */ new Set();
+  for (const p of used) {
+    const c = byId.get(p.catalogue_id), src = tracedBy.get(p.source_feature_id);
+    const ring = close(placeShape(c.outline, p));
+    if (c.kind === "area") {
+      const group = p.group_id ?? src?.geometry?.logical_group_id ?? null;
+      if (group) groups.add(group);
+      out.push({
+        ...src,
+        feature_id: p.source_feature_id ?? p.placement_id,
+        feature_type: "terrain_area",
+        catalogue_id: c.id,
+        geometry: { ...src?.geometry || {}, type: "Polygon", coordinates: [ring], physical_component: true, logical_group_id: group }
+      });
+      continue;
+    }
+    const id = p.placement_id;
+    out.push({
+      feature_id: id,
+      feature_type: c.feature_type,
+      catalogue_id: c.id,
+      source_feature_id: p.source_feature_id ?? null,
+      geometry: { type: "Polygon", coordinates: [ring] }
+    });
+    for (const [kind, type] of [["floor", "piece_floor"], ["low", "piece_low"]])
+      (c.parts?.[kind] || []).forEach((r, i) => out.push({
+        feature_id: `${id}/${kind}-${i}`,
+        feature_type: type,
+        parent_feature_id: id,
+        geometry: { type: "Polygon", coordinates: [close(placeShape(r, p))] }
+      }));
+  }
+  for (const g of groups) {
+    const members = out.filter((f) => f.feature_type === "terrain_area" && f.geometry?.physical_component && f.geometry.logical_group_id === g);
+    const polys = members.map((f) => [f.geometry.coordinates[0]]);
+    const i = out.findIndex((f) => f.feature_id === g);
+    const row = { ...i >= 0 ? out[i] : { feature_id: g, feature_type: "terrain_area" } };
+    row.geometry = {
+      ...row.geometry || {},
+      physical_component: false,
+      ...polys.length === 1 ? { type: "Polygon", coordinates: polys[0] } : { type: "MultiPolygon", coordinates: polys }
+    };
+    if (i >= 0) out[i] = row;
+    else out.push(row);
+  }
+  return out;
+}
+
 // supabase/functions/battlefield-mcp/server.ts
 var URL_BASE = Deno.env.get("SUPABASE_URL");
 var PUBLIC_KEY = Deno.env.get("SUPABASE_ANON_KEY");
@@ -3122,7 +3191,14 @@ Deno.serve(async (req) => {
     const key = encodeURIComponent(mapId);
     const maps = await api("battlefield_maps?id=eq." + key + "&select=*");
     if (maps.length !== 1) throw Error("Map not found");
-    const features = await api("battlefield_map_features?map_id=eq." + key + "&select=feature_id,feature_type,geometry&limit=2000");
+    const traced = await api("battlefield_map_features?map_id=eq." + key + "&select=feature_id,feature_type,geometry&limit=2000");
+    let features = traced;
+    try {
+      const [catalogue, placements] = await Promise.all([api("terrain_catalogue?select=*"), api("battlefield_map_placements?map_id=eq." + key + "&select=*&limit=2000")]);
+      features = placeTerrain(catalogue, placements, traced);
+    } catch (_) {
+      features = traced;
+    }
     const m = { map: maps[0], features };
     mapCache.set(mapId, m);
     return m;

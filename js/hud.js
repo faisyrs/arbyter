@@ -57,7 +57,15 @@ function recordGesture(id, type = "move", extra = {}) {
 }
 window.recordGesture = recordGesture;
 window.recordAction = (action) => { if (!replay) E.recordAction(loadedMetadata, action); };
-const features = () => (activeCatalogMap?.features || []);
+// A map's terrain: its catalogue placements applied over the traced features (the traced ones when it has none).
+const placedCache = new WeakMap();
+const placedFeatures = (m) => {
+  if (!m) return [];
+  let hit = placedCache.get(m);
+  if (!hit || hit.src !== m.features) placedCache.set(m, (hit = { src: m.features, list: E.placeTerrain(m.catalogue, m.placements, m.features || []) }));
+  return hit.list;
+};
+const features = () => placedFeatures(activeCatalogMap);
 const objectives = () => E.objectivesFromFeatures(features());
 const terrain = () => E.terrainContext(features(), gs().obstacles);
 const online = () => !!(cloudSession && cloudGameId && cloudRevision !== null);
@@ -356,6 +364,8 @@ const MAP_STYLE = {
   attacker_territory: ["territory", "#b94b4b18", "#b94b4b88", 1], defender_territory: ["territory", "#4579b518", "#4579b588", 1],
   attacker_deployment: ["zones", "#b94b4b40", "#b94b4b", 1.5], defender_deployment: ["zones", "#4579b540", "#4579b5", 1.5],
   terrain_area: ["terrain", "#8d8d8d40", "#4a4a4a", 2], dense: ["dense", "#43895bcc", "#27633e", 1], light: ["dense", "#d6bd65cc", "#9a8037", 1],
+  // Parts of a piece: floors (a model may end there) drawn lighter, low sections (2" or lower) in their own shade.
+  piece_floor: ["dense", "#a9d8b4dd", "#27633e", 0.5], piece_low: ["dense", "#c7a77ccc", "#7a5a2e", 0.5],
 };
 const pathRings = (rs, Sx) => { ctx.beginPath(); for (const r of rs) { r.forEach(([x, y], i) => (i ? ctx.lineTo(x * Sx, y * Sx) : ctx.moveTo(x * Sx, y * Sx))); ctx.closePath(); } };
 // Name a deployment zone at the centre of its largest ring's bounding box.
@@ -381,7 +391,7 @@ window.drawCatalogMap = function (data) {
       // Zones and territories take the colour of the army that holds them, once attacker and defender are set.
       const owner = E.zoneSide(gs(), type), col = owner && SIDE_COLOR[owner];
       const zf = col ? col + fill.slice(7) : fill, zs = col ? col + stroke.slice(7) : stroke;
-      for (const f of data.features) {
+      for (const f of placedFeatures(data)) {
         if (f.feature_type !== type || (type === "terrain_area" && f.geometry.physical_component)) continue;
         pathRings(E.rings(f.geometry), Sx);
         ctx.fillStyle = zf; ctx.fill("evenodd"); ctx.strokeStyle = zs; ctx.lineWidth = lw; ctx.stroke();

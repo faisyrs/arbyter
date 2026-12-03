@@ -29,6 +29,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (p === "tabletop_games") return ok(q.get("select")?.startsWith("revision") ? [{ revision: db.game.revision }] : [structuredClone(db.game)]);
   if (p === "battlefield_maps") return ok([{ id: "m1", status: "verified", board_width: 44, board_height: 60 }]);
   if (p === "battlefield_map_features") return ok(db.features);
+  if (p === "terrain_catalogue") return db.placementsDown ? ok({ message: "down" }, 500) : ok(db.catalogue || []);
+  if (p === "battlefield_map_placements") return db.placementsDown ? ok({ message: "down" }, 500) : ok(db.placements || []);
   if (p === "tabletop_proposals" && init.method === "POST") { const r = { id: "p" + (db.proposals.length + 1), status: "pending", proposed_by: "u1", ...body }; db.proposals.push(r); return ok([r], 201); }
   // tabletop_resolve_proposal, as the migration defines it, for the signed-in player "u1".
   if (p === "rpc/tabletop_resolve_proposal") {
@@ -600,4 +602,22 @@ test("the AI's attack with save dice is resolved by allocation group; without da
     assert.deepEqual(r.applied[0].saves.map((x) => [x.die, x.saved]), [[1, false], [3, false], [4, false], [6, true]]);
     assert.equal(db.proposals.at(-1).proposed_state.units[1].models.filter((m) => m.slain).length, 3);
   } finally { db.datasheets.pop(); }
+});
+
+test("get_map places catalogue pieces over the traced outlines, and falls back to the traced map when placements fail", async () => {
+  db.features.push({ feature_id: "layer-9", feature_type: "dense", geometry: { type: "Polygon", coordinates: [[[19, 21], [21, 21], [21, 23], [19, 23], [19, 21]]] } });
+  db.catalogue = [{ id: "piece-x", kind: "piece", feature_type: "dense", outline: [[-1, -1], [1, -1], [1, 1], [-1, 1]], parts: { floor: [[[-1, -1], [0, -1], [0, 1], [-1, 1]]], low: [] } }];
+  db.placements = [{ map_id: "m1", placement_id: "pl-1", catalogue_id: "piece-x", x: 20, y: 22, angle: 0, mirrored: false, source_feature_id: "layer-9", fit_error: 0.1 }];
+  try {
+    const m = await call("get_map", { map_id: "m1" });
+    assert.equal(m.features.some((f) => f.feature_id === "layer-9"), false);
+    assert.equal(m.features.find((f) => f.feature_id === "pl-1").feature_type, "dense");
+    assert.equal(m.features.filter((f) => f.feature_type === "piece_floor").length, 1);
+    db.placementsDown = true;
+    const t = await call("get_map", { map_id: "m1" });
+    assert.ok(t.features.some((f) => f.feature_id === "layer-9"));
+    assert.equal(t.features.some((f) => f.feature_type === "piece_floor"), false);
+  } finally {
+    db.features.pop(); db.catalogue = []; db.placements = []; db.placementsDown = false;
+  }
 });
