@@ -113,6 +113,9 @@ Going back is not undo. It is for fixing mistakes and for nudging the board to m
 - **Going back further** (from Fight to Movement) works the same way. Anything already resolved in later phases, like shots fired or charges rolled, stays as it is.
 - **The log** records a correction as "Boyz adjusted 0.3″ (correction)". The MCP event feed carries the same line, so the AI sees it as a correction, not a new move.
 - **Going back in the board's normal flow** is a visit too. Today's ◂ button behaves like a swipe left.
+- **During a visit, the game really is in the visited phase** (as today's ◂ does), with a marker saying a visit is in progress and where it came from. Everything that phase allows works: the drag table, targets, stratagems, the turn brief. A forgotten shot or move can be made, because correcting a mistake may need that. The MCP turn brief and readme say a correction visit is in progress, and the AI may propose as normal. *(builder's call)*
+- **What a visit measures:** for the current turn and the one before it, the engine keeps a record of how far each unit moved in each phase, and with what move type. A nudge during a visit is measured straight from where the unit stands now. Its cost is the recorded distance for that phase plus the nudge. Example: Boyz moved 5.8″ in Movement, then charged and piled in. Visiting Movement allows a 0.2″ nudge from where they stand now. Later moves are not replayed. Without a record (an older save, or more than a turn back), the readout shows only the nudge's length. *(builder's call)*
+- **How far back:** visits reach as far as ◂ does today, into the previous turn included. *(builder's call)*
 
 ## Part 3: Routed moves
 
@@ -123,7 +126,7 @@ Going back is not undo. It is for fixing mistakes and for nudging the board to m
 - Dragging back along the last leg, to within about 0.5″ of its corner, removes that corner.
 - Model mode does the same for a single model's route.
 - Rotating (pivoting) is free and adds no corner. Round bases never need to turn; vehicles rotate as today.
-- **Ending a move:** a route ends when the player selects another unit, changes phase, or saves. After that, a new drag on the unit starts a new move only through "Move…" or a correction visit.
+- **One move per unit per phase:** dragging a unit again in the same phase continues its move. The same allowance applies, and each drag adds a corner. Selecting other units in between changes nothing. A fresh allowance needs "Move…" (a new move) or the next turn. *(builder's call, from the anti-goal: a plain drag never needs an extra step)*
 
 ### Cost
 
@@ -136,6 +139,7 @@ For each model, the cost is the straight line from its start if that line is leg
 | Ends within 2″ of an enemy unit | Normal, Advance, Fall Back (not Charge, Pile In, Consolidate, Surge) |
 | A leg passes through an enemy model's base | all moves, unless a rule allows it |
 | A leg crosses a dense terrain wall | models without a keyword in `CROSS_DENSE` |
+| A leg crosses a solid terrain wall | models without a keyword in `CROSS_SOLID` or FLY (today's `canCrossSolid`) |
 | Ends on terrain it can't end on | all moves (today's `terrainMoveIssues`) |
 | Cost over the allowance | all moves |
 
@@ -172,6 +176,7 @@ These work like the attack card:
 - **Rules the board can check** are applied and named in the readout. For example, a unit whose rules let it move through enemy models when charging has the pass-through check lifted for Charge moves, and the readout says which rule did it.
 - **Rules it can't check** appear as reminders with a tick box.
 - **Source:** rules are matched by tags on the content's rule text, through the engine's tagger. The tags say which check a rule lifts and for which move types. There are no special cases in code.
+- **Part 3 includes the content work:** the tag scheme in arbyter, plus tags in the private gdb-data repo for every rule in the two current armies that changes these checks. Keyword rules (FLY, and the `CROSS_DENSE` and `CROSS_SOLID` lists) stay keyword rules. *(builder's call)*
 
 ### The AI opponent
 
