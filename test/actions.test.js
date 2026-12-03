@@ -168,3 +168,48 @@ test("the battle can't start with nothing on the table: advancing the phase is r
   const one = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [inf(1, "p1", 10, 10)] });
   assert.equal(E.apply(one, { type: "phase", to: "next" }).state.turn.started, true, "with a unit on the table it advances as before");
 });
+
+test("a move with corners around an enemy is checked along the corners and costs the route", () => {
+  const s = started([inf(1, "p1", 10, 10, 1), inf(2, "p2", 12, 10, 1)]);
+  const around = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10, route: [[12, 12]] });
+  assert.ok(!around.warnings.some((w) => /passes through/.test(w)), JSON.stringify(around.warnings));
+  assert.equal(around.applied[0].moved, E.round2(2 * Math.hypot(2, 2)));
+  assert.equal(around.state.units[0].routes[0].length, 3, "the given corner is kept as given");
+  const straight = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 });
+  assert.ok(straight.warnings.some((w) => /^U1: leg 1 passes through U2/.test(w)), JSON.stringify(straight.warnings));
+});
+
+test("model_routes give each model its own corners; unit corners shift by the model's offset", () => {
+  const s = started([inf(1, "p1", 10, 10, 2), inf(2, "p2", 13, 10, 1)]);
+  const r = E.apply(s, { type: "move", unit: "U1", x: 15, y: 10, route: [[11, 12], [13, 12]] }, {}, { allow_overrun: true });
+  const u = r.state.units[0];
+  assert.deepEqual(u.routes[1].slice(0, 2).map((p) => p.map(E.round2)), [[11.4, 10, 0], [12.4, 12, 0]], "model 2 starts 1.4 right of the unit centre");
+  const per = E.apply(s, { type: "move", unit: "U1", x: 15, y: 10, model_routes: [[[11, 12]]] }, {}, { allow_overrun: true });
+  assert.equal(per.state.units[0].routes[0].length, 3);
+  assert.equal(per.state.units[0].routes[1].length, 2, "a model with no list goes straight");
+  assert.throws(() => E.apply(s, { type: "move", unit: "U1", x: 15, y: 10, route: [["a", 1]] }), /route is a list/);
+});
+
+test("a move costing more than the allowance by its route fails unless allow_overrun", () => {
+  const s = started([inf(1, "p1", 10, 10, 1), inf(2, "p2", 13, 10, 1)]);
+  const a = { type: "move", unit: "U1", x: 16, y: 10, route: [[13, 14]] };
+  assert.throws(() => E.apply(s, a), /moves 10\.00″ > allowance 6\.00″/);
+  const r = E.apply(s, a, {}, { allow_overrun: true });
+  assert.ok(r.warnings.some((w) => /U1 moves 10\.00″ > allowance/.test(w)), JSON.stringify(r.warnings));
+  assert.equal(r.applied[0].moved, 10);
+});
+
+test("move_type sets the unit's move type, and rejects an unknown one", () => {
+  const s = started([inf(1, "p1", 10, 10, 1)]);
+  const r = E.apply(s, { type: "move_type", unit: "U1", kind: "advance" });
+  assert.equal(E.moveType(r.state, r.state.units[0]), "advance");
+  assert.throws(() => E.apply(s, { type: "move_type", unit: "U1", kind: "teleport" }), /kind must be one of/);
+  assert.ok(!E.AGENT_ACTIONS.includes("move_type") && E.ACTION_TYPES.includes("move_type"));
+});
+
+test("a move's rules come from world.rules", () => {
+  const s = started([inf(1, "p1", 10, 10, 1), inf(2, "p2", 12, 10, 1)]);
+  const rules = () => [{ name: "Fleet", lifts: ["pass_models"], summary: "", text: "" }];
+  const r = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 }, { rules });
+  assert.ok(!r.warnings.some((w) => /passes through/.test(w)), JSON.stringify(r.warnings));
+});

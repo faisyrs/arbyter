@@ -33,6 +33,14 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    removed drops out, and the survivors stay one unit; a nerve test covers every member, with the best Leadership.
    During deployment a `move` repositions a unit with no movement budget; it is checked instead for its deployment zone,
    more than 8″ from enemy models, overlaps and coherency (warnings).
+   A `move` (and `propose_move`) can carry the way the unit goes. `route` is `[[x, y], ...]`, the corners the unit's centre
+   takes between its start and `x`/`y`; each model follows them, shifted by its offset from the unit's centre.
+   `model_routes` is `[[[x, y], ...], ...]`: each model's own corners, in model order (an empty or missing list is a
+   straight line). Corners are kept as given. Without either, each model goes straight. Each model's legs are checked the
+   way the board checks a drawn route (`E.moveCheck`, with the unit's rules lifting what they allow): passing through enemy
+   models, crossing dense or solid terrain a model may not cross, ending within 2″ of an enemy (move, advance, fall back),
+   ending on terrain it can't. These are warnings, as `Unit: leg 2 passes through Riflemen`. A move costs the straight line
+   when that is clear, else its route, and that cost is the one checked against the allowance and logged.
    Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules). Hard errors reject the batch; warnings are returned.
    `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in
    the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.
@@ -228,7 +236,8 @@ in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with
 - the app's: `revive_model`, `unit_edit` (wounds override, footprint, datasheet link, gear), `nerve_test`,
   `player_setup` (detachment, role, disposition, army name), `attack` (a resolved attack's damage allocations and log
   entry), `dice`, `declare` (reserves or embarked before placing), `start_deployment`, `finish_deployment`,
-  `roster_import`, `terrain`, `layout`, `move_start` (a move of a chosen `mode` (`E.MOVE_MODES`) in any phase, with its
+  `roster_import`, `terrain`, `layout`, `move_type` (`kind` from `E.MOVE_KINDS`: the type of the unit's current move, which
+  picks the checks and rule exceptions that apply), `move_start` (a move of a chosen `mode` (`E.MOVE_MODES`) in any phase, with its
   own `allowance`; the unit can be dragged until the phase changes).
 
 `phase` moves the turn marker: `to: "next"` advances (effects expire, CP is gained); `round`, `active`, `to` set it
@@ -265,7 +274,9 @@ e.g. `{W: 4}`). `get_unit` returns `stats` per model kind. Cover eligibility is 
 `phase` (when it happened) and `seq` (numbered per game, so the entries one revision added can be found with `E.revisionEntries`).
 Kinds:
 - `move`: one per unit per phase and kind of move (`mode`: one of `E.MOVE_MODES`), with `from`, `to` (x, y,
-  angle) and `distance` (furthest model). Updated in place by later saves in the same phase, never duplicated; it goes away if the
+  angle) and `distance` (furthest model; the route's cost when the move went round something, with `routed: true` and
+  each model's `routes`). `moveKind` is the type of move (`move`, `advance`, `fall_back`, `charge`...) and gives the text its
+  verb: "advances 9.5″ (route)". Updated in place by later saves in the same phase, never duplicated; it goes away if the
   unit ends where it started. Moves are recorded at each save and before a phase change resets origins. None before the game starts.
   A move made during a correction visit is a separate entry with `correction: true` ("adjusted 0.2″ (correction)"): an
   adjustment to the board, not a new move.

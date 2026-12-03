@@ -17,6 +17,8 @@ const db = {
 };
 import { readFileSync } from "node:fs";
 import { loadFixture, stratRows } from "./fixtures/content.js";
+import * as E from "../js/engine.js";
+const E_reset = (u) => E.resetOrigin(u);
 const STRATS = stratRows(loadFixture("stratagems"));
 db.contentDocuments = ["rules", "abilities"].map((key) => ({ key, body: loadFixture(key) }));
 db.game.state.setup.players.p1.detachment = "Test Horde";
@@ -527,6 +529,32 @@ test("get_events_since gives an attack's dice and steps, also when it did no dam
     const line = e.events[0].log.find((l) => l.includes("Service rifle"));
     assert.match(line, /hit 3\+ \[1→1, 2\] = 0 hits; no damage/, JSON.stringify(e.events[0]));
   } finally { db.game = saved; db.events = events; }
+});
+
+test("propose_move with route returns the route's issues, and the event feed reports the move's cost and type", async () => {
+  const saved = structuredClone(db.game);
+  const st = db.game.state;
+  st.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  st.units.push(inf(5, "p2", 10, 50, 1, { name: "Blocker" }));
+  Object.assign(st.units.find((u) => u.name === "Truck"), { move: 14, diam: 2 });
+  for (const u of st.units) E_reset(u);
+  try {
+    const bare = await call("propose_move", { game_id: "g1", unit: "Truck", x: 15, y: 50 });
+    assert.match(bare.warning || "", /Truck: leg 1 passes through Blocker/, JSON.stringify(bare));
+    const r = await call("propose_move", { game_id: "g1", unit: "Truck", x: 15, y: 50, route: [[10, 54]] });
+    assert.equal(r.error, undefined, r.error);
+    assert.ok(!/passes through/.test(r.warning || ""), JSON.stringify(r));
+    assert.equal(r.applied[0].moved, 12.81, JSON.stringify(r.applied));
+    const next = db.proposals.at(-1).proposed_state;
+    const entry = next.log.find((e) => e.kind === "move");
+    assert.deepEqual([entry.distance, entry.routed, entry.moveKind], [12.81, true, "move"], JSON.stringify(entry));
+    db.game.revision = 6;
+    db.events = [{ revision: 6, action: "propose", created_at: "2026-12-01T00:00:00Z", prior_state: saved.state, next_state: next }];
+    const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
+    assert.ok(e.events[0].log.some((l) => /Truck moves 12\.81″ \(route\)/.test(l)), JSON.stringify(e.events[0].log));
+    next.units.find((u) => u.name === "Truck").moveKind = "advance";
+    assert.match(E.entryText({ ...entry, moveKind: "advance" }, next), /advances 12\.81″ \(route\)/);
+  } finally { db.game = saved; db.events = []; db.proposals.length = 0; }
 });
 
 test("AI tools take p1/p2 only, refuse games saved by an older version, and save version 2", async () => {

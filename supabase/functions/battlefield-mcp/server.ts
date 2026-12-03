@@ -11,6 +11,7 @@ const SIDE = { type: "string", enum: ["p1", "p2"] };
 const GAME = { type: "string", description: "Game UUID from list_games" };
 const KEEP = { type: "boolean", description: "Keep your other pending proposals (default: this one replaces them)" };
 const UNIT = { type: "string", description: "Unit id or exact name" };
+const POINT = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
 
 const INSTRUCTIONS = `${E.APP_NAME}: a tabletop emulator, not a rules engine. Coordinates are inches from the top-left of a 44x60 board.
 Efficient opponent loop: (1) get_turn_brief(game_id, side) once per phase; (2) query rules only as needed (get_datasheet, get_stratagems with now=true, search_rules (e.g. {game_id, unit, event:['advance']} or {now:true}), measure, check_visibility, objective_control, get_applicable_scoring);
@@ -35,6 +36,8 @@ const changeSchema = {
     precision: { type: "boolean", description: "attack: the weapon can pick out characters: with saves, the first character's group takes the attacks first; with chunks, a chosen character may take the damage first" },
     unit: UNIT,
     x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" },
+    route: { type: "array", items: POINT, description: "move/pile_in/consolidate: the corners the unit's centre takes between its start and x/y, as [x, y] pairs; each model follows them shifted by its offset. The move is checked and costed along them (without, straight from the start; legs through enemy models or terrain a model may not cross are warnings)" },
+    model_routes: { type: "array", items: { type: "array", items: POINT }, description: "move/pile_in/consolidate: each model's own corners (in model order, as [x, y] pairs; an empty or missing list is a straight line), instead of route" },
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
     action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
@@ -78,7 +81,7 @@ const tools: any[] = [
   { name: "send_message", description: "Post a chat message to the game table (shown to the player)", inputSchema: { type: "object", properties: { game_id: GAME, text: { type: "string" }, side: SIDE }, required: ["game_id", "text"] } },
   { name: "get_battlefield", description: "Full saved game state (large). Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
   { name: "get_unit", description: "Full record for one unit", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT }, required: ["game_id", "unit"] } },
-  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
+  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: POINT, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs" }, model_routes: { type: "array", items: { type: "array", items: POINT }, description: "each model's own corners, instead of route" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
   { name: "propose_location", description: "Stage embark, disembark, reserves, drop in, quick arrival or deploy reserves.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["embark", "disembark", "reserves", "drop in", "quick arrival", "deploy reserves"] }, transport_id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, disembark: { type: "number" }, enemy: { type: "number" }, edge: { type: "number" } }, required: ["game_id", "unit", "action"] } },
   { name: "propose_deployment", description: "Stage initial deployment (deploy/reserves/embark) for an undeployed unit.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["deploy", "reserves", "embark"] }, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, models: { type: "array", items: { type: "object" } }, transport_id: { type: "string" } }, required: ["game_id", "unit", "action"] } },
   { name: "withdraw_proposal", description: "Take back your pending proposal(s) so the player no longer sees them: one by proposal_id, or all of yours in the game. A new proposal already replaces your earlier pending ones (unless keep_pending), so use this only to cancel without proposing again.", inputSchema: { type: "object", properties: { game_id: GAME, proposal_id: { type: "string" } }, required: ["game_id"] } },
@@ -207,6 +210,14 @@ Deno.serve(async (req) => {
     sheetCache.set(key, ds);
     return fixed(ds);
   };
+  /** Every rule that applies to a unit (its own and its attached units', army, detachment), tagged: what search_rules lists. */
+  const rulesForUnit = async (state: any, u: any) => {
+    const group = (() => { try { return E.attachedGroup(state, u); } catch { return [u]; } })();
+    const sheets = (await Promise.all(group.map((x: any) => datasheetFor(x)))).filter(Boolean);
+    const faction = sheets[0] ? E.stratFaction(sheets[0]) : E.sideFaction(state, u.side);
+    const detachment = E.playerSetup(state, u.side).detachment || null;
+    return E.rulesForUnit({ rules: await contentDoc("rules"), strats: [], abilities: (await contentDoc("abilities")).units || {} }, sheets, { detachment, faction });
+  };
   const compactSheet = (d: any) => d && ({
     name: d.name, faction: d.faction, base: d.base, source: d.source_url,
     profiles: d.profiles, ranged: d.ranged, melee: d.melee,
@@ -235,7 +246,12 @@ Deno.serve(async (req) => {
     const { m, ctx } = await terrainFor(state);
     for (const [i, c] of changes.entries()) { const t = c?.type ?? c?.op; if (!E.AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op"); }
     const needsCatalog = changes.some((c: any) => (c?.type ?? c?.op) === "secondary");
-    const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : undefined };
+    // The rules that lift a move's checks come from the same library find_targets and search_rules read, as the board's would.
+    const moving = new Set<any>();
+    for (const c of changes) if (["move", "pile_in", "consolidate"].includes(c?.type ?? c?.op) && c.unit != null) { const u = E.findUnit(state, c.unit); if (u) for (const v of E.unitMembers(state, u)) moving.add(v.id); }
+    const ruleMap = new Map<any, any[]>();
+    for (const id of moving) ruleMap.set(id, await rulesForUnit(state, E.findUnit(state, id)));
+    const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : undefined, rules: (u: any) => ruleMap.get(u.id) ?? [] };
     // A proposal's journal is the AI's changes in it, on top of the saved state.
     const r = E.applyAll(E.startJournal(state), changes, world, { by: "ai", ...opts });
     for (const k of Object.keys(state)) delete state[k];
@@ -315,7 +331,7 @@ Deno.serve(async (req) => {
       }
       case "propose_move": case "propose_location": case "propose_deployment": {
         const game = await loadGame(a.game_id);
-        const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation } : { op: name === "propose_location" ? "location" : "deploy", ...a };
+        const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation, route: a.route, model_routes: a.model_routes } : { op: name === "propose_location" ? "location" : "deploy", ...a };
         const next = structuredClone(game.state);
         const r = await applyChanges(next, [change], { allow_overrun: false });
         if (name === "propose_deployment") {

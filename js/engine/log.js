@@ -2,7 +2,7 @@
 import { RULESET } from "../ruleset.js";
 import { catalog, findUnit, maxWounds } from "./datasheets.js";
 import { modelCenter, round2, unitDistance } from "./geometry.js";
-import { currentMoveCost } from "./routes.js";
+import { currentMoveCost, moveType } from "./routes.js";
 import { EPS, PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
 import { ARRIVAL, canonicalArrival, label } from "./vocabulary.js";
 
@@ -33,8 +33,10 @@ export function recordMoves(state) {
     const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
     const distance = routed ? round2(cost) : straight, routes = routed ? u.routes.map((r) => r.map((p) => p.map(round2))) : null;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
-    if (e) { if (still) state.log.splice(i, 1); else { Object.assign(e, { name: u.name, to, distance }); if (routes) e.routes = routes; else delete e.routes; } }
-    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance, ...(routes ? { routes } : {}) });
+    // `moveKind` is the move's type (move, advance, fall_back...); the entry's own `kind` is "move".
+    const moveKind = moveType(state, u);
+    if (e) { if (still) state.log.splice(i, 1); else { Object.assign(e, { name: u.name, to, distance, moveKind }); if (routes) { e.routes = routes; e.routed = true; } else { delete e.routes; delete e.routed; } } }
+    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance, ...(routes ? { routes } : {}) });
   }
 }
 
@@ -185,7 +187,7 @@ export function entryText(e, state) {
   const pre = e.by === "ai" && e.kind !== "proposal" ? "AI: " : "";
   const t = (() => {
     switch (e.kind) {
-      case "move": return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
+      case "move": return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.moveKind] || MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance) + (e.routed ? " (route)" : "");
       case "visit": return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
       case "visit_end": return "Returned to Round " + e.to?.round + " · " + side(e.to?.active) + " · " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance": return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";

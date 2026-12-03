@@ -159,14 +159,20 @@ function recordMoves(state2) {
     const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
     const distance = routed ? round2(cost) : straight, routes = routed ? u.routes.map((r) => r.map((p) => p.map(round2))) : null;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
+    const moveKind = moveType(state2, u);
     if (e) {
       if (still) state2.log.splice(i, 1);
       else {
-        Object.assign(e, { name: u.name, to, distance });
-        if (routes) e.routes = routes;
-        else delete e.routes;
+        Object.assign(e, { name: u.name, to, distance, moveKind });
+        if (routes) {
+          e.routes = routes;
+          e.routed = true;
+        } else {
+          delete e.routes;
+          delete e.routed;
+        }
       }
-    } else if (!still) log(state2, { kind: "move", unit: u.id, name: u.name, mode, ...fix ? { correction: true } : {}, from, fromModels: start, to, distance, ...routes ? { routes } : {} });
+    } else if (!still) log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, from, fromModels: start, to, distance, ...routes ? { routes } : {} });
   }
 }
 function rollAdvance(state2, u, roll) {
@@ -285,7 +291,7 @@ function entryText(e, state2) {
   const t = (() => {
     switch (e.kind) {
       case "move":
-        return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance);
+        return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.moveKind] || MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance) + (e.routed ? " (route)" : "");
       case "visit":
         return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
       case "visit_end":
@@ -386,8 +392,8 @@ function threatMap(state2, side, limit = 3) {
 function describeChanges(prev, next) {
   const out = [];
   if (!prev || !next) return out;
-  const pt = prev.turn || {}, nt = next.turn || {};
-  if (pt.round !== nt.round || pt.active !== nt.active || pt.phase !== nt.phase)
+  const pt2 = prev.turn || {}, nt = next.turn || {};
+  if (pt2.round !== nt.round || pt2.active !== nt.active || pt2.phase !== nt.phase)
     out.push({ type: "phase", text: "Round " + nt.round + " \xB7 " + sideName(next, nt.active) + " \xB7 " + (PHASE_LABEL[nt.phase] || nt.phase) });
   for (const s of SIDES) {
     const a = prev.score?.[s] || {}, b = next.score?.[s] || {};
@@ -1101,6 +1107,72 @@ var GENERIC = {
 };
 
 // js/engine/routes.js
+var SWEEP_INSET = 0.05;
+var SWEEP_TURN_STEP = 5;
+function localBase(u, m) {
+  const { w, h } = modelDims(u, m), hw = w / 2, hh = h / 2;
+  const kx = hw > SWEEP_INSET ? (hw - SWEEP_INSET) / hw : 0, ky = hh > SWEEP_INSET ? (hh - SWEEP_INSET) / hh : 0;
+  return modelPolygon(u, { ...m, x: 0, y: 0, angle: 0 }, 0, 0, 0).map(([px, py]) => [px * kx, py * ky]);
+}
+function place(pts, m, x, y, angle) {
+  const a = ((Number(m.angle) || 0) + Number(angle)) * Math.PI / 180, c = Math.cos(a), d = Math.sin(a);
+  return pts.map(([px, py]) => [x + px * c - py * d, y + px * d + py * c]);
+}
+var boundsOf = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return { x0, y0, x1, y1 };
+};
+var near = (a, b) => !(a.x1 + EPS < b.x0 || b.x1 + EPS < a.x0 || a.y1 + EPS < b.y0 || b.y1 + EPS < a.y0);
+function legSteps(a, b) {
+  const turn = (((b[2] ?? 0) - (a[2] ?? 0)) % 360 + 540) % 360 - 180;
+  const n = Math.max(1, Math.ceil(Math.abs(turn) / SWEEP_TURN_STEP - 1e-9));
+  return Array.from({ length: n + 1 }, (_, i) => [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, (a[2] ?? 0) + turn * i / n]);
+}
+function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set()) {
+  const m = u.models?.[mi];
+  if (!m) return [];
+  const out = [], steps = legSteps(a, b), local = localBase(u, m);
+  const polys = steps.map(([x, y, ang]) => place(local, m, x, y, ang));
+  const hulls = polys.slice(1).map((p, i) => convexHull([...polys[i], ...p])), hb = hulls.map(boundsOf);
+  const meets = (poly) => {
+    const pb = boundsOf(poly);
+    return hulls.some((h, i) => near(hb[i], pb) && polyDistance(h, poly) < EPS);
+  };
+  if (!lifted.has("pass_models"))
+    for (const e of state2.units || []) {
+      if (e.side === u.side || !isOnTable(e)) continue;
+      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
+      if (bases.some(meets)) out.push({ check: "pass_models", model: mi, text: `leg {leg} passes through ${e.name}`, against: e.name });
+    }
+  if (!lifted.has("cross_dense") && !canCrossDense(u)) {
+    const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
+    const pts = [[0, 0], ...outlinePoints(local, 0.25)], at2 = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
+    const hit = pcs.length && steps.slice(1).some((_, i) => at2[i].some((p, k) => pcs.some((pc) => bboxHit(pc.b, p, at2[i + 1][k]) && wallRuns(pc, p, at2[i + 1][k]).length)));
+    if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall" });
+  }
+  if (!lifted.has("cross_solid") && !canCrossSolid(u) && (ctx.solid || []).some(meets))
+    out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain" });
+  return out;
+}
+var legLegal = (state2, u, mi, a, b, ctx, lifted) => legIssues(state2, u, mi, a, b, ctx, lifted).length === 0;
+var MIN_STEP = 0.25;
+var pt = (p, a) => [p.x, p.y, a];
+var lengthOf = (r) => r.reduce((s, p, i) => i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
+function routesOf(u) {
+  const n = (u.models || []).length;
+  if (Array.isArray(u.routes) && u.routes.length === n) return u.routes;
+  const o = u.origin?.models, oa = u.origin?.angle ?? u.angle ?? 0;
+  return (u.models || []).map((m, i) => {
+    const now = pt(modelCenter(u, m), u.angle ?? 0);
+    return [o?.length === n ? pt(o[i], oa) : now, now];
+  });
+}
 var centresOf = (u) => (u.models || []).map((m) => {
   const c = modelCenter(u, m);
   return [round2(c.x), round2(c.y)];
@@ -1109,6 +1181,112 @@ function currentMoveCost(u) {
   if (!Number.isFinite(u.moveCost) || !Array.isArray(u.moveCostAt)) return null;
   const now = centresOf(u);
   return now.length === u.moveCostAt.length && now.every((p, i) => Math.abs(p[0] - u.moveCostAt[i][0]) < 0.011 && Math.abs(p[1] - u.moveCostAt[i][1]) < 0.011) ? u.moveCost : null;
+}
+function tidyPath(state2, u, mi, path, ctx, lifted = /* @__PURE__ */ new Set()) {
+  if (path.length < 2) return path.map((p) => [...p]);
+  const last = path[path.length - 1], pts = [path[0]];
+  for (let i = 1; i < path.length - 1; i++) {
+    const p = path[i], k = pts[pts.length - 1];
+    if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
+  }
+  pts.push(last);
+  const ok = (a, b) => legLegal(state2, u, mi, a, b, ctx, lifted), out = [pts[0]];
+  let anchor = 0;
+  while (anchor < pts.length - 1) {
+    if (ok(pts[anchor], last)) {
+      out.push(last);
+      break;
+    }
+    let j2 = anchor + 1;
+    while (j2 + 1 < pts.length && ok(pts[anchor], pts[j2 + 1])) j2++;
+    out.push(pts[j2]);
+    anchor = j2;
+  }
+  return out.map((p) => [...p]);
+}
+function moveCost(state2, u, ctx, lifted = /* @__PURE__ */ new Set()) {
+  const routes = routesOf(u), o = u.origin?.models, n = (u.models || []).length;
+  const models = (u.models || []).map((m, i) => {
+    const route = routes[i], now = pt(modelCenter(u, m), u.angle ?? 0), from = o?.length === n ? pt(o[i], u.origin.angle ?? 0) : route[0];
+    if (legLegal(state2, u, i, from, now, ctx, lifted)) return { cost: Math.hypot(now[0] - from[0], now[1] - from[1]), used: "straight", legs: 1 };
+    return { cost: lengthOf(route), used: "route", legs: Math.max(1, route.length - 1) };
+  });
+  return { cost: round2(Math.max(0, ...models.map((m) => m.cost))), models };
+}
+function tidyRoutes(state2, u, ctx, lifted = /* @__PURE__ */ new Set()) {
+  u.routes = routesOf(u).map((r, i) => tidyPath(state2, u, i, r, ctx, lifted));
+  u.moveCost = moveCost(state2, u, ctx, lifted).cost;
+  u.moveCostAt = centresOf(u);
+}
+var MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "other"];
+function startedEngaged(state2, u) {
+  const o = u.origin;
+  if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
+  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, o.angle ?? 0));
+  return (state2.units || []).some((e) => e.side !== u.side && isOnTable(e) && (e.models || []).some((em) => !em.slain && mine.some((p) => polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS)));
+}
+function moveType(state2, u) {
+  if (u.moveKind) return u.moveKind;
+  if (u.moveMode && u.moveMode !== "move") return u.moveMode;
+  const phase = state2.turn?.phase;
+  if (phase === "movement") {
+    if (hasEffect(u, "Advanced")) return "advance";
+    if (startedEngaged(state2, u)) return "fall_back";
+    return "move";
+  }
+  if (phase === "charge" && hasEffect(u, "Charged")) return "charge";
+  return "move";
+}
+function moveLifts(rules, kind, ticks = []) {
+  const lifted = /* @__PURE__ */ new Set(), applied = [], reminders = [];
+  for (const r of rules || []) {
+    for (const tag of r.lifts || []) {
+      const [check, type] = String(tag).split(":");
+      if (type && type !== kind) continue;
+      const when = ruleCondition([r.name, r.summary, r.text].filter(Boolean).join(" ")).when;
+      if (when && !ticks.includes(r.name)) {
+        if (!reminders.some((x) => x.rule === r.name && x.check === check)) reminders.push({ rule: r.name, check, when });
+        continue;
+      }
+      lifted.add(check);
+      if (!applied.some((x) => x.rule === r.name && x.check === check)) applied.push({ rule: r.name, check });
+    }
+  }
+  return { lifted, applied, reminders };
+}
+function moveCheck(state2, u, ctx, { rules = [] } = {}) {
+  const kind = moveType(state2, u), { lifted, applied, reminders } = moveLifts(rules, kind, u.moveTicks || []);
+  const mc = moveCost(state2, u, ctx, lifted), routes = routesOf(u), issues = [];
+  mc.models.forEach((m, i) => {
+    if (m.used === "straight") return;
+    const r = routes[i];
+    for (let k = 0; k + 1 < r.length; k++)
+      for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: is.text.replace("{leg}", k + 1) });
+  });
+  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back"].includes(kind))
+    (u.models || []).forEach((m, i) => {
+      const p = modelPolygon(u, m);
+      for (const e of state2.units || []) {
+        if (e.side === u.side || !isOnTable(e)) continue;
+        if ((e.models || []).some((em) => !em.slain && polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS))
+          issues.push({ check: "end_engaged", model: i, text: `model ${i + 1} ends within ${ENGAGEMENT_RANGE}\u2033 of ${e.name}`, against: e.name });
+      }
+    });
+  for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
+  const al = allowance(u);
+  if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}\u2033 is over the ${al}\u2033 allowance` });
+  return {
+    kind,
+    allowance: al,
+    cost: mc.cost,
+    left: al == null ? null : round2(al - mc.cost),
+    used: mc.models.some((m) => m.used === "route") ? "route" : "straight",
+    legs: Math.max(1, ...mc.models.map((m) => m.legs)),
+    models: mc.models,
+    issues,
+    applied,
+    reminders
+  };
 }
 
 // js/engine/state.js
@@ -1679,10 +1857,10 @@ function unitDistance(a, b) {
   return best;
 }
 function modelsInRange(attacker, target, range) {
-  const pa = modelPolygons(attacker), pt = modelPolygons(target);
+  const pa = modelPolygons(attacker), pt2 = modelPolygons(target);
   const out = pa.map((poly, i) => {
     let best = Infinity, idx = -1;
-    pt.forEach((q, j2) => {
+    pt2.forEach((q, j2) => {
       const d = polyDistance(poly, q);
       if (d < best) {
         best = d;
@@ -1752,11 +1930,11 @@ var JOIN_R = 0.25;
 function cornerJoins(areas) {
   const list = [];
   areas.forEach((g, gi) => g.forEach((r) => list.push({ r, gi, b: polyBounds(r) })));
-  const near = (b1, b2) => b1.x0 - JOIN_TOL <= b2.x1 && b2.x0 - JOIN_TOL <= b1.x1 && b1.y0 - JOIN_TOL <= b2.y1 && b2.y0 - JOIN_TOL <= b1.y1;
+  const near2 = (b1, b2) => b1.x0 - JOIN_TOL <= b2.x1 && b2.x0 - JOIN_TOL <= b1.x1 && b1.y0 - JOIN_TOL <= b2.y1 && b2.y0 - JOIN_TOL <= b1.y1;
   const out = [];
   for (let i = 0; i < list.length; i++) for (let j2 = i + 1; j2 < list.length; j2++) {
     const A = list[i], B = list[j2];
-    if (!near(A.b, B.b)) continue;
+    if (!near2(A.b, B.b)) continue;
     const contacts = [...A.r.filter((v) => edgeDist(v, B.r) < JOIN_TOL), ...B.r.filter((v) => edgeDist(v, A.r) < JOIN_TOL)];
     const clusters = [];
     for (const c of contacts) {
@@ -1940,18 +2118,18 @@ function modelObscured(ctx, a, b) {
 }
 var modelInCover = (ctx, poly) => [...ctx.light, ...ctx.ruins].some((r) => polyDistance(poly, r) < EPS);
 function unitVisibility(ctx, attacker, target, opts = {}) {
-  const pa = modelPolygons(attacker), pt = modelPolygons(target);
+  const pa = modelPolygons(attacker), pt2 = modelPolygons(target);
   const eligible = (j2) => {
     const k = modelView(target, target.models[j2] || {}).keywords;
     return k.length ? k.includes("INFANTRY") || k.includes("SWARM") : !target.vehicle;
   };
-  const tCover = pt.map((q, j2) => eligible(j2) && modelInCover(ctx, q));
-  const seenBy = pt.map(() => 0);
+  const tCover = pt2.map((q, j2) => eligible(j2) && modelInCover(ctx, q));
+  const seenBy = pt2.map(() => 0);
   const models = pa.map((poly, i) => {
     const sees = [], lines = [];
-    let near = Infinity;
-    pt.forEach((q, j2) => {
-      near = Math.min(near, polyDistance(poly, q));
+    let near2 = Infinity;
+    pt2.forEach((q, j2) => {
+      near2 = Math.min(near2, polyDistance(poly, q));
       const s = modelSight(ctx, poly, q);
       if (s.visible) {
         sees.push(j2);
@@ -1959,8 +2137,8 @@ function unitVisibility(ctx, attacker, target, opts = {}) {
         seenBy[j2]++;
       }
     });
-    const clearShot = sees.some((j2) => !tCover[j2] && !modelObscured(ctx, poly, pt[j2]));
-    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near), cover: sees.length > 0 && !clearShot };
+    const clearShot = sees.some((j2) => !tCover[j2] && !modelObscured(ctx, poly, pt2[j2]));
+    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near2), cover: sees.length > 0 && !clearShot };
   });
   const seeing = models.filter((m) => m.sees > 0);
   const range = opts.range;
@@ -1991,9 +2169,9 @@ function unitVisibility(ctx, attacker, target, opts = {}) {
     attackersTotal: pa.length,
     attackersWithCover: seeing.filter((m) => m.cover).length,
     targetModelsVisible: seenBy.filter((n) => n > 0).length,
-    targetModelsTotal: pt.length,
+    targetModelsTotal: pt2.length,
     targetInCover: seeing.length > 0 && seeing.every((m) => m.cover),
-    targetObscuredByDense: pt.length > 0 && pt.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
+    targetObscuredByDense: pt2.length > 0 && pt2.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
     weapons,
     models,
     note: "2D: sight runs base-to-base; terrain areas block lines passing through them and dense pieces' walls block lines crossing them (floors and low sections don't). Cover is per firing model (all models it sees are in cover): a target model is in cover if it touches a terrain area (INFANTRY/SWARM) or is obscured (no point on the firing model sees all of it past every terrain piece)."
@@ -2004,19 +2182,19 @@ function coherency(state2, u) {
   const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
   const n = polys.length;
   if (n < 2) return { ok: true, issues: [] };
-  const near = Array(n).fill(0);
+  const near2 = Array(n).fill(0);
   const issues = [];
   let worst = 0;
   for (let i = 0; i < n; i++)
     for (let j2 = i + 1; j2 < n; j2++) {
       const d = polyDistance(polys[i].poly, polys[j2].poly);
       if (d <= RULESET.coherency.range + EPS) {
-        near[i]++;
-        near[j2]++;
+        near2[i]++;
+        near2[j2]++;
       }
       worst = Math.max(worst, d);
     }
-  const isolated = polys.filter((_, i) => !near[i]).map((p) => p.label);
+  const isolated = polys.filter((_, i) => !near2[i]).map((p) => p.label);
   if (isolated.length) issues.push("More than " + RULESET.coherency.range + "\u2033 from the rest of its unit: " + isolated.join(", "));
   if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
   return { ok: !issues.length, issues, maxSeparation: round2(worst) };
@@ -2421,7 +2599,8 @@ var ACTION_TYPES = [
   "terrain",
   "layout",
   "datasheet_fix",
-  "move_start"
+  "move_start",
+  "move_type"
 ];
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -2438,12 +2617,22 @@ function applyAll(input, actions, world = {}, opts = {}) {
   const m = world.map || null, ctx = world.terrain || terrainContext(m?.features || []);
   const touched = /* @__PURE__ */ new Set();
   const unitOf = (ref, fail) => findUnit(state2, ref) || fail("Unit not found: " + ref);
+  const modelCorners = (u, c, fail) => {
+    const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
+    if (!per && !unit) return null;
+    const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
+    if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
+    return u.models.map((mm, i) => {
+      const from = o.models[i], end = modelCenter(u, mm), now = [end.x, end.y, u.angle ?? 0];
+      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
+      return [[from.x, from.y, oa], ...mine.map((p) => [Number(p[0]), Number(p[1]), oa]), now];
+    });
+  };
   const relocate = (u, c, op, fail) => {
     if (u.locationState !== "deployed") fail("unit is off-board; use location");
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
     if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
     const angle = c.rotation ?? u.angle ?? 0;
-    for (const t of terrainMoveIssues(ctx, u, c.x, c.y, angle)) warnings.push(u.name + ": " + t);
     u.x = c.x;
     u.y = c.y;
     u.angle = angle;
@@ -2455,15 +2644,31 @@ function applyAll(input, actions, world = {}, opts = {}) {
       });
     }
     const deploying = op === "move" && deploymentStatus(state2).active;
-    const used = deploying ? 0 : measureOrigin(u), allow = allowance(u);
+    let used = 0, allow = allowance(u);
     if (deploying) {
       const role = sideRole(state2.setup, u.side), zone = m && role ? deploymentZone(m.features, role) : null;
       for (const t of deploymentIssues(state2, u, zone, { coherent: false })) warnings.push(u.name + ": " + t);
       resetOrigin(u);
-    } else if (allow != null && used > allow + 1e-6) {
-      const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
-      if (opts.allow_overrun) warnings.push(t);
-      else fail(t);
+    } else {
+      const rules = world.rules?.(u) ?? [], { lifted } = moveLifts(rules, moveType(state2, u), u.moveTicks);
+      const corners = modelCorners(u, c, fail);
+      if (corners) {
+        u.routes = corners;
+        u.moveCost = moveCost(state2, u, ctx, lifted).cost;
+        u.moveCostAt = centresOf(u);
+      } else {
+        delete u.routes;
+        tidyRoutes(state2, u, ctx, lifted);
+      }
+      const chk = moveCheck(state2, u, ctx, { rules });
+      used = chk.cost;
+      allow = chk.allowance;
+      for (const is of chk.issues) if (is.check !== "allowance") warnings.push(u.name + ": " + is.text);
+      if (allow != null && used > allow + 1e-6) {
+        const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
+        if (opts.allow_overrun) warnings.push(t);
+        else fail(t);
+      }
     }
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
     const W = Number(state2.board.width), H = Number(state2.board.height);
@@ -2474,7 +2679,6 @@ function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
     }
-    for (const v of state2.units) if (v.side !== u.side && isOnTable(v) && unitDistance(u, v) < ENGAGEMENT_RANGE && state2.turn.phase === "movement") warnings.push(u.name + " ends within " + ENGAGEMENT_RANGE + "\u2033 of " + v.name + " (engagement range)");
     touched.add(rootOf(state2, u));
     applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
   };
@@ -2519,6 +2723,13 @@ function applyAll(input, actions, world = {}, opts = {}) {
           relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail);
           together(u, from, c, op, fail);
         } else applied.push({ op, unit: u.name, allowance: allowance(u) });
+        break;
+      }
+      case "move_type": {
+        if (!u) fail("unit required");
+        if (!MOVE_KINDS.includes(c.kind)) fail("kind must be one of " + MOVE_KINDS.join(", "));
+        for (const v of [u, ...mates(u)]) v.moveKind = c.kind;
+        applied.push({ op: "move_type", unit: u.name, kind: c.kind });
         break;
       }
       case "move_start": {
@@ -3408,6 +3619,7 @@ var SIDE = { type: "string", enum: ["p1", "p2"] };
 var GAME = { type: "string", description: "Game UUID from list_games" };
 var KEEP = { type: "boolean", description: "Keep your other pending proposals (default: this one replaces them)" };
 var UNIT = { type: "string", description: "Unit id or exact name" };
+var POINT = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
 var INSTRUCTIONS = `${APP_NAME}: a tabletop emulator, not a rules engine. Coordinates are inches from the top-left of a 44x60 board.
 Efficient opponent loop: (1) get_turn_brief(game_id, side) once per phase; (2) query rules only as needed (get_datasheet, get_stratagems with now=true, search_rules (e.g. {game_id, unit, event:['advance']} or {now:true}), measure, check_visibility, objective_control, get_applicable_scoring);
 (3) stage ALL of your changes for the phase in ONE propose_changes call; (4) wait with get_events_since(game_id, since_revision, wait_seconds=25) until the player approves and acts.
@@ -3432,6 +3644,8 @@ var changeSchema = {
     x: { type: "number" },
     y: { type: "number" },
     rotation: { type: "number" },
+    route: { type: "array", items: POINT, description: "move/pile_in/consolidate: the corners the unit's centre takes between its start and x/y, as [x, y] pairs; each model follows them shifted by its offset. The move is checked and costed along them (without, straight from the start; legs through enemy models or terrain a model may not cross are warnings)" },
+    model_routes: { type: "array", items: { type: "array", items: POINT }, description: "move/pile_in/consolidate: each model's own corners (in model order, as [x, y] pairs; an empty or missing list is a straight line), instead of route" },
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
     action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
@@ -3491,7 +3705,7 @@ var tools = [
   { name: "send_message", description: "Post a chat message to the game table (shown to the player)", inputSchema: { type: "object", properties: { game_id: GAME, text: { type: "string" }, side: SIDE }, required: ["game_id", "text"] } },
   { name: "get_battlefield", description: "Full saved game state (large). Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
   { name: "get_unit", description: "Full record for one unit", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT }, required: ["game_id", "unit"] } },
-  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
+  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: POINT, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs" }, model_routes: { type: "array", items: { type: "array", items: POINT }, description: "each model's own corners, instead of route" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
   { name: "propose_location", description: "Stage embark, disembark, reserves, drop in, quick arrival or deploy reserves.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["embark", "disembark", "reserves", "drop in", "quick arrival", "deploy reserves"] }, transport_id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, disembark: { type: "number" }, enemy: { type: "number" }, edge: { type: "number" } }, required: ["game_id", "unit", "action"] } },
   { name: "propose_deployment", description: "Stage initial deployment (deploy/reserves/embark) for an undeployed unit.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["deploy", "reserves", "embark"] }, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, models: { type: "array", items: { type: "object" } }, transport_id: { type: "string" } }, required: ["game_id", "unit", "action"] } },
   { name: "withdraw_proposal", description: "Take back your pending proposal(s) so the player no longer sees them: one by proposal_id, or all of yours in the game. A new proposal already replaces your earlier pending ones (unless keep_pending), so use this only to cancel without proposing again.", inputSchema: { type: "object", properties: { game_id: GAME, proposal_id: { type: "string" } }, required: ["game_id"] } },
@@ -3623,6 +3837,19 @@ Deno.serve(async (req) => {
     sheetCache.set(key, ds);
     return fixed(ds);
   };
+  const rulesForUnit2 = async (state2, u) => {
+    const group = (() => {
+      try {
+        return attachedGroup(state2, u);
+      } catch {
+        return [u];
+      }
+    })();
+    const sheets = (await Promise.all(group.map((x) => datasheetFor(x)))).filter(Boolean);
+    const faction = sheets[0] ? stratFaction(sheets[0]) : sideFaction(state2, u.side);
+    const detachment = playerSetup(state2, u.side).detachment || null;
+    return rulesForUnit({ rules: await contentDoc("rules"), strats: [], abilities: (await contentDoc("abilities")).units || {} }, sheets, { detachment, faction });
+  };
   const compactSheet = (d) => d && {
     name: d.name,
     faction: d.faction,
@@ -3660,7 +3887,14 @@ Deno.serve(async (req) => {
       if (!AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op");
     }
     const needsCatalog = changes.some((c) => (c?.type ?? c?.op) === "secondary");
-    const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : void 0 };
+    const moving = /* @__PURE__ */ new Set();
+    for (const c of changes) if (["move", "pile_in", "consolidate"].includes(c?.type ?? c?.op) && c.unit != null) {
+      const u = findUnit(state2, c.unit);
+      if (u) for (const v of unitMembers(state2, u)) moving.add(v.id);
+    }
+    const ruleMap = /* @__PURE__ */ new Map();
+    for (const id of moving) ruleMap.set(id, await rulesForUnit2(state2, findUnit(state2, id)));
+    const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : void 0, rules: (u) => ruleMap.get(u.id) ?? [] };
     const r = applyAll(startJournal(state2), changes, world, { by: "ai", ...opts });
     for (const k of Object.keys(state2)) delete state2[k];
     Object.assign(state2, r.state);
@@ -3753,7 +3987,7 @@ Deno.serve(async (req) => {
       case "propose_location":
       case "propose_deployment": {
         const game = await loadGame(a.game_id);
-        const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation } : { op: name === "propose_location" ? "location" : "deploy", ...a };
+        const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation, route: a.route, model_routes: a.model_routes } : { op: name === "propose_location" ? "location" : "deploy", ...a };
         const next = structuredClone(game.state);
         const r = await applyChanges(next, [change], { allow_overrun: false });
         if (name === "propose_deployment") {

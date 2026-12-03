@@ -14,7 +14,7 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type"];
 
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -50,28 +50,50 @@ export function applyAll(input, actions, world = {}, opts = {}) {
   const m = world.map || null, ctx = world.terrain || E.terrainContext(m?.features || []);
   const touched = new Set();
   const unitOf = (ref, fail) => E.findUnit(state, ref) || fail("Unit not found: " + ref);
+  /** Each model's route, in board inches, from the action's corners: `model_routes` are per model; `route` is the unit
+      centre's corners, shifted by the model's offset from the unit's start. Each runs from the model's start through its
+      corners to where it stands now. Null when the action gives none. */
+  const modelCorners = (u, c, fail) => {
+    const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
+    if (!per && !unit) return null;
+    const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
+    if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
+    return u.models.map((mm, i) => {
+      const from = o.models[i], end = E.modelCenter(u, mm), now = [end.x, end.y, u.angle ?? 0];
+      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
+      return [[from.x, from.y, oa], ...mine.map((p) => [Number(p[0]), Number(p[1]), oa]), now];
+    });
+  };
   /** Move a deployed unit to x/y (and optional per-model offsets), counting it against its current allowance. */
   const relocate = (u, c, op, fail) => {
     if (u.locationState !== "deployed") fail("unit is off-board; use location");
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
     if (!u.origin || u.origin.models?.length !== u.models.length) E.resetOrigin(u);
     const angle = c.rotation ?? u.angle ?? 0;
-    for (const t of E.terrainMoveIssues(ctx, u, c.x, c.y, angle)) warnings.push(u.name + ": " + t);
     u.x = c.x; u.y = c.y; u.angle = angle;
     if (Array.isArray(c.models)) { if (c.models.length !== u.models.length) fail("models length mismatch"); u.models.forEach((mm, k) => { if (Number.isFinite(c.models[k].x)) mm.x = c.models[k].x; if (Number.isFinite(c.models[k].y)) mm.y = c.models[k].y; }); }
-    // During deployment a unit is repositioned, not moved: no movement budget, but it must still be a legal set-up.
+    // During deployment a unit is repositioned, not moved: no routes, no movement checks, no budget, but it must still be a legal set-up.
     const deploying = op === "move" && E.deploymentStatus(state).active;
-    const used = deploying ? 0 : E.measureOrigin(u), allow = E.allowance(u);
+    let used = 0, allow = E.allowance(u);
     if (deploying) {
       const role = E.sideRole(state.setup, u.side), zone = m && role ? E.deploymentZone(m.features, role) : null;
       for (const t of E.deploymentIssues(state, u, zone, { coherent: false })) warnings.push(u.name + ": " + t);
       E.resetOrigin(u);
-    } else if (allow != null && used > allow + 1e-6) { /* no allowance (Move "-", e.g. AIRCRAFT): no check */ const t = u.name + " moves " + used.toFixed(2) + "″ > allowance " + allow.toFixed(2) + "″"; if (opts.allow_overrun) warnings.push(t); else fail(t); }
+    } else {
+      // The route is the player's: corners are kept as given; without any, the move is one straight leg per model, tidied.
+      const rules = world.rules?.(u) ?? [], { lifted } = E.moveLifts(rules, E.moveType(state, u), u.moveTicks);
+      const corners = modelCorners(u, c, fail);
+      if (corners) { u.routes = corners; u.moveCost = E.moveCost(state, u, ctx, lifted).cost; u.moveCostAt = E.centresOf(u); }
+      else { delete u.routes; E.tidyRoutes(state, u, ctx, lifted); }
+      const chk = E.moveCheck(state, u, ctx, { rules });
+      used = chk.cost; allow = chk.allowance;
+      for (const is of chk.issues) if (is.check !== "allowance") warnings.push(u.name + ": " + is.text);
+      if (allow != null && used > allow + 1e-6) { /* no allowance (Move "-", e.g. AIRCRAFT): no check */ const t = u.name + " moves " + used.toFixed(2) + "″ > allowance " + allow.toFixed(2) + "″"; if (opts.allow_overrun) warnings.push(t); else fail(t); }
+    }
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
     const W = Number(state.board.width), H = Number(state.board.height);
     if (E.modelPolygons(u).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
     for (const v of state.units) if (v.id !== u.id && E.isOnTable(v)) for (const pa of E.modelPolygons(u)) for (const pb of E.modelPolygons(v)) if (E.polyDistance(pa, pb) < E.EPS) { warnings.push(u.name + " overlaps " + v.name); break; }
-    for (const v of state.units) if (v.side !== u.side && E.isOnTable(v) && E.unitDistance(u, v) < E.ENGAGEMENT_RANGE && state.turn.phase === "movement") warnings.push(u.name + " ends within " + E.ENGAGEMENT_RANGE + "″ of " + v.name + " (engagement range)");
     touched.add(E.rootOf(state, u));
     applied.push({ op, unit: u.name, moved: E.round2(used), allowance: allow == null ? "no limit" : E.round2(allow) });
   };
@@ -106,6 +128,14 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         for (const v of mates(u)) { E.resetOrigin(v, op); v.bonus = E.PILE_IN - Number(v.move || 0); }
         if (c.x != null || c.y != null || c.rotation != null || Array.isArray(c.models)) { const from = { x: u.x, y: u.y }; relocate(u, { ...c, x: c.x ?? u.x, y: c.y ?? u.y }, op, fail); together(u, from, c, op, fail); }
         else applied.push({ op, unit: u.name, allowance: E.allowance(u) });
+        break;
+      }
+      case "move_type": {
+        // The move's type as the player says it: it picks which checks and rule exceptions apply.
+        if (!u) fail("unit required");
+        if (!E.MOVE_KINDS.includes(c.kind)) fail("kind must be one of " + E.MOVE_KINDS.join(", "));
+        for (const v of [u, ...mates(u)]) v.moveKind = c.kind;
+        applied.push({ op: "move_type", unit: u.name, kind: c.kind });
         break;
       }
       case "move_start": {
