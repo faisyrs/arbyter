@@ -501,17 +501,31 @@ function openSize(u) {
         btn("Save", () => { const W = Number(w.value), L = Number(l.value); if (!(W > 0 && L > 0)) return toast("Width and length must be positive."); snap(); act({ type: "unit_edit", unit: u.id, footprint: { kind: kind.value, w: W, l: L } }); d.close(); commit("save", u.name + " size: " + fpText(unitById(u.id))); }, { cls: "primary" })));
   });
 }
+/** The model under a board point, as { id, mi }, or null: the board's hover cue asks this. */
+window.modelAt = function (p) {
+  for (const u of units) {
+    if (u.locationState !== "deployed" && !u.placing) continue;
+    const i = E.modelPolygons(u).findIndex((poly) => E.insidePoly([p.x, p.y], poly));
+    if (i >= 0) return { id: u.id, mi: i };
+  }
+  return null;
+};
 window.drawMarker = function (u, sel) {
   const Sx = 20;
+  // Mode cues: the mouse over a model lights that model in Model mode, or every model of its unit in Unit mode. On a
+  // touch screen (no hover), Unit mode outlines the models of a unit of two or more in the army's tint instead.
+  const hl = hover && hover.id === u.id && (mode === "move" || mode === "rotate") ? (modelMode ? hover.mi : -2) : -1;
+  const tint = touchUI && !modelMode && u.models.length > 1;
   try {
     const polys = E.modelPolygons(u);
     if (!polys.length) return;
     polys.forEach((poly, i) => {
       pathRings([poly], Sx);
       const unknown = E.modelDims(u, u.models[i]).unknown;
+      if (hl === -2 || hl === i) { ctx.strokeStyle = "#8fe3ff"; ctx.lineWidth = 8; ctx.stroke(); }
       ctx.fillStyle = FILL[u.side] || "#777"; ctx.fill();
       if (unknown) ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = unknown ? "#ffb000" : sel ? "#ffdc63" : "#f6f6f6"; ctx.lineWidth = sel ? 2.5 : 1.4; ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = unknown ? "#ffb000" : sel ? "#ffdc63" : tint ? DOT[u.side] || "#ccc" : "#f6f6f6"; ctx.lineWidth = sel ? 2.5 : tint ? 2.8 : 1.4; ctx.stroke(); ctx.setLineDash([]);
       const c = E.modelCenter(u, u.models[i]);
       if (["rectangle", "polygon"].includes(E.modelDims(u, u.models[i]).shape)) {
         // facing chevron toward the model's front (local -y)

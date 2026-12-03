@@ -301,3 +301,14 @@ test("a right-click on the board opens the unit menu, never the browser's menu",
   assert.match(html, /canvas\.addEventListener\('pointerdown',e=>\{\nif\(e\.button===2\)\{/);
   assert.match(src, /canvas\.addEventListener\("pointerdown", \(e\) => \{\n  if \(handingBack \|\| e\.button === 2\) return;/);
 });
+
+test("Caps Lock switches Unit and Model mode; the mode shows on the models", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /e\.key!=='CapsLock'/);
+  assert.match(html, /function modelAt\(/);
+  assert.match(html, /hover=modelAt\(/);          // the mouse over a model marks it (Model mode) or its unit (Unit mode)
+  const src = appSource();
+  assert.match(src, /window\.modelAt = function/);
+  assert.match(src, /modelMode \? hover\.mi : -2/);
+  assert.match(src, /touchUI && !modelMode && u\.models\.length > 1/); // touch: in Unit mode, units of 2+ models get a unit outline
+});

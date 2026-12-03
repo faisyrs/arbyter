@@ -98,6 +98,7 @@ In a phase where a unit can't be dragged, a drag on it pans the board.
 ### Rotating while dragging
 
 - **Mouse and keyboard:** while a drag is held, holding Shift turns the unit (or, in model mode, the model) about its centre to follow the pointer, without moving it. Letting go of Shift moves it again from where it now stands. The scroll wheel also turns it, 15° a notch (1° with Shift). With no drag, the wheel zooms as before.
+- **Unit or Model mode:** Caps Lock switches between them. With a mouse, the pointer over a model lights that model in Model mode, or every model of its unit in Unit mode. On a touch screen, Unit mode outlines the models of a unit of two or more in the army's tint; a single model, or a unit down to one, keeps the plain outline.
 - **Touch:** a second finger put down during a drag switches to turning. Twisting the two fingers turns the unit. Lifting the second finger goes back to dragging. A pinch-zoom no longer interrupts a drag; Undo backs a drag out.
 - **A unit and its attached leader** turn together, about the centre of all their models.
 - **Cost:** a turn moves models, and they're measured like any other move, from where they started. A turn that would take a model past its allowance doesn't happen.
