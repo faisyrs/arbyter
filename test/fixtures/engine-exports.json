@@ -138,6 +138,8 @@
  "parseDice",
  "pendingCasualties",
  "phasePrompts",
+ "placeShape",
+ "placeTerrain",
  "placementCost",
  "placementError",
  "playerSetup",

@@ -16,4 +16,5 @@ export { allocationGroups, autoOrder, canAppend, orderProblem, resolveSaves } fr
 export { attackSteps, canSendBack, stepButton } from "./engine/steps.js";
 export { CAPS, addVP, conditionKey, drawSecondary, isCounter, recomputeScore, scoreSummary, setCondition, setPainted, setSecondaries, setSecondary } from "./engine/scoring.js";
 export { APP_NAME, APP_SHORT, CROSS_SOLID, DISPOSITIONS, ENGAGEMENT_RANGE, ENGINE_VERSION, EPS, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, PHASES, PHASE_LABEL, PILE_IN, SIDES, STATE_VERSION, addEffect, advancePhase, allowance, belowHalf, checkState, defaultTurn, deployTransports, deploymentStatus, dispositionName, finishDeployment, hasEffect, isDestroyed, isOnTable, logEntry, measureOrigin, moment, otherSide, phasePrompts, placementCost, playerSetup, quickEffects, removeEffect, resetOrigin, rollOff, setPhase, setPlayerSetup, sideName, sideShort, startDeployment, unitKeywords, upgradeState, zoneSide } from "./engine/state.js";
+export { placeShape, placeTerrain } from "./engine/terrain.js";
 export { canonicalArrival, canonicalTag, effectName, keywordEffect, label, setVocabulary, tagDisplay, vocabulary } from "./engine/vocabulary.js";
