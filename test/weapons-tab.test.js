@@ -374,3 +374,12 @@ test("the move type chip has a label for every kind", () => {
   const labels = hud.match(/const KIND_LABEL = \{([^}]*)\}/)[1];
   return import("../js/engine.js").then((eng) => { for (const k of eng.MOVE_KINDS) assert.match(labels, new RegExp("\\b" + k + ":"), k); });
 });
+test("the Movement paths layer shows each route's centre lines over its shadow; problems stay red without it", () => {
+  const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+  assert.match(hud, /\["paths", "Movement paths", true\]/, "a layer, on by default");
+  const draw = hud.slice(hud.indexOf("window.drawRoutes = function"), hud.indexOf("window.drawRouteRings"));
+  assert.match(draw, /all = show\("paths"\)/);
+  assert.match(draw, /if \(all\) \{[\s\S]*shadowOf\(u, v\.routes\)[\s\S]*g\.fill\("nonzero"\)/, "the shadow is drawn only with the layer on");
+  assert.match(draw, /if \(!all && !red && !trail\) continue;/, "red legs and the live trail show whatever the layer");
+  assert.match(hud, /E\.routeShadow\(u, i, r\)/, "the shadow comes from the engine");
+});

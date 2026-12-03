@@ -417,7 +417,7 @@ const LAYERS = [
   ["zones", "Deployment zones", true], ["territory", "Territories", false], ["terrain", "Terrain areas", true],
   ["dense", "Dense / light terrain", true], ["objectives", "Objective control", true], ["markers", "Objective markers", false],
   ["joins", "Terrain join marks", false], ["obstacles", "Solid / low terrain", true], ["labels", "Unit names", true],
-  ["status", "Wounds & effects", true], ["sight", "Line-of-sight shading (selected unit)", false], ["los", "Line-of-sight lines to target", true],
+  ["status", "Wounds & effects", true], ["paths", "Movement paths", true], ["sight", "Line-of-sight shading (selected unit)", false], ["los", "Line-of-sight lines to target", true],
 ];
 let layers = {};
 try { layers = JSON.parse(localStorage.getItem("gdb-layers") || "{}"); } catch {}
@@ -938,18 +938,28 @@ window.finishRoute = (d) => {
     E.tidyRoutes(st, u, ctx, lifted);
   }
 };
-/** The routes on the board, under the models: the selected unit's and every unit's moved this phase, faintly in the
-    side's tint with corners as dots; a leg with a problem in red, with a red ring at the flagged model; while dragging,
-    the path drawn so far as a dotted trail. A route seen again on a correction visit is dashed. */
+/** The routes on the board, under the models: the selected unit's and every unit's moved this phase. With the Movement
+    paths layer on, each model's centre line is drawn faintly in the side's tint with corners as dots, over the route's
+    shadow (the ground its bases cover along the way), and a route seen again on a correction visit is dashed. Whatever
+    the layer, a leg with a problem is red (with a red ring at the flagged model), and while dragging the path drawn so far
+    is a dotted trail. */
+const shadowMemo = new Map();
+function shadowOf(u, routes) {
+  const key = JSON.stringify([routes, u.angle, u.models.map((m) => [m.angle, m.slain])]), hit = shadowMemo.get(u.id);
+  if (hit?.key === key) return hit.value;
+  const value = routes.flatMap((r, i) => (u.models[i]?.slain ? [] : E.routeShadow(u, i, r)));
+  shadowMemo.set(u.id, { key, value });
+  return value;
+}
 window.drawRoutes = function (g) {
   try {
-    const Sx = 20, sel = selUnit();
+    const Sx = 20, sel = selUnit(), all = show("paths");
     for (const u of units) {
       if (u.locationState !== "deployed") continue;
       const isSel = window.inSelectedUnit ? window.inSelectedUnit(u) : u === sel;
       const stored = Array.isArray(u.routes) && u.routes.length === u.models.length;
       const { v, raw } = routeView(u);
-      if (Array.isArray(u.priorRoutes)) {
+      if (all && Array.isArray(u.priorRoutes)) {
         g.save(); g.globalAlpha = 0.3; g.strokeStyle = DOT[u.side] || "#ccc"; g.lineWidth = 2; g.setLineDash([6, 5]);
         for (const r of u.priorRoutes) if (r?.length > 1) { g.beginPath(); r.forEach((p, k) => (k ? g.lineTo(p[0] * Sx, p[1] * Sx) : g.moveTo(p[0] * Sx, p[1] * Sx))); g.stroke(); }
         g.restore();
@@ -957,14 +967,22 @@ window.drawRoutes = function (g) {
       if (!raw && !stored && !(isSel && window.awayFromStart?.(u))) continue;
       const chk = movedCheck(u);
       const bad = new Set((chk?.issues || []).filter((i) => i.leg != null).map((i) => i.model + ":" + i.leg));
+      if (all) {
+        // The shadow: every step's covered ground in one path, filled once, so overlaps don't darken.
+        g.save(); g.globalAlpha = 0.16; g.fillStyle = DOT[u.side] || "#ccc"; g.beginPath();
+        for (const poly of shadowOf(u, v.routes)) poly.forEach(([x, y], k) => (k ? g.lineTo(x * Sx, y * Sx) : g.moveTo(x * Sx, y * Sx)));
+        g.fill("nonzero"); g.restore();
+      }
       v.routes.forEach((r, i) => {
         const keep = stored ? u.routes[i].length : 1; // points before the drag; the rest is the trail drawn so far
         for (let k = 0; k + 1 < r.length; k++) {
           const red = bad.has(i + ":" + k), trail = raw && k >= keep - 1;
+          if (!all && !red && !trail) continue;
           g.save(); g.globalAlpha = red ? 0.9 : trail ? 0.7 : 0.45; g.strokeStyle = red ? ROUTE_RED : DOT[u.side] || "#ccc";
           g.lineWidth = red ? 2.5 : 2; g.lineCap = "round"; if (trail) g.setLineDash([1, 5]);
           g.beginPath(); g.moveTo(r[k][0] * Sx, r[k][1] * Sx); g.lineTo(r[k + 1][0] * Sx, r[k + 1][1] * Sx); g.stroke(); g.restore();
         }
+        if (!all) return;
         g.save(); g.globalAlpha = 0.45; g.fillStyle = DOT[u.side] || "#ccc";
         for (let k = 1; k < Math.min(keep, r.length - 1); k++) { g.beginPath(); g.arc(r[k][0] * Sx, r[k][1] * Sx, 0.15 * Sx, 0, Math.PI * 2); g.fill(); }
         g.restore();

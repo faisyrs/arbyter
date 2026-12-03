@@ -67,6 +67,22 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set()) {
   return out;
 }
 
+/** The ground model `mi`'s full base covers along a route ([x, y, angle] points, angle the unit heading): one convex
+    shape per step of each leg, turns stepped as the leg test steps them. A route of one point is the base itself. Drawn
+    together they are the route's shadow. */
+export function routeShadow(u, mi, route) {
+  const m = u.models?.[mi];
+  if (!m || !Array.isArray(route) || !route.length) return [];
+  const base = modelPolygon(u, { ...m, x: 0, y: 0, angle: 0 }, 0, 0, 0);
+  if (route.length === 1) return [place(base, m, route[0][0], route[0][1], route[0][2] ?? 0)];
+  const out = [];
+  for (let k = 0; k + 1 < route.length; k++) {
+    const polys = legSteps(route[k], route[k + 1]).map(([x, y, ang]) => place(base, m, x, y, ang));
+    for (let i = 1; i < polys.length; i++) out.push(convexHull([...polys[i - 1], ...polys[i]]));
+  }
+  return out;
+}
+
 export const legLegal = (state, u, mi, a, b, ctx, lifted) => legIssues(state, u, mi, a, b, ctx, lifted).length === 0;
 
 /* ---------- routes ---------- */

@@ -390,3 +390,20 @@ test("losing two models at once keeps the other's route", () => {
   assert.deepEqual(me.routes, [keep]);
   assert.equal(me.moveCostAt.length, 1);
 });
+
+test("a route's shadow is the ground the full base covers along each leg, turns included", () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }); // a 1″ base
+  const shapes = E.routeShadow(me, 0, [[5, 10, 0], [15, 10, 0], [15, 20, 0]]);
+  const inside = (p) => shapes.some((poly) => E.insidePoly(p, poly));
+  assert.ok(inside([10, 10.45]) && inside([15.45, 15]), "the base's full width along both legs");
+  assert.ok(!inside([10, 10.6]) && !inside([10, 12]), "nothing wider than the base");
+  assert.ok(!inside([12, 15]), "the corner is not cut");
+  // A 2x6 hull turning 90° on the spot sweeps past its start and end footprints.
+  const tank = inf(2, "p1", 10, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, models: [{ x: 0, y: 0 }] });
+  const turn = E.routeShadow(tank, 0, [[10, 10, 0], [10, 10, 90]]);
+  const on = (r) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [10 + sx * r * Math.SQRT1_2, 10 + sy * r * Math.SQRT1_2]);
+  const covered = (p) => turn.some((poly) => E.insidePoly(p, poly));
+  assert.ok(on(3.05).some(covered), "a corner's swing, beyond the start and end footprints' hull (2.83″ on the diagonal), is covered");
+  assert.ok(!on(3.3).some(covered), "nothing beyond the corners' reach (3.16″)");
+  assert.deepEqual(E.routeShadow(me, 0, [[5, 10, 0]]).length, 1, "a route that has not moved is the base itself");
+});
