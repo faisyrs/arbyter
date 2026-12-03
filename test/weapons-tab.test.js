@@ -231,3 +231,13 @@ test("setting the turn marker reopens a finished game (the turn button shows the
   const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
   assert.match(hud, /btn\("Set the turn to this", \(\) => \{\s*snap\(\); act\(\{ type: "phase", round: turnPick\.round, active: turnPick\.side, to: turnPick\.phase, started: true, reopen: true \}\)/);
 });
+
+test("drags follow the phase; Move… starts any other move", () => {
+  const src = appSource(), html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /window\.canDrag\?\.\(u\)===false/);
+  assert.match(html, /data-act="move"/);
+  assert.match(html, /u\.visitSpent\|\|0/);
+  assert.doesNotMatch(html, /u\.move\+u\.bonus-u\.spent/, "every readout goes through the allowance helper");
+  assert.match(src, /window\.canDrag = \(u\) => E\.canDragUnit\(gs\(\), u\)/);
+  assert.match(src, /type: "move_start"/);
+});

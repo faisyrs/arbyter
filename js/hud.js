@@ -1463,6 +1463,34 @@ canvas.addEventListener("pointerup", (e) => {
   if (st.kind === "maybeAttacker" && isTap && repOf(st.hit).side === gs().turn?.active) setTimeout(() => { if (!targeting) targetTap(st.hit); }, 0);
 }, { capture: true });
 
+/* ---------- moving follows the phase ---------- */
+// Whether a drag may move this unit now (the engine decides by phase); a drag on any other unit pans the board.
+window.canDrag = (u) => E.canDragUnit(gs(), u);
+const MOVE_LABEL = { move: "Normal", advance: "Advance", fall_back: "Fall Back", charge: "Charge", pile_in: "Pile In", consolidate: "Consolidate", surge: "Surge", reactive: "Reactive", other: "Other" };
+const moveDefault = (u, mode) => (mode === "pile_in" || mode === "consolidate" ? E.PILE_IN : Number(u.move) || 0);
+/** "Move…" in the unit menu: start a move of a chosen type, in any phase, from where the unit stands. */
+function openMoveSheet(u) {
+  let mode = inBattle() && gs().turn?.phase === "fight" ? "pile_in" : "move", inches = moveDefault(u, mode), edited = false;
+  sheet("Move " + u.name, (b, rebuild, d) => {
+    const pick = el("select", { onchange: () => { mode = pick.value; if (!edited) inches = moveDefault(u, mode); rebuild(); } },
+      E.MOVE_MODES.map((m) => el("option", { value: m, selected: m === mode }, MOVE_LABEL[m] || m)));
+    const num = el("input", { type: "number", min: "0", step: "0.5", value: String(inches), style: "width:64px", oninput: () => { edited = true; inches = Number(num.value); } });
+    b.append(el("p", { class: "muted" }, "A new move, measured from where the unit stands now. It can be dragged until the phase changes."),
+      el("div", { class: "flex" }, pick, num, "″",
+        btn("Start", () => {
+          if (!(inches >= 0)) return toast("Enter the inches the move allows.");
+          snap(); act({ type: "move_start", unit: u.id, mode, allowance: inches }); d.close();
+          selected = u.id; commit("save", u.name + ": " + (MOVE_LABEL[mode] || mode) + " move, " + inches + "″");
+        }, { cls: "primary" })));
+  });
+}
+document.getElementById("unitContext")?.addEventListener("click", (e) => {
+  if (e.target?.dataset?.act !== "move") return;
+  const u = unitById(selected);
+  hideContext();
+  if (u && u.locationState === "deployed") openMoveSheet(u);
+});
+
 // "Shoot…" in the unit menu: start choosing targets for this unit in any phase (Overwatch, abilities).
 document.getElementById("unitContext")?.addEventListener("click", (e) => {
   if (e.target?.dataset?.act !== "shoot") return;
