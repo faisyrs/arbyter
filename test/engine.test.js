@@ -1204,7 +1204,8 @@ test("coherency (11th edition): every model within 2″ of another model of its 
 
 /* ---------- terrain pieces: sight and cover ---------- */
 const sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
-const poly = (id, type, ring, extra = {}) => ({ feature_id: id, feature_type: type, geometry: { type: "Polygon", coordinates: [ring] }, ...extra });
+const poly = (id, type, ring, extra = {}) => ({ feature_id: id, feature_type: type, geometry: { type: "Polygon", coordinates: [ring] },
+  ...(type === "dense" || type === "light" ? { catalogue_id: "piece-t" } : {}), ...extra });
 const denseWithFloor = [poly("p", "dense", sq(10, 10, 14, 14)), poly("p/floor-0", "piece_floor", sq(10, 10, 14, 12), { parent_feature_id: "p" })];
 
 test("terrainContext lists pieces with their open parts", () => {
@@ -1265,4 +1266,14 @@ test("no model ends a move on a terrain piece except on a floor", () => {
   assert.ok(E.terrainMoveIssues(ctx, boy, 12, 13.5).includes("Model would end on a terrain piece"), "on the low section");
   assert.ok(E.terrainMoveIssues(ctx, boy, 21, 21).includes("Model would end on a terrain piece"), "on a light piece");
   assert.deepEqual(E.terrainMoveIssues(ctx, boy, 30, 30), []);
+});
+
+test("traced pieces (not placed from the catalogue) keep today's rules: no wall blocking, obscuring or move warnings", () => {
+  const traced = { feature_id: "layer-1", feature_type: "dense", geometry: { type: "Polygon", coordinates: [sq(10, 10, 14, 14)] } };
+  const ctx = E.terrainContext([traced]);
+  assert.equal(ctx.pieces.length, 0);
+  assert.equal(E.sightBlocked(ctx, [5, 13], [20, 13]), null);
+  assert.equal(E.modelObscured(ctx, sq(4.5, 11.5, 5.5, 12.5).slice(0, 4), sq(19.5, 11.5, 20.5, 12.5).slice(0, 4)), false);
+  const tank = inf(1, "p1", 5, 12, 1, { vehicle: true, keywords: ["VEHICLE"] });
+  assert.deepEqual(E.terrainMoveIssues(ctx, tank, 12, 12), []);
 });

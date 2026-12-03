@@ -225,10 +225,11 @@ export function terrainContext(features = [], obstacles = []) {
   }
   // Maps list each footprint both as a physical piece and inside its logical group: drop exact duplicates.
   const uniq = (list) => { const seen = new Set(); return list.filter((r) => { const k = JSON.stringify(r); return !seen.has(k) && seen.add(k); }); };
-  // Pieces with their open parts (floors and low sections, placed from the terrain catalogue): walls are the rest.
+  // Pieces placed from the terrain catalogue, with their open parts (floors and low sections): walls are the rest.
+  // Traced outlines (maps or features without a placement) carry no parts, so they keep the area rules only.
   const byId = new Map(), pieces = [], seenPiece = new Set();
   for (const f of features) {
-    if (f.feature_type !== "dense" && f.feature_type !== "light") continue;
+    if ((f.feature_type !== "dense" && f.feature_type !== "light") || !f.catalogue_id) continue;
     const parts = byId.get(f.feature_id) || { open: [], floors: [] };
     if (f.feature_id != null) byId.set(f.feature_id, parts);
     for (const r of rings(f.geometry)) {

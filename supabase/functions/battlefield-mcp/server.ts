@@ -139,7 +139,7 @@ Deno.serve(async (req) => {
     try {
       const [catalogue, placements] = await Promise.all([api("terrain_catalogue?select=*"), api("battlefield_map_placements?map_id=eq." + key + "&select=*&limit=2000")]);
       features = E.placeTerrain(catalogue, placements, traced);
-    } catch (_) { features = traced; }
+    } catch (e) { console.warn("terrain placements unavailable for " + mapId + "; using traced terrain:", (e as Error).message); features = traced; }
     const m = { map: maps[0], features };
     mapCache.set(mapId, m);
     return m;

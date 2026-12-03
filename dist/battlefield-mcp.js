@@ -1576,7 +1576,7 @@ function terrainContext(features = [], obstacles = []) {
   };
   const byId = /* @__PURE__ */ new Map(), pieces = [], seenPiece = /* @__PURE__ */ new Set();
   for (const f of features) {
-    if (f.feature_type !== "dense" && f.feature_type !== "light") continue;
+    if (f.feature_type !== "dense" && f.feature_type !== "light" || !f.catalogue_id) continue;
     const parts = byId.get(f.feature_id) || { open: [], floors: [] };
     if (f.feature_id != null) byId.set(f.feature_id, parts);
     for (const r of rings(f.geometry)) {
@@ -3297,7 +3297,8 @@ Deno.serve(async (req) => {
     try {
       const [catalogue, placements] = await Promise.all([api("terrain_catalogue?select=*"), api("battlefield_map_placements?map_id=eq." + key + "&select=*&limit=2000")]);
       features = placeTerrain(catalogue, placements, traced);
-    } catch (_) {
+    } catch (e) {
+      console.warn("terrain placements unavailable for " + mapId + "; using traced terrain:", e.message);
       features = traced;
     }
     const m = { map: maps[0], features };

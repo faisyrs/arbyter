@@ -104,7 +104,8 @@ Terrain areas hold pieces: dense blocks and walls, and light ruins and rubble. E
 defined once (`terrain_catalogue`) and placed on a map (`battlefield_map_placements`: position, turn, and for areas a
 mirror and the group of joined areas that forms one objective area). `get_map` returns the placed terrain as feature rows:
 `terrain_area`, `dense` and `light` as before, plus `piece_floor` and `piece_low` rows whose `parent_feature_id` is their
-piece. A map without placements, or a placement that fits its traced outline poorly, keeps the traced outline.
+piece. A map without placements, or a placement that fits its traced outline poorly, keeps the traced outline, and a
+traced piece follows the area rules only: it neither blocks sight, obscures, nor limits moves.
 A piece's parts: **floors** (any model may cross them and end a move on them), **low sections** (2″ high or lower: any model
 may cross them, none may end on them) and **walls** (the rest).
 - Sight: a line crossing a dense piece's wall is blocked (`dense`), even for a model on that piece's floor. Floors, low
