@@ -95,6 +95,13 @@ In a phase where a unit can't be dragged, a drag on it pans the board.
 
 "Move…" starts one move with its type chosen: Normal, Advance, Fall Back, Charge, Pile In, Consolidate, Surge, Reactive or Other. It works in any phase and on either side's units. It is a new move, measured from where the unit is when it starts, with the allowance the player enters, or the unit's Move characteristic for Normal moves. Once Part 3 lands, it uses routes and checks like any other move.
 
+### Rotating while dragging
+
+- **Mouse:** while a drag is held, the scroll wheel turns the unit (or, in model mode, the model) about where it is now: 15° a notch, 1° with Shift. Dragging carries on afterwards. With no drag, the wheel zooms as before.
+- **Touch:** a second finger put down during a drag switches to turning. Twisting the two fingers turns the unit. Lifting the second finger goes back to dragging. A pinch-zoom no longer interrupts a drag; Undo backs a drag out.
+- **A unit and its attached leader** turn together, about the centre of all their models.
+- **Cost:** a turn moves models, and they're measured like any other move, from where they started. A turn that would take a model past its allowance doesn't happen.
+
 ### Changing phase by swiping the turn button
 
 - **Swipe right** on the turn button ("R2 · P1 · Shooting") goes to the next phase. **Swipe left** goes back. A tap still opens the log.
@@ -121,12 +128,13 @@ Going back is not undo. It is for fixing mistakes and for nudging the board to m
 
 ### Drawing a route
 
-- A plain drag works exactly as it does now: one straight leg.
-- Release and drag again, and the release point becomes a corner. Each model's route is drawn faintly from where it started the move: legs in the unit's colour, and corners as small dots.
-- Dragging back along the last leg, to within about 0.5″ of its corner, removes that corner.
-- Model mode does the same for a single model's route.
-- Rotating (pivoting) is free and adds no corner. Round bases never need to turn; vehicles rotate as today.
-- **One move per unit per phase:** dragging a unit again in the same phase continues its move. The same allowance applies, and each drag adds a corner. Selecting other units in between changes nothing. A fresh allowance needs "Move…" (a new move) or the next turn. *(builder's call, from the anti-goal: a plain drag never needs an extra step)*
+- **A drag records the path** the finger or mouse actually takes, shown as a faint trail while dragging.
+- **On release, the path is tidied automatically.** A corner stays only where cutting it would make a leg illegal (crossing a wall or an enemy base the model can't cross). With nothing in the way, a plain drag becomes one straight leg, as today.
+- **Tidying uses only points on the drawn path,** so a wide route around a wall costs what was drawn.
+- **Each model's route** is drawn faintly from where it started the move: legs in the unit's colour, and corners as small dots.
+- **One move per unit per phase:** dragging a unit again in the same phase extends its route, and the whole route is tidied again. Drawing back along the path therefore removes corners. The same allowance applies. Selecting other units in between changes nothing. A fresh allowance needs "Move…" (a new move) or the next turn. *(builder's call, from the anti-goal: a plain drag never needs an extra step)*
+- **Model mode** does the same for a single model's route.
+- **Turning mid-drag** (Part 2) swings models along an arc, and their routes include it. A model's cost is still the straight line from its start whenever that line is legal.
 
 ### Cost
 

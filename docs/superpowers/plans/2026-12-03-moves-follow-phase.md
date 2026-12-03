@@ -198,3 +198,31 @@ On the board, the inline page asks `window.canDrag` before starting a drag. The 
   - **Visit and nudge:** going back from Charge to Movement shows "Correcting Movement · Return to Charge ▸". A unit's readout shows its remaining allowance. Nudge it.
   - **Return:** return lands in Charge with no objectives page or prompts. The log shows "adjusted … (correction)".
 - [ ] **Step 6: Commit** "Swipe or scroll the turn button to change phase; going back is a correction visit with a Return button".
+
+### Task 6: Rotate while dragging (wheel, or a second finger)
+
+**Files:**
+- Modify: `index.html`
+  - **`rotateDuringDrag(deg)`** (new, beside `applyRotation`): rotates the dragged thing about where it is now.
+    - In model mode, the model's `angle` turns by `deg`.
+    - Otherwise the unit, and every unit in `drag.group`, turns about the centre of all their models. Each unit uses `applyRotation(v, {x, y, angle, cx, cy}, v.angle + deg)`. If any unit would go over its allowance, all of them are put back, and it returns false.
+    - Afterwards the drag is rebased: `drag.from`, the group's `x`/`y` and `drag.modelStart` take the new positions, `drag.pointerStart` becomes `drag.lastP` (the primary pointer's last board point), and `drag.rotated = true`.
+  - **Wheel:** when `drag?.type==='move'`, the canvas `wheel` handler calls `rotateDuringDrag((e.shiftKey?1:15)*Math.sign(e.deltaY))` instead of zooming.
+  - **Second finger:** in `pointerdown`, when a second pointer lands during a `move` drag, the drag doesn't end and no pinch starts. Instead it sets `drag.twist = {id, angle}`, where `angle` is the angle of the line between the two fingers.
+    - `pointermove` from either finger while `drag.twist` is set turns the unit by the change in that angle. No translation happens.
+    - Lifting the second finger clears `twist` and rebases `pointerStart`, so the drag carries on.
+    - Lifting the first finger ends the drag as usual.
+  - **Primary pointer:** `drag.pid` records it. Only that pointer translates the unit.
+  - **Logging:** a drag that only rotated still logs a move (`drag.rotated`).
+- Test: `test/weapons-tab.test.js` (source assertions)
+
+- [ ] **Step 1: Write the failing source assertions** `"wheel and a second finger rotate during a drag"`. `index.html` matches:
+  - `/function rotateDuringDrag\(/`;
+  - `/e\.shiftKey\?1:15/`;
+  - `/drag\.twist=/`;
+  - `/drag\.rotated/`.
+- [ ] **Step 2:** Run `node --test test/weapons-tab.test.js`. Expected: FAIL.
+- [ ] **Step 3:** Implement it.
+- [ ] **Step 4:** Run `npm test`. Expected: all pass.
+- [ ] **Step 5: Headless check (Playwright).** Turning the wheel during a mouse drag turns the unit and doesn't zoom. With no drag, the wheel still zooms. A touch drag plus a second finger twisted 30° turns the unit about 30°. The drag then carries on.
+- [ ] **Step 6: Commit** "Turn a unit while dragging it: scroll the wheel (Shift for 1°) or twist with a second finger".
