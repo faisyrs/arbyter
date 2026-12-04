@@ -1332,7 +1332,9 @@ async function finishMuster() {
 function openMuster() {
   let armies = null, busy = false, loading = false, rolling = null, mapsFailed = false, rb = () => {};
   const fetchMaps = () => loadMaps().catch((e) => { mapsFailed = true; console.warn("Maps unavailable", e.message); });
-  const work = async (fn) => { if (busy) return; busy = true; rb(); try { await fn(); } catch (e) { toast(e.message, 6000); } finally { busy = false; rb(); } };
+  // Each save rebuilds the sheet; the field being typed in (or tabbed to) keeps the focus.
+  const refocus = (k) => { if (k) document.querySelector('dialog.hud [data-focus="' + k + '"]')?.focus(); };
+  const work = async (fn) => { if (busy) return; const k = document.activeElement?.dataset?.focus; busy = true; rb(); try { await fn(); } catch (e) { toast(e.message, 6000); } finally { busy = false; rb(); refocus(k); } };
   // The map goes on the board first, so a map that fails to load records nothing.
   const setMap = (a) => work(async () => {
     const m = a.map_id ? await fetchCatalogMap(a.map_id) : null;
@@ -1367,7 +1369,7 @@ function openMuster() {
     // The armies
     for (const x of E.SIDES) {
       const r = st.rosters?.[x], sec = el("section", {}, el("h3", {}, el("span", { style: "color:" + SIDE_COLOR[x] }, "● "), SIDE_NAME[x]));
-      const nm = el("input", { type: "text", value: st.setup?.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...st.setup, names: {} } }, x), title: "Player name (empty shows the army's name)", style: "flex:1;min-width:120px" });
+      const nm = el("input", { type: "text", "data-focus": "name-" + x, value: st.setup?.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...st.setup, names: {} } }, x), title: "Player name (empty shows the army's name)", style: "flex:1;min-width:120px" });
       nm.disabled = lock;
       nm.onchange = () => work(async () => { snap(); act({ type: "player_setup", side: x, name: nm.value.trim() || null }); render(); await commit("save", "Name: " + E.sideName(gs(), x)); });
       sec.append(el("div", { class: "btns" }, nm));
@@ -3105,7 +3107,10 @@ async function replaySteps(game, upTo, onProgress) {
     onProgress?.(Math.min(last, k + 99) - first + 1, last - first + 1);
   }
   const states = new Map(E.rebuildStates(got, start, eff).map((x) => [x.revision, x.state])), meta = new Map(got.map((r) => [Number(r.revision), r]));
-  return [{ game, revision: 0, action: "start", state: start }, ...eff.map((r) => ({ game, revision: r, action: meta.get(r)?.action, at: meta.get(r)?.created_at, state: states.get(r) })).filter((x) => x.state)];
+  const steps = eff.map((r) => ({ game, revision: r, action: meta.get(r)?.action, at: meta.get(r)?.created_at, state: states.get(r) })).filter((x) => x.state);
+  // A game whose history starts after Muster has no state before its first save: that save is the start, shown once.
+  if (steps.length && Number(steps[0].revision) === first && !(await reader.hasStart(gid))) return steps;
+  return [{ game, revision: 0, action: "start", state: start }, ...steps];
 }
 
 // opts.start: "start" (the whole game), "lastTurn" (the previous player turn) or a bookmark label ("R2 Grunts",
@@ -3508,6 +3513,8 @@ function openGames() {
       const again = el("input", { type: "radio", name: "ng" }), deployed = el("input", { type: "radio", name: "ng" });
       // A copy of the deployment or of the table keeps the copied game's map (and its Muster record): no layout to choose.
       const syncLayout = () => { const kept = deployed.checked || copy.checked; lay.disabled = kept; lay.title = kept ? "The map comes from the copied game" : ""; };
+      // A game still in Muster has no deployment to copy (and no map fixed yet).
+      if (E.musterActive(gs())) { deployed.disabled = true; deployed.title = "Finish Muster in this game first: it has no deployment yet"; }
       for (const r of [empty, again, deployed, copy]) r.onchange = syncLayout;
       box.append(el("section", {}, el("h3", {}, "New game"),
         el("div", { class: "btns" }, name), el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay),

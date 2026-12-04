@@ -1607,6 +1607,7 @@ function expireEffects(state2, moment2) {
   return expired;
 }
 function phasePrompts(state2) {
+  if (musterActive(state2)) return [];
   const t = state2.turn, p = [];
   const mine = state2.units.filter((u) => u.side === t.active);
   if (t.phase === "command") {
@@ -1862,8 +1863,8 @@ function buildReadme(ctx) {
   const turn = t && side ? t.active === side ? "yours" : "opponents" : null;
   const muster = !!st && musterActive(st);
   const dep = st && !muster && deploymentStatus(st);
-  if (muster) lines.push("Muster \xB7 players are choosing armies and the map in the app; wait with get_events_since.");
-  else if (dep?.active && Array.isArray(st.units)) {
+  if (muster) return ["Muster \xB7 players are choosing armies and the map in the app; wait with get_events_since."];
+  if (dep?.active && Array.isArray(st.units)) {
     const nm = (x) => sideName(st, x);
     lines.push(`Deployment \xB7 ${nm(dep.attacker)} attacker, ${nm(dep.defender)} defender${side ? " \xB7 you are " + nm(side) + " (" + side + ")" : ""}`);
     const empty = side ? (dep.emptyTransports?.[side] || []).map((id) => st.units.find((u) => u.id === id)?.name).filter(Boolean) : [];

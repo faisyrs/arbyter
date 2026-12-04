@@ -57,8 +57,8 @@ export function buildReadme(ctx) {
   const turn = t && side ? (t.active === side ? "yours" : "opponents") : null;
   const muster = !!st && musterActive(st);
   const dep = st && !muster && deploymentStatus(st);
-  if (muster) lines.push("Muster · players are choosing armies and the map in the app; wait with get_events_since.");
-  else if (dep?.active && Array.isArray(st.units)) {
+  if (muster) return ["Muster · players are choosing armies and the map in the app; wait with get_events_since."]; // nothing else applies yet
+  if (dep?.active && Array.isArray(st.units)) {
     const nm = (x) => sideName(st, x);
     lines.push(`Deployment · ${nm(dep.attacker)} attacker, ${nm(dep.defender)} defender${side ? " · you are " + nm(side) + " (" + side + ")" : ""}`);
     const empty = side ? (dep.emptyTransports?.[side] || []).map((id) => st.units.find((u) => u.id === id)?.name).filter(Boolean) : [];

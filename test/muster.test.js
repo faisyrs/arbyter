@@ -182,3 +182,13 @@ test("a rolled map goes when a side's disposition changes during Muster, so it i
   const sameList = E.apply(mk(rolled), { type: "roster_import", side: "p2", parsed: parsed("Take and Hold"), plan: [] }).state;
   assert.deepEqual(sameList.setup.muster.map, rolled);
 });
+
+test("while the players muster, the AI's brief has no phase prompts and its readme says only to wait", () => {
+  const s = E.upgradeState({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], setup: { muster: {} } });
+  assert.deepEqual(E.phasePrompts(s), []);
+  const lines = E.buildReadme({ state: s, side: "p2", tool: "get_turn_brief" });
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /^Muster · /);
+  const done = E.upgradeState({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], setup: { muster: { done: true } } });
+  assert.ok(E.phasePrompts(done).length > 0, "prompts come back once Muster is done");
+});

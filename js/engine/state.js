@@ -270,6 +270,7 @@ export function canDragUnit(state, unit) {
 
 /** Contextual reminders for the current phase (used by UI and MCP). */
 export function phasePrompts(state) {
+  if (musterActive(state)) return []; // nothing to do at the table until Muster is done
   const t = state.turn, p = [];
   const mine = state.units.filter((u) => u.side === t.active);
   if (t.phase === "command") {
