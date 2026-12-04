@@ -1304,12 +1304,24 @@ function musterMapLabel(rec) {
   return m ? mapLabel(m) : "map " + rec.id;
 }
 const musterArmy = (st, x) => st.rosters?.[x] ? st.rosters[x].name || "army list" : "no army";
-/** Muster done: armies and the map are fixed, the game is saved with its first history row, and the roll-off opens. */
+/** Muster done: armies and the map are fixed, the game is saved with its first history row, and the roll-off opens.
+    It takes no undo snapshot, and the save clears local undo, so nothing steps back into Muster. If the save isn't
+    made, the game stays in Muster. */
+let finishingMuster = false;
 async function finishMuster() {
-  try { snap(); act({ type: "muster_done" }); } catch (e) { toast(e.message, 6000); return; }
-  render();
-  await commit("save", "Muster done");
-  openDeployment();
+  if (finishingMuster) return;
+  if (!online()) { toast("Muster done is saved to the cloud game: sign in and open the game first.", 6000); return; }
+  if (saving) { toast("A save is in progress: press Muster done again in a moment.", 4000); return; }
+  if (refuseMove()) return;
+  finishingMuster = true;
+  const back = stateNow(), gid = cloudGameId;
+  try {
+    try { act({ type: "muster_done" }); } catch (e) { toast(e.message, 6000); return; }
+    render();
+    if (await commit("save", "Muster done")) { clearLocalHistory(); openDeployment(); return; }
+    // Not saved: back to Muster, unless the game was reloaded (a conflict) or another game opened meanwhile.
+    if (gid === cloudGameId && E.musterOver(gs())) { restoreSnap(back); toast("Muster done wasn't saved; the game is still in Muster. Try again.", 6000); }
+  } finally { finishingMuster = false; render(); }
 }
 function openMuster() {
   let armies = null, busy = false, loading = false, rolling = null, mapsFailed = false, rb = () => {};
@@ -1325,13 +1337,13 @@ function openMuster() {
   // The D3 tumbles on screen, then lands on the roll that names the map; both players watch the same die.
   const rollMap = (options) => {
     if (busy || rolling) return;
-    const n = Math.min(options.length, 3), roll = 1 + Math.floor(Math.random() * n);
+    const n = Math.min(options.length, 3), roll = 1 + Math.floor(Math.random() * n), gid = cloudGameId;
     rolling = el("span", { class: "die roll", style: "cursor:default" }, "1"); rb();
     let ticks = 0;
     const t = setInterval(() => {
       if (++ticks < 9) { rolling.textContent = String(1 + Math.floor(Math.random() * n)); return; }
       clearInterval(t); rolling.textContent = String(roll);
-      setTimeout(() => { rolling = null; setMap({ map_id: options[roll - 1], how: "rolled", roll, options }); }, 350);
+      setTimeout(() => { rolling = null; if (gid !== cloudGameId || !E.musterActive(gs())) { rb(); return; } setMap({ map_id: options[roll - 1], how: "rolled", roll, options }); }, 350); // another game opened meanwhile: not this one's roll
     }, 80);
   };
   const die = (n) => el("span", { class: "die", style: "cursor:default" }, String(n));
@@ -1355,7 +1367,12 @@ function openMuster() {
       sec.append(el("div", { class: "btns" }, nm));
       if (r) sec.append(el("div", { class: "strat either" }, el("span", { class: "meta" }, (r.points || "?") + " pts"), el("b", {}, r.name || "Army list"),
         el("div", { class: "muted" }, [r.faction, (r.detachments || []).join(", "), r.mission].filter(Boolean).join(" · "))),
-        el("div", { class: "btns" }, btn("Army list…", () => openArmy(x), { disabled: lock, title: "See this list; re-importing links its units by name" })));
+        el("div", { class: "btns" }, btn("Army list…", () => openArmy(x), { disabled: lock, title: "See this list" }),
+          btn("Change army", () => confirm("Take " + SIDE_NAME[x] + "'s army off the table, to bring another?") && work(async () => {
+            snap(); const gone = act({ type: "muster_clear_army", side: x }).applied[0].removed;
+            if (gone.includes(selected)) selected = units[0]?.id ?? null;
+            render(); await commit("save", "Muster: " + SIDE_NAME[x] + "'s army taken off, " + gone.length + " units");
+          }), { disabled: lock, title: "Take this army and its units off, then pick or paste another" })));
       else {
         const pick = el("select", { title: SIDE_NAME[x] + "'s army: one of your saved armies" },
           el("option", { value: "" }, armies === null ? "Loading saved armies…" : armies.length ? "A saved army…" : "No saved armies yet"),
@@ -1418,7 +1435,7 @@ function updatePhaseBar() {
   if (E.musterActive(st)) {
     const ms = E.musterStatus(st, mapList || []);
     kids.push(el("span", { class: "muted", style: "align-self:center;font-size:12px" }, "Muster · P1 " + musterArmy(st, "p1") + " · P2 " + musterArmy(st, "p2") + " · " + musterMapLabel(ms.map)),
-      el("span", { class: "nav" }, ms.ready ? btn("Muster done ▸", finishMuster, { cls: "next" }) : btn("Muster ▸", openMuster, { cls: "next" })));
+      el("span", { class: "nav" }, ms.ready ? btn("Muster done ▸", finishMuster, { cls: "next", disabled: saving || finishingMuster }) : btn("Muster ▸", openMuster, { cls: "next" })));
     phaseBar.replaceChildren(...kids);
     return;
   }
@@ -3496,8 +3513,9 @@ function openGames() {
           else if (again.checked) state = E.applyMapChoice(E.newGameState(cloudState(), { keep: "armies" }), lay.value);
           else {
             state = copy.checked ? cloudState() : E.newGameState(await deploymentEndState(), { keep: "deployment" });
-            // These keep the table as it is: "From the army lists" keeps its map; a plain board or a map replaces it.
-            if (lay.value !== "lists") { if (lay.value) state.map_id = lay.value; else delete state.map_id; }
+            // These keep the table as it is: "From the army lists" keeps its map; a plain board or a map replaces it,
+            // except in a copy of a game with Muster, whose map is part of its Muster record and stays.
+            if (lay.value !== "lists" && !state.setup?.muster) { if (lay.value) state.map_id = lay.value; else delete state.map_id; }
           }
           const rows = await cloudRequest("/rest/v1/tabletop_games", { method: "POST", body: { owner_id: user.id, name: nmv, state } });
           if (!rows?.[0]?.id) throw Error("No game returned.");

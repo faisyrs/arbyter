@@ -777,7 +777,8 @@ var ACTION_TYPES = [
   "move_type",
   "move_reset",
   "muster_map",
-  "muster_done"
+  "muster_done",
+  "muster_clear_army"
 ];
 var MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
 var MUSTER_FIRST = "Finish Muster first: both armies and the map are needed before deployment";
@@ -1327,6 +1328,16 @@ function applyAll(input, actions, world = {}, opts = {}) {
         else delete state2.map_id;
         state2.setup.muster.map = rec;
         applied.push({ op, map_id: id, how: c.how });
+        break;
+      }
+      case "muster_clear_army": {
+        if (!musterActive(state2)) fail("an army is changed during Muster");
+        if (!SIDES.includes(c.side)) fail("side must be " + SIDES.join(" or "));
+        const gone = (state2.units || []).filter((u2) => u2.side === c.side).map((u2) => u2.id);
+        state2.units = (state2.units || []).filter((u2) => u2.side !== c.side);
+        if (state2.rosters) delete state2.rosters[c.side];
+        setPlayerSetup(state2, c.side, { detachment: null, disposition: null });
+        applied.push({ op, side: c.side, removed: gone });
         break;
       }
       case "muster_done": {

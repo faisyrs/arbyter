@@ -23,21 +23,44 @@ test("the Muster map label reads a map record: to choose, a plain board, or the 
   assert.equal(label(null, { map: row })({ id: "m-a", how: "picked" }), "Take and Hold / Disruption A");
 });
 
-test("Muster done acts, saves, then opens the roll-off; a refused finish saves nothing", async () => {
-  const make = (refuse) => {
-    const calls = [];
-    const fn = new Function("snap", "act", "render", "commit", "openDeployment", "toast", sourceOf("async function finishMuster(") + "\nreturn finishMuster;")(
-      () => calls.push("snap"), (a) => { if (refuse) throw Error("both sides need an army"); calls.push(a.type); }, () => calls.push("render"),
-      async (kind, why) => calls.push("commit " + kind + " " + why), () => calls.push("roll-off"), (m) => calls.push("toast " + m));
-    return { fn, calls };
+test("Muster done acts, saves, clears local undo, then opens the roll-off; unsaved, the game stays in Muster", async () => {
+  const make = ({ refuse = false, saved = true, saving = false, online = true, conflict = false } = {}) => {
+    const calls = [], game = { done: false };
+    const env = {
+      E: { musterOver: () => game.done }, gs: () => ({}), cloudGameId: "g1", saving, online: () => online, refuseMove: () => false,
+      stateNow: () => "before", restoreSnap: (s) => { calls.push("restore " + s); game.done = false; }, clearLocalHistory: () => calls.push("clear undo"),
+      act: (a) => { if (refuse) throw Error("both sides need an army"); game.done = true; calls.push(a.type); }, render: () => {},
+      commit: async (kind, why) => { calls.push("commit " + kind + " " + why); if (conflict) game.done = false; return saved; },
+      openDeployment: () => calls.push("roll-off"), toast: (m) => calls.push("toast " + m.split(":")[0].split(";")[0]),
+    };
+    const fn = new Function(...Object.keys(env), "let finishingMuster = false;\n" + sourceOf("async function finishMuster(") + "\nreturn finishMuster;")(...Object.values(env));
+    return { fn, calls, game };
   };
-  const ok = make(false); await ok.fn();
-  assert.deepEqual(ok.calls, ["snap", "muster_done", "render", "commit save Muster done", "roll-off"]);
-  const no = make(true); await no.fn();
-  assert.deepEqual(no.calls, ["snap", "toast both sides need an army"]);
+  const ok = make(); await ok.fn();
+  assert.deepEqual(ok.calls, ["muster_done", "commit save Muster done", "clear undo", "roll-off"]);
+  const refused = make({ refuse: true }); await refused.fn();
+  assert.deepEqual(refused.calls, ["toast both sides need an army"]);
+  const unsaved = make({ saved: false }); await unsaved.fn();
+  assert.deepEqual(unsaved.calls, ["muster_done", "commit save Muster done", "restore before", "toast Muster done wasn't saved"]);
+  assert.equal(unsaved.game.done, false);
+  // A conflict reloads the game from the cloud (still in Muster): nothing to put back over it.
+  const conflict = make({ saved: false, conflict: true }); await conflict.fn();
+  assert.deepEqual(conflict.calls, ["muster_done", "commit save Muster done"]);
+  const busy = make({ saving: true }); await busy.fn();
+  assert.deepEqual(busy.calls, ["toast A save is in progress"]);
+  const offline = make({ online: false }); await offline.fn();
+  assert.deepEqual(offline.calls, ["toast Muster done is saved to the cloud game"]);
 });
 
 test("the deployment sheet sends a game still in Muster back to Muster", () => {
   const body = sourceOf("function openDeployment(");
   assert.match(body.split("\n")[1], /musterActive\(gs\(\)\)\) return openMuster\(\)/);
+});
+
+test("a copied game with Muster keeps its own map, and a map roll lands only on the game it was rolled in", () => {
+  assert.match(hud, /if \(lay\.value !== "lists" && !state\.setup\?\.muster\) \{ if \(lay\.value\) state\.map_id = lay\.value;/);
+  const muster = sourceOf("function openMuster(");
+  assert.match(muster, /gid = cloudGameId/);
+  assert.match(muster, /if \(gid !== cloudGameId \|\| !E\.musterActive\(gs\(\)\)\) \{ rb\(\); return; \} setMap\(/);
+  assert.match(muster, /act\(\{ type: "muster_clear_army", side: x \}\)/);
 });

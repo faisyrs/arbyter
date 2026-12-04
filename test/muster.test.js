@@ -128,3 +128,21 @@ test("applyMapChoice sets a new game's Muster from the map chosen when it is cre
   assert.equal(again.map_id, undefined);
   assert.equal(E.musterStatus(again, []).armies.p1, true);
 });
+
+test("muster_clear_army takes one side's army away during Muster, so another can be brought", () => {
+  const u = (id, side) => ({ id, name: "U" + id, side, locationState: "undeployed", models: [{ x: 0, y: 0 }] });
+  const s = base({ map: { id: "m-a", how: "picked" } }, { units: [u(1, "p1"), u(2, "p2"), u(3, "p1")], rosters: structuredClone(rosters) });
+  E.setPlayerSetup(s, "p1", { detachment: "Det", disposition: "Take and Hold", role: "attacker" });
+  const r = E.apply(s, { type: "muster_clear_army", side: "p1" });
+  assert.deepEqual(r.applied[0].removed, [1, 3]);
+  assert.deepEqual(r.state.units.map((x) => x.id), [2]);
+  assert.equal(r.state.rosters.p1, undefined);
+  assert.equal(r.state.rosters.p2.name, "Bravo");
+  assert.deepEqual(E.playerSetup(r.state, "p1"), { role: "attacker" });
+  assert.deepEqual(r.state.setup.muster.map, { id: "m-a", how: "picked" }, "the map stays");
+  assert.equal(E.musterStatus(r.state, []).armies.p1, false);
+  assert.throws(() => E.apply(base({ done: true }, { rosters: structuredClone(rosters) }), { type: "muster_clear_army", side: "p1" }), /during Muster/);
+  const none = base(); delete none.setup.muster;
+  assert.throws(() => E.apply(none, { type: "muster_clear_army", side: "p1" }), /during Muster/);
+  assert.throws(() => E.apply(s, { type: "muster_clear_army", side: "p3" }));
+});

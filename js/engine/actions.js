@@ -14,7 +14,7 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done", "muster_clear_army"];
 
 const MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
 const MUSTER_FIRST = "Finish Muster first: both armies and the map are needed before deployment";
@@ -469,6 +469,18 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         if (id) state.map_id = id; else delete state.map_id;
         state.setup.muster.map = rec;
         applied.push({ op, map_id: id, how: c.how });
+        break;
+      }
+      case "muster_clear_army": {
+        // During Muster a side can change its mind: its army list, its units and what the list set (detachment,
+        // disposition) go, so another army can be brought in their place.
+        if (!E.musterActive(state)) fail("an army is changed during Muster");
+        if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
+        const gone = (state.units || []).filter((u) => u.side === c.side).map((u) => u.id);
+        state.units = (state.units || []).filter((u) => u.side !== c.side);
+        if (state.rosters) delete state.rosters[c.side];
+        E.setPlayerSetup(state, c.side, { detachment: null, disposition: null });
+        applied.push({ op, side: c.side, removed: gone });
         break;
       }
       case "muster_done": {
