@@ -1485,7 +1485,7 @@ function updatePhaseBar() {
   if (t.phase === "command") {
     kids.push(btn(E.label("nerveTest"), () => { nerveTest(u); ruleEvent("nerve_test", u); }, { disabled: !u || !onTable, title: "Roll 2D6 vs Leadership for the selected unit" }));
     kids.push(btn("Objectives", () => openObjectives()));
-    const n = E.SIDES.reduce((a, x) => { const o = cpSplit(st, x); return a + o.buttons.length + o.reminders.length; }, 0);
+    const n = E.SIDES.reduce((a, x) => a + cpSplit(st, x).buttons.length, 0); // reminders stay in the panel
     if (n) kids.push(btn("CP rules (" + n + ")", openCommandPoints, { title: "Command points your armies' rules may grant this phase" }));
     if (cpCanApply() && E.SIDES.some((x) => cpSplit(st, x).auto.length)) cpCheckSoon(); // a game opened (or the rules arrived) in a command phase
   }
@@ -1749,7 +1749,7 @@ function openObjectives(ctx = {}) {
       [1, 2, 3, 4, 5].map((r) => btn("R" + r, () => { round = r; rebuild(); }, { cls: (r === round ? "on" : "") + (r === E.moment(st).round ? " now" : "") }))));
     if (ctx.prompt) b.append(el("p", { class: "muted" }, ctx.prompt));
     if (note) { b.append(el("p", { style: "color:#ffe080" }, note)); note = null; } // the toast is under the sheet
-    if (E.moment(st).phase === "end") b.append(el("p", { class: "muted" }, "You may discard secondaries for 1 CP each (3 per round)."));
+    if (E.moment(st).phase === "end") b.append(el("p", { class: "muted" }, "You may discard secondaries for 1 CP each (" + E.RULESET.cpPerRoundCap + " per round)."));
     try { await loadMissions(); } catch (e) { b.append(el("p", { class: "muted" }, "Sign in to load mission cards (" + e.message + "). Manual adjustments still work.")); }
     const oc = E.objectiveControl(st, objectives());
     const held = oc.objectives.filter((o) => o.controller === side);
@@ -1807,7 +1807,7 @@ function openObjectives(ctx = {}) {
         el("div", { class: "cardh" }, nameEl, el("small", { class: "muted" }, " " + card.mode + (card.discarded ? " · discarded" : card.done ? " · scored" : "")), el("span", { style: "margin-left:auto" }, rSel, ": " + subtotal("secondary", card.name, cr) + " VP"),
           card.mode === "tactical" && !card.discarded ? btn(card.done ? "Scored ✓" : "Scored?", () => { openScored.delete(ck); sec({ name: card.name, done: !card.done, round: cr }); }, { title: "Mark this card achieved (scored) in R" + cr }) : "",
           past ? btn("▾", () => { openScored.delete(ck); rebuild(); }, { title: "Fold it again" }) : "",
-          card.mode === "tactical" && !card.done ? btn(card.discarded ? "Undo discard" : "Discard", () => sec({ name: card.name, discard: !card.discarded }), { title: card.discarded ? "Make it active again" : "Discard it (it can't be drawn again)" }) : "",
+          card.mode === "tactical" && !card.done ? btn(card.discarded ? "Undo discard" : E.cpStatus(st, side).room >= 1 ? "Discard (+1 CP)" : "Discard (no CP: cap reached)", () => sec({ name: card.name, discard: !card.discarded }), { title: card.discarded ? "Make it active again" : "Discard it (it can't be drawn again)" }) : "",
           drewRedrawable.has(card.name) && Number(E.moment(st).round) === 1 ? btn("Redraw (round 1)", () => {
             snap(); drewRedrawable.delete(card.name); E.setSecondary(st, side, { name: card.name, remove: true });
             const r = E.drawSecondary(st, side, (missionData?.secondary || []).filter((x) => x.mission_name !== card.name)); if (r?.canRedraw) drewRedrawable.add(r.name);
@@ -1859,11 +1859,12 @@ const cpLib = () => (moveRules.ready ? { rules: moveRules.lib.rules, abilities: 
 // units, the rules or the datasheets change.
 const cpOfferMemo = new Map();
 const cpAutoDone = new Set(); // the occasions added on opening a game: one undone (a saved-history undo) is not added again
+const cpAutoKey = (key) => (cloudGameId ?? "") + "#" + key; // per game: another game's same occasion is its own
 function cpOffers(st, side) {
   const lib = cpLib();
   if (!lib) return [];
   const t = st.turn || {}, sc = st.score[side];
-  const key = [E.playerSetup(st, side).detachment, t.round, t.active, t.phase, !!t.visit, !!t.over, !!t.started, !!st.setup?.deployed, (sc.cpRulesApplied || []).join(","), (sc.cpLog || []).length,
+  const key = [E.sideFaction(st, side), E.playerSetup(st, side).detachment, t.round, t.active, t.phase, !!t.visit, !!t.over, !!t.started, !!st.setup?.deployed, (sc.cpRulesApplied || []).join(","), (sc.cpLog || []).length,
     st.units.filter((u) => u.side === side && u.locationState !== "destroyed").map((u) => u.id + (u.warlord ? "*" : "") + (u.enhancement || "")).join(",")].join("|");
   const hit = cpOfferMemo.get(side);
   if (hit && hit.key === key && hit.lib === moveRules.lib && hit.sheets === sheets) return hit.offers;
@@ -1875,8 +1876,8 @@ function cpOffers(st, side) {
 function cpSplit(st, side) {
   const o = splitCpOffers(cpOffers(st, side), st.score[side].cpLog, E.moment(st).round);
   // Rules the page can't add now (no datasheets, recording at an earlier moment) are offered rather than hidden.
-  const undone = cpCanApply() ? o.auto.filter((x) => cpAutoDone.has(x.key)) : o.auto;
-  return undone.length ? { auto: o.auto.filter((x) => !cpAutoDone.has(x.key)), buttons: [...undone, ...o.buttons], reminders: o.reminders } : o;
+  const undone = cpCanApply() ? o.auto.filter((x) => cpAutoDone.has(cpAutoKey(x.key))) : o.auto;
+  return undone.length ? { auto: o.auto.filter((x) => !undone.includes(x)), buttons: [...undone, ...o.buttons], reminders: o.reminders } : o;
 }
 /** Adds the CP each army's rules surely grant at this command phase, once per occasion (the key), and says what was
     added ("" for nothing). Only on the live table, with the rules and the datasheets in. remember: an undo of these
@@ -1886,7 +1887,7 @@ function applyCommandCp(remember = false) {
   if (!cpCanApply()) return "";
   const said = [];
   for (const side of E.SIDES) for (const o of cpSplit(gs(), side).auto) {
-    if (remember) cpAutoDone.add(o.key);
+    if (remember) cpAutoDone.add(cpAutoKey(o.key));
     try {
       const r = act({ type: "cp", side, delta: o.cp, reason: o.rule.name, source: "rule", rule: o.rule.name, key: o.key }).applied[0];
       said.push("+" + o.cp + " CP: " + o.rule.name + " (" + SIDE_SHORT[side] + (r.over ? ", over the cap" : "") + ")");

@@ -297,3 +297,42 @@ test("a save in Muster goes to tabletop_muster_save; the save that ends Muster i
   assert.equal(k.muster, undefined);
   assert.deepEqual([k.p_action, k.p_change], ["save", null]);
 });
+
+/** cpCheckSoon (js/hud.js) with stubs: its timer is run by hand. */
+function cpCheck({ baseline, table, isOnline = true }) {
+  const calls = [], timers = [];
+  const stubs = {
+    setTimeout: (fn) => (timers.push(fn), timers.length), saving: false, commitPending: null, drag: null, placement: null,
+    online: () => isOnline, proposalBaseline: baseline, cloudState: () => table, gs: () => ({}), E: { SIDES: ["p1", "p2"] },
+    cpCanApply: () => true, cpSplit: () => ({ auto: [{ key: "1/p1/Rule" }] }),
+    snap: () => calls.push("snap"), applyCommandCp: () => (calls.push("apply"), "+1 CP: Rule (P1)"),
+    commit: async (a, why) => calls.push("commit " + why), history: { pop: () => calls.push("pop") },
+  };
+  const cpCheckSoon = new Function(...Object.keys(stubs), "let cpCheckTimer = null;\n" + sourceOf(hud, "function cpCheckSoon(") + "\nreturn cpCheckSoon;")(...Object.values(stubs));
+  return { calls, run: async () => { cpCheckSoon(); assert.equal(timers.length, 1, "one timer"); await timers[0](); } };
+}
+
+test("a command phase's certain CP rules are added and saved on a table as saved, never with unsaved edits", async () => {
+  const table = { units: [{ id: "a", x: 1 }] };
+  const dirty = cpCheck({ baseline: JSON.stringify({ units: [{ id: "a", x: 2 }] }), table });
+  await dirty.run();
+  assert.deepEqual(dirty.calls, [], "unsaved edits (or a load part-way): nothing is added or saved");
+  const clean = cpCheck({ baseline: JSON.stringify(table), table });
+  await clean.run();
+  assert.deepEqual(clean.calls, ["snap", "apply", "commit +1 CP: Rule (P1)"]);
+});
+
+test("an occasion undone in one game is still added on its own in another", () => {
+  const src = sourceOf(hud, "function cpSplit(");
+  const at = hud.indexOf("const cpAutoDone = new Set();"), decl = hud.slice(at, hud.indexOf("\nfunction cpOffers(", at));
+  const make = (gid) => new Function("E", "splitCpOffers", "cpOffers", "cpCanApply", "cloudGameId", decl + "\n" + src + "\nreturn { cpSplit, cpAutoDone, cpAutoKey };")(
+    E, (offers) => ({ auto: offers, buttons: [], reminders: [] }), () => [{ key: "1/p1/Rule", auto: true }], () => true, gid);
+  const a = make("A");
+  a.cpAutoDone.add(a.cpAutoKey("1/p1/Rule"));
+  const st = { score: { p1: { cpLog: [] } }, turn: { round: 1 } };
+  assert.equal(a.cpSplit(st, "p1").buttons.length, 1, "undone in game A: offered as a button");
+  const shared = a.cpAutoDone;
+  const b = new Function("E", "splitCpOffers", "cpOffers", "cpCanApply", "cloudGameId", "cpAutoDone", decl.replace(/^const cpAutoDone = new Set\(\);[^\n]*\n/, "") + "\n" + src + "\nreturn { cpSplit };")(
+    E, (offers) => ({ auto: offers, buttons: [], reminders: [] }), () => [{ key: "1/p1/Rule", auto: true }], () => true, "B", shared);
+  assert.equal(b.cpSplit(st, "p1").auto.length, 1, "game B: the same occasion is added on its own");
+});
