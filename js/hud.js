@@ -16,6 +16,10 @@ import { autoLayer, autoLayerState } from "./ui/autoLayer.js";
 import { groupNotes } from "./ui/warnNotes.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 pinPage(); // the page goes back to the top if a browser scrolls it (js/ui/viewport.js)
+// The replay being shown (see "replay" below). Declared first: render-time code reads it, and the first render runs
+// while this module is still loading.
+let replay = null;
+window.replayActive = () => !!replay;
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
 connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sheetFor: (u) => sheetFor(u), membersOf: (u) => membersOf(u),
@@ -3353,8 +3357,6 @@ listenForPicks();
    shows each step's saved state; stepping forward slides the units that moved. A branch starts with its parent's
    history up to the branch point. Nothing here saves: while it is open, saves, snapshots, unit drags and cloud
    reloads are off, and Close puts the table back as it was. "Branch from here" writes a new game, never this one. */
-let replay = null;
-window.replayActive = () => !!replay;
 document.head.append(el("style", {}, `
 body.replaying #phaseBar,body.replaying #unitCard,body.replaying #targetBar,body.replaying #topDeploy,body.replaying #topSave,body.replaying #topUndo,body.replaying #topRedo,body.replaying #proposalControls,body.replaying #hudBanner,body.replaying #ruleTips,body.replaying #placementControls{display:none!important}
 #replayBar{position:fixed;left:0;right:0;bottom:0;z-index:70;background:#14212ae8;border-top:1px solid #33505f;padding:6px 44px calc(6px + env(safe-area-inset-bottom)) 8px;display:flex;flex-direction:column;gap:4px;color:#eaf1f6;font-size:13px}
