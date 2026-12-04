@@ -13,8 +13,11 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
 ## Playing against an AI opponent
 
 1. `get_turn_brief(game_id, side)` — one compact call per phase: turn, VP/CP, both armies, objective control, threats, pending proposals.
-   `cp` gives each side's `{cp, gained, cap}` (CP gained this round against the per-round cap), `offers` (in a command phase, the
-   extra CP your army's rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain and the app adds them) and
+   `cp` gives each side's `{cp, gained, cap}` (CP gained this round against the per-round cap), `offers` (in a command phase
+   reached by advancing, not during a correction visit or after the turn marker was set by hand, the extra CP your army's
+   rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain and the app adds them, as long as they fit
+   under the cap after holding back the CP the round's second command phase still owes; one that doesn't fit is offered,
+   its reason saying it is over the cap) and
    `costReminders` (rules that change stratagem costs; nothing is enforced). In a command phase the `readme` names the offers that
    are not automatic. If the rules or datasheets fail to load, the brief still answers: `cp` keeps the numbers and has no offers or cost reminders.
 2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
@@ -264,7 +267,8 @@ in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with
   check comes back from `E.moveLifts` as one reminder per rule, `{ rule, checks: [...], when }`, until the player ticks the rule.
 
 `phase` moves the turn marker: `to: "next"` advances (effects expire, CP is gained); `round`, `active`, `to` set it
-outright (`reopen` resumes a finished game). `visit: true` with `round`, `active`, `to` is a correction visit: the
+outright (`reopen` resumes a finished game), which is a correction: no CP is gained and a command phase set this way
+(`turn.set`) has no rule offers. `visit: true` with `round`, `active`, `to` is a correction visit: the
 player goes back to fix the board, nothing is rewound, and `turn.visit` remembers where it came from. During a visit,
 `to: "next"` (or `return: true`) goes straight back, with no start-of-phase steps: nothing expires, no CP, no prompts.
 
@@ -278,7 +282,8 @@ are the corners it added to each model's route, as a `move` with corners is give
 A player turn has six phases (`E.PHASES`): `command`, `movement`, `shooting`, `charge`, `fight` and `end` (End of turn).
 In End of turn the active player scores end-of-turn objectives (and end-of-round ones on the round's second turn), may
 discard secondary missions for 1 CP each, and then passes the turn: advancing from `end` ends the turn (end-of-turn
-effects expire) and starts the other player's Command phase. Advancing from Fight only ends the Fight phase. The battle
+effects expire) and starts the other player's Command phase. Every command phase gives both sides
+`RULESET.cpPerCommandPhase` (1) CP, round 1's first one included: finishing deployment gives it. Advancing from Fight only ends the Fight phase. The battle
 ends on leaving round 5's last End of turn, and a finished game stays there (`turn.over`, phase `end`).
 `get_applicable_scoring` treats `end` as its `end_of_turn` moment.
 

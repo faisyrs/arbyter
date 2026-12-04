@@ -428,20 +428,6 @@ export function startDeployment(state, { attacker, rolloff } = {}) {
   log(state, { kind: "deployment_start", attacker, rolloff: rolloff || null });
   return deploymentStatus(state);
 }
-/** End deployment; the winner of the first-turn roll-off (highest D6) takes the first turn. */
-export function finishDeployment(state, { firstSide, rolloff } = {}) {
-  if (!SIDES.includes(firstSide)) throw Error("firstSide must be one of " + SIDES.join(", "));
-  upgradeState(state);
-  const setup = (state.setup ??= {});
-  setup.deploying = false; setup.deployed = true; setup.firstSide = firstSide;
-  // Setting up isn't moving: every unit starts the battle with its full movement.
-  for (const u of state.units || []) if (isOnTable(u)) resetOrigin(u);
-  if (rolloff) setup.firstTurnRolloff = rolloff;
-  state.turn = defaultTurn(setup);
-  log(state, { kind: "deployment_end", first: firstSide, rolloff: rolloff || null });
-  return state.turn;
-}
-
 /* ---------- models and rosters in a game ---------- */
 
 /** Everything about one model: datasheet line, keywords and equipped weapons, plus its current state. */

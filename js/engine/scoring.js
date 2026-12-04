@@ -46,10 +46,18 @@ export function cpGained(state, side, round) {
   const r = Number(round ?? moment(state).round);
   return (state.score[side].cpLog || []).reduce((n, e) => (e.gain && Number(e.round) === r ? n + e.delta : n), 0);
 }
-/** Where a side stands against the per-round gain cap. */
+/** The CP a side is still due from command phases in the battle round (the current one by default): during the round's
+    first player turn, once the battle has started, the second command phase's CP is still to come. */
+function cpStillDue(state, round) {
+  const t = state?.turn || {}, at = t.visit?.from || t;
+  const started = t.started || state?.setup?.deployed;
+  return started && !at.over && at.active === at.first && Number(at.round) === Number(round ?? moment(state).round) ? RULESET.cpPerCommandPhase : 0;
+}
+/** Where a side stands against the per-round gain cap. room is what it may still gain this round without passing the
+    cap, holding back the command-phase CP still due. */
 export function cpStatus(state, side) {
   const cap = RULESET.cpPerRoundCap, gained = cpGained(state, side);
-  return { cp: Number(state.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained) };
+  return { cp: Number(state.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained - cpStillDue(state)) };
 }
 /** The one way CP changes. Appends a ledger row; a gain past the cap is allowed and reported as `over`. */
 export function cpChange(state, side, delta, { reason, source = "manual", rule, gain } = {}) {

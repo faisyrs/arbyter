@@ -184,7 +184,7 @@ test("an unconditional round-start rule is automatic in the round's first comman
 });
 
 test("a your-command rule is automatic in that army's own command phase only", () => {
-  const s = cpGame();
+  const s = cpGame({ warlordSheet: "Test-Grunts" }); // Big Shout doesn't apply, so the cap leaves room for Lucky Charm
   const o = E.commandCpOffers(s, "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Lucky Charm");
   assert.equal(o.auto, true);
   assert.equal(E.commandCpOffers(s, "p2", cpLib(), sheetsOf).find((x) => x.rule.name === "Lucky Charm"), undefined);
@@ -229,8 +229,8 @@ test("the cp action without a key is a plain change", () => {
 });
 
 test("round 1's first command phase, straight after deployment, has its round-start offers", () => {
-  const s = cpGame(); s.turn = E.defaultTurn(s.setup); // not started yet
-  E.finishDeployment(s, { firstSide: "p1" });
+  const s = cpGame({ warlordSheet: "Test-Grunts" }); s.turn = E.defaultTurn(s.setup); // not started yet
+  E.finishDeployment(s, { firstSide: "p1" }); // 1 CP gained, 1 still due: room for one rule
   assert.equal(s.turn.started, false);
   assert.ok(E.commandCpOffers(s, "p1", cpLib(), sheetsOf).some((o) => o.rule.name === "Loud Drums" && o.auto));
   const fresh = game(); // before deployment there are none
@@ -272,4 +272,67 @@ test("commandCpOffers on a state without a turn returns nothing", () => {
 test("isPhaseAdvance tells an advance from setting the turn marker", () => {
   for (const c of [{ op: "phase", to: "next" }, { type: "phase" }]) assert.equal(E.isPhaseAdvance(c), true);
   for (const c of [{ op: "phase", to: "movement" }, { op: "phase", round: 2 }, { op: "phase", visit: true, to: "next" }, { op: "phase", return: true }, { op: "move" }, null]) assert.equal(E.isPhaseAdvance(c), false);
+});
+
+/* ---------- the cap with the round's second command phase still due; round 1's command CP; set markers ---------- */
+test("the ruleset names the CP each command phase gives", () => {
+  assert.equal(E.RULESET.cpPerCommandPhase, 1);
+});
+
+test("finishing deployment starts round 1's first command phase with each side's command-phase CP, once", () => {
+  const s = game();
+  E.finishDeployment(s, { firstSide: "p1" });
+  for (const side of ["p1", "p2"]) {
+    assert.equal(s.score[side].cp, 1, side);
+    const row = s.score[side].cpLog.at(-1);
+    assert.deepEqual([row.round, row.phase, row.delta, row.source, row.reason], [1, "command", 1, "command", "command phase"]);
+    assert.equal(E.cpGained(s, side), 1);
+  }
+  E.finishDeployment(s, { firstSide: "p1" }); // finishing again gives nothing more
+  assert.equal(s.score.p1.cp, 1);
+  const { state } = E.apply(game(), { type: "finish_deployment", firstSide: "p2" });
+  assert.deepEqual([state.score.p1.cp, state.score.p2.cp], [1, 1], "the action gives it too");
+  // Advancing through round 1 gives the second command phase's CP: 2 each in all.
+  to(s, "end"); E.advancePhase(s);
+  assert.deepEqual([s.score.p1.cp, s.score.p2.cp, E.cpGained(s, "p1")], [2, 2, 2]);
+});
+
+test("room holds back the CP the round's second command phase still owes", () => {
+  const s = game();
+  E.finishDeployment(s, { firstSide: "p1" });
+  assert.equal(E.cpStatus(s, "p1").room, 1, "3 - 1 gained - 1 still due");
+  assert.equal(E.cpStatus(s, "p2").room, 1);
+  E.cpChange(s, "p1", 1, { reason: "R", source: "rule" });
+  assert.equal(E.cpStatus(s, "p1").room, 0);
+  to(s, "end");
+  E.setSecondary(s, "p1", { name: "A" });
+  const e = E.setSecondary(s, "p1", { name: "A", discard: true });
+  assert.equal(e.cp, 0); assert.equal(e.capped, true);
+  E.advancePhase(s); // p2's command phase
+  assert.equal(E.cpGained(s, "p1"), 3); assert.equal(E.cpStatus(s, "p1").over, undefined);
+  assert.equal(s.score.p1.cpLog.some((r) => r.over), false, "never over the cap");
+  assert.equal(E.cpStatus(s, "p2").room, 1, "nothing more is due in the round's second turn");
+});
+
+test("an otherwise automatic rule with no room left is offered as a button, saying it is over the cap", () => {
+  const s = cpGame(); // round 1, p1's command phase: Big Shout, Loud Drums and Lucky Charm all apply; room is 3 - 1 due = 2
+  const offers = E.commandCpOffers(s, "p1", cpLib(), sheetsOf);
+  const by = Object.fromEntries(offers.map((o) => [o.rule.name, o]));
+  assert.equal(by["Big Shout"].auto, true); assert.equal(by["Loud Drums"].auto, true);
+  assert.equal(by["Lucky Charm"].auto, false); assert.match(by["Lucky Charm"].reason, /over the 3-per-round cap/i);
+  E.cpChange(s, "p1", 2, { reason: "x", source: "manual" });
+  assert.equal(E.commandCpOffers(s, "p1", cpLib(), sheetsOf).filter((o) => o.auto).length, 0);
+});
+
+test("a correction visit or a set turn marker into a command phase gives no offers; a real advance does", () => {
+  const s = cpGame();
+  to(s, "movement");
+  E.visitPhase(s, { round: 1, active: "p1", phase: "command" });
+  assert.deepEqual(E.commandCpOffers(s, "p1", cpLib(), sheetsOf), [], "visit");
+  E.returnFromVisit(s);
+  E.setPhase(s, { round: 1, active: "p2", phase: "command" });
+  assert.deepEqual(E.commandCpOffers(s, "p2", cpLib(), sheetsOf), [], "set marker");
+  assert.deepEqual(E.commandCpOffers(s, "p1", cpLib(), sheetsOf), [], "set marker, other side");
+  to(s, "end"); E.advancePhase(s); // round 2, p1's command phase, reached by advancing
+  assert.ok(E.commandCpOffers(s, "p1", cpLib(), sheetsOf).some((o) => o.rule.name === "Loud Drums"));
 });

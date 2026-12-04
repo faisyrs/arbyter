@@ -1,12 +1,31 @@
 // Engine module: turns. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
 import { centresOf, clamp, modelCenter } from "./geometry.js";
-import { PHASES, PILE_IN, ROUTE_KEYS, SIDES, expireEffects, log, measureOrigin, otherSide as other, phasePrompts, resetOrigin, upgradeState } from "./state.js";
+import { PHASES, PILE_IN, ROUTE_KEYS, SIDES, defaultTurn, expireEffects, isOnTable, log, measureOrigin, otherSide as other, phasePrompts, resetOrigin, upgradeState } from "./state.js";
 import { cpRule, removeSlain, sideCpRules, warlordHas } from "./rules.js";
-import { cpChange } from "./scoring.js";
+import { cpChange, cpStatus } from "./scoring.js";
 import { recordMoves } from "./log.js";
 
 /* ---------- turn structure ---------- */
+
+/** End deployment; the winner of the first-turn roll-off (highest D6) takes the first turn. */
+export function finishDeployment(state, { firstSide, rolloff } = {}) {
+  if (!SIDES.includes(firstSide)) throw Error("firstSide must be one of " + SIDES.join(", "));
+  upgradeState(state);
+  const setup = (state.setup ??= {});
+  setup.deploying = false; setup.deployed = true; setup.firstSide = firstSide;
+  // Setting up isn't moving: every unit starts the battle with its full movement.
+  for (const u of state.units || []) if (isOnTable(u)) resetOrigin(u);
+  if (rolloff) setup.firstTurnRolloff = rolloff;
+  state.turn = defaultTurn(setup);
+  // The battle opens in round 1's first command phase, which gives each side its command-phase CP (once: finishing
+  // deployment again gives no more).
+  for (const s of SIDES) if (!(state.score[s].cpLog || []).some((r) => r.source === "command" && Number(r.round) === 1))
+    cpChange(state, s, RULESET.cpPerCommandPhase, { reason: "command phase", source: "command" });
+  log(state, { kind: "deployment_end", first: firstSide, rolloff: rolloff || null });
+  return state.turn;
+}
+
 
 /** Advance to the next phase. Ends turns and rounds automatically. Returns a summary. */
 export function advancePhase(state, opts = {}) {
@@ -42,12 +61,13 @@ export function advancePhase(state, opts = {}) {
   if (gameOver) { t.over = true; t.phase = PHASES.at(-1); } // a finished game stays in the last End of turn
   if (t.phase === "command" && !gameOver) {
     expired.push(...expireEffects(state, { type: "command_start", side: t.active, round: t.round }));
-    if (opts.autoCP !== false) for (const s of SIDES) cpChange(state, s, 1, { reason: "command phase", source: "command" });
+    if (opts.autoCP !== false) for (const s of SIDES) cpChange(state, s, RULESET.cpPerCommandPhase, { reason: "command phase", source: "command" });
   }
   for (const s of SIDES) state.score[s].cpByRound[t.round] = state.score[s].cp;
   // Each phase starts with fresh movement origins; modifiers (advance, charge) clear.
   for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; if (u.locationState === "deployed") resetOrigin(u); }
   t.started = true;
+  delete t.set; // reached by advancing, not by setting the marker
   log(state, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
   return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state) };
 }
@@ -55,12 +75,16 @@ export function advancePhase(state, opts = {}) {
 /** The army's extra-CP rules for the current command phase: [{ rule, cp, key, auto, reason }]. Round-start rules come
     in the round's first command phase, your-command rules in this side's own one, and rules timed otherwise are offered
     in every command phase. auto: the rule applies for certain (no condition, or its Warlord condition holds). key names
-    the occasion (round/active/rule); an offer whose key the side has applied (score.cpRulesApplied) is left out. */
+    the occasion (round/active/rule); an offer whose key the side has applied (score.cpRulesApplied) is left out. Only a
+    command phase reached by advancing has offers: not a correction visit, nor a turn marker set by hand (turn.set).
+    Automatic offers fit within the side's room under the cap (cpStatus); one that doesn't is offered, not added. */
 export function commandCpOffers(state, side, lib, sheetsOf) {
   const t = state?.turn;
   // Round 1's first command phase is played straight after deployment, before the turn marker has started.
-  if (!t || !(t.started || state.setup?.deployed) || t.phase !== "command" || t.visit || t.over) return [];
+  if (!t || !(t.started || state.setup?.deployed) || t.phase !== "command" || t.visit || t.set || t.over) return [];
   const done = new Set(state.score?.[side]?.cpRulesApplied || []), out = [];
+  // Automatic offers share the room left under the per-round cap, in order; one that doesn't fit is offered instead.
+  let room = state.score?.[side] ? cpStatus(state, side).room : Infinity;
   for (const r of sideCpRules(state, side, lib, sheetsOf)) {
     const c = cpRule(r);
     if (!c) continue;
@@ -75,6 +99,8 @@ export function commandCpOffers(state, side, lib, sheetsOf) {
       auto = warlordHas(state, side, r.name, lib, sheetsOf);
       reason = auto ? "Your Warlord has " + r.name : "Only if your Warlord has " + r.name + ", and it doesn't seem to";
     } else reason = "Only if: " + c.condition;
+    if (auto && c.cp > room) { auto = false; reason = "Over the " + RULESET.cpPerRoundCap + "-per-round cap: take it only if a rule allows it (" + reason + ")"; }
+    else if (auto) room -= c.cp;
     out.push({ rule: { name: r.name, source: r.source, kind: r.kind, summary: c.text }, cp: c.cp, when: c.when, condition: c.condition, key, auto, reason });
   }
   return out;
@@ -87,6 +113,7 @@ export function setPhase(state, { round, active, phase }) {
   if (active && SIDES.includes(active)) state.turn.active = active;
   if (phase && PHASES.includes(phase)) state.turn.phase = phase;
   delete state.turn.visit; // setting the turn outright ends any correction visit
+  state.turn.set = true; // a marker set by hand is a correction, not the start of a phase: no CP, no command-phase offers
   for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; delete u.visitSpent; if (u.locationState === "deployed") resetOrigin(u); }
   log(state, { kind: "phase_set", to: { ...state.turn } });
   return state.turn;

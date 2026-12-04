@@ -1864,7 +1864,7 @@ function cpOffers(st, side) {
   const lib = cpLib();
   if (!lib) return [];
   const t = st.turn || {}, sc = st.score[side];
-  const key = [E.sideFaction(st, side), E.playerSetup(st, side).detachment, t.round, t.active, t.phase, !!t.visit, !!t.over, !!t.started, !!st.setup?.deployed, (sc.cpRulesApplied || []).join(","), (sc.cpLog || []).length,
+  const key = [E.sideFaction(st, side), E.playerSetup(st, side).detachment, t.round, t.active, t.phase, !!t.visit, !!t.set, !!t.over, !!t.started, !!st.setup?.deployed, (sc.cpRulesApplied || []).join(","), (sc.cpLog || []).length,
     st.units.filter((u) => u.side === side && u.locationState !== "destroyed").map((u) => u.id + (u.warlord ? "*" : "") + (u.enhancement || "")).join(",")].join("|");
   const hit = cpOfferMemo.get(side);
   if (hit && hit.key === key && hit.lib === moveRules.lib && hit.sheets === sheets) return hit.offers;

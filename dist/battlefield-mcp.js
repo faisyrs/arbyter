@@ -20,7 +20,9 @@ var RULESET = Object.freeze({
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),
   // arrival round and keep-out (inches)
   cpPerRoundCap: 3,
-  // Command points a side may gain in one battle round (the turn's own +1 included)
+  // Command points a side may gain in one battle round (the command phases' CP included)
+  cpPerCommandPhase: 1,
+  // Command points each side gains at the start of every command phase (both players')
   chargeRange: 12,
   // targets a charge can be declared against (inches)
   // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.
@@ -1702,19 +1704,6 @@ function startDeployment(state2, { attacker, rolloff } = {}) {
   log(state2, { kind: "deployment_start", attacker, rolloff: rolloff || null });
   return deploymentStatus(state2);
 }
-function finishDeployment(state2, { firstSide, rolloff } = {}) {
-  if (!SIDES.includes(firstSide)) throw Error("firstSide must be one of " + SIDES.join(", "));
-  upgradeState(state2);
-  const setup = state2.setup ??= {};
-  setup.deploying = false;
-  setup.deployed = true;
-  setup.firstSide = firstSide;
-  for (const u of state2.units || []) if (isOnTable(u)) resetOrigin(u);
-  if (rolloff) setup.firstTurnRolloff = rolloff;
-  state2.turn = defaultTurn(setup);
-  log(state2, { kind: "deployment_end", first: firstSide, rolloff: rolloff || null });
-  return state2.turn;
-}
 function modelView(u, m, sheet = sheetOf(u)) {
   const p = modelProfile(sheet, m) || {}, ov = u.override || {};
   const stat = (k) => statNum(ov[k] ?? p[k]);
@@ -3379,9 +3368,14 @@ function cpGained(state2, side, round) {
   const r = Number(round ?? moment(state2).round);
   return (state2.score[side].cpLog || []).reduce((n, e) => e.gain && Number(e.round) === r ? n + e.delta : n, 0);
 }
+function cpStillDue(state2, round) {
+  const t = state2?.turn || {}, at2 = t.visit?.from || t;
+  const started = t.started || state2?.setup?.deployed;
+  return started && !at2.over && at2.active === at2.first && Number(at2.round) === Number(round ?? moment(state2).round) ? RULESET.cpPerCommandPhase : 0;
+}
 function cpStatus(state2, side) {
   const cap = RULESET.cpPerRoundCap, gained = cpGained(state2, side);
-  return { cp: Number(state2.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained) };
+  return { cp: Number(state2.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained - cpStillDue(state2)) };
 }
 function cpChange(state2, side, delta, { reason, source = "manual", rule, gain } = {}) {
   upgradeState(state2);
@@ -3913,6 +3907,21 @@ function resolveSaves(r) {
 }
 
 // js/engine/turns.js
+function finishDeployment(state2, { firstSide, rolloff } = {}) {
+  if (!SIDES.includes(firstSide)) throw Error("firstSide must be one of " + SIDES.join(", "));
+  upgradeState(state2);
+  const setup = state2.setup ??= {};
+  setup.deploying = false;
+  setup.deployed = true;
+  setup.firstSide = firstSide;
+  for (const u of state2.units || []) if (isOnTable(u)) resetOrigin(u);
+  if (rolloff) setup.firstTurnRolloff = rolloff;
+  state2.turn = defaultTurn(setup);
+  for (const s of SIDES) if (!(state2.score[s].cpLog || []).some((r) => r.source === "command" && Number(r.round) === 1))
+    cpChange(state2, s, RULESET.cpPerCommandPhase, { reason: "command phase", source: "command" });
+  log(state2, { kind: "deployment_end", first: firstSide, rolloff: rolloff || null });
+  return state2.turn;
+}
 function advancePhase(state2, opts = {}) {
   upgradeState(state2);
   if (state2.turn?.visit) {
@@ -3952,7 +3961,7 @@ function advancePhase(state2, opts = {}) {
   }
   if (t.phase === "command" && !gameOver) {
     expired.push(...expireEffects(state2, { type: "command_start", side: t.active, round: t.round }));
-    if (opts.autoCP !== false) for (const s of SIDES) cpChange(state2, s, 1, { reason: "command phase", source: "command" });
+    if (opts.autoCP !== false) for (const s of SIDES) cpChange(state2, s, RULESET.cpPerCommandPhase, { reason: "command phase", source: "command" });
   }
   for (const s of SIDES) state2.score[s].cpByRound[t.round] = state2.score[s].cp;
   for (const u of state2.units) {
@@ -3962,13 +3971,15 @@ function advancePhase(state2, opts = {}) {
     if (u.locationState === "deployed") resetOrigin(u);
   }
   t.started = true;
+  delete t.set;
   log(state2, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
   return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state2) };
 }
 function commandCpOffers(state2, side, lib, sheetsOf) {
   const t = state2?.turn;
-  if (!t || !(t.started || state2.setup?.deployed) || t.phase !== "command" || t.visit || t.over) return [];
+  if (!t || !(t.started || state2.setup?.deployed) || t.phase !== "command" || t.visit || t.set || t.over) return [];
   const done = new Set(state2.score?.[side]?.cpRulesApplied || []), out = [];
+  let room = state2.score?.[side] ? cpStatus(state2, side).room : Infinity;
   for (const r of sideCpRules(state2, side, lib, sheetsOf)) {
     const c = cpRule(r);
     if (!c) continue;
@@ -3985,6 +3996,10 @@ function commandCpOffers(state2, side, lib, sheetsOf) {
       auto = warlordHas(state2, side, r.name, lib, sheetsOf);
       reason = auto ? "Your Warlord has " + r.name : "Only if your Warlord has " + r.name + ", and it doesn't seem to";
     } else reason = "Only if: " + c.condition;
+    if (auto && c.cp > room) {
+      auto = false;
+      reason = "Over the " + RULESET.cpPerRoundCap + "-per-round cap: take it only if a rule allows it (" + reason + ")";
+    } else if (auto) room -= c.cp;
     out.push({ rule: { name: r.name, source: r.source, kind: r.kind, summary: c.text }, cp: c.cp, when: c.when, condition: c.condition, key, auto, reason });
   }
   return out;
@@ -3996,6 +4011,7 @@ function setPhase(state2, { round, active, phase }) {
   if (active && SIDES.includes(active)) state2.turn.active = active;
   if (phase && PHASES.includes(phase)) state2.turn.phase = phase;
   delete state2.turn.visit;
+  state2.turn.set = true;
   for (const u of state2.units) {
     u.bonus = 0;
     delete u.moveMode;
