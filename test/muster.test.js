@@ -146,3 +146,31 @@ test("muster_clear_army takes one side's army away during Muster, so another can
   assert.throws(() => E.apply(none, { type: "muster_clear_army", side: "p1" }), /during Muster/);
   assert.throws(() => E.apply(s, { type: "muster_clear_army", side: "p3" }));
 });
+
+test("a rolled map goes when a side's disposition changes during Muster, so it is rolled again; preset and picked maps stay", () => {
+  const rolled = { id: "m-b", how: "rolled", roll: 2, options: ["m-a", "m-b", "m-c"] };
+  const mk = (map) => { const s = disp(base({ map: structuredClone(map) }, { rosters: structuredClone(rosters), map_id: map.id ?? undefined }), "Take and Hold", "Take and Hold"); return s; };
+  const parsed = (mission) => ({ name: "Charlie", faction: "F", detachments: [], units: [], mission });
+  const paths = {
+    "muster_clear_army": { type: "muster_clear_army", side: "p1" },
+    "player_setup disposition": { type: "player_setup", side: "p2", disposition: "Disruption" },
+    "roster_import": { type: "roster_import", side: "p2", parsed: parsed("Purge the Foe"), plan: [] },
+  };
+  for (const [name, action] of Object.entries(paths)) {
+    const r = E.apply(mk(rolled), action).state;
+    assert.equal(r.setup.muster.map, undefined, name + " drops the rolled map");
+    assert.equal(r.map_id, undefined, name + " takes the map off the board");
+    assert.equal(E.musterStatus(r, []).ready, false, name + ": Muster can't finish on the old roll");
+    for (const kept of [{ id: "m-a", how: "picked" }, { id: "m-a", how: "preset" }]) {
+      const k = E.apply(mk(kept), action).state;
+      assert.deepEqual(k.setup.muster.map, kept, name + " keeps a " + kept.how + " map");
+      assert.equal(k.map_id, "m-a");
+    }
+  }
+  // A change that leaves both dispositions as they were keeps the roll.
+  const same = E.apply(mk(rolled), { type: "player_setup", side: "p2", disposition: "Take and Hold" }).state;
+  assert.deepEqual(same.setup.muster.map, rolled);
+  assert.equal(E.apply(mk(rolled), { type: "player_setup", side: "p1", detachment: "D" }).state.setup.muster.map.how, "rolled");
+  const sameList = E.apply(mk(rolled), { type: "roster_import", side: "p2", parsed: parsed("Take and Hold"), plan: [] }).state;
+  assert.deepEqual(sameList.setup.muster.map, rolled);
+});

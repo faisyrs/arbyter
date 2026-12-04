@@ -47,6 +47,8 @@ function act(action) {
   units.splice(0, units.length, ...next);
   for (const k of Object.keys(loadedMetadata)) delete loadedMetadata[k];
   Object.assign(loadedMetadata, rest);
+  // A rolled map dropped in Muster (a side's disposition changed) comes off the board too; a save would keep its map_id.
+  if (r.applied?.some((x) => x.op === "muster_map" && x.dropped)) activeCatalogMap = null;
   if (action?.type === "datasheet_fix" || action?.op === "datasheet_fix") applySheets();
   return r;
 }

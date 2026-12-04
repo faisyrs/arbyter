@@ -90,3 +90,16 @@ test("saved undo makes no request during Muster, and doesn't step back into Must
   const copy = make({ table: game({ done: true }), rows: [{ revision: 1, action: "save" }], hasStart: true }); await copy.fn("undo");
   assert.ok(copy.calls.includes("save undo"), "a game with a real start undoes its first save: " + copy.calls.join(", "));
 });
+
+test("a rolled map dropped in Muster comes off the board, so the next save doesn't keep it", async () => {
+  const E = await import("../js/engine.js");
+  const st = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, units: [], rosters: { p1: { name: "A" }, p2: { name: "B" } }, map_id: "m-b",
+    setup: { muster: { map: { id: "m-b", how: "rolled", roll: 2, options: ["m-a", "m-b"] } }, players: { p1: { disposition: "Take and Hold" }, p2: { disposition: "Take and Hold" } } } });
+  const run = (action) => {
+    const units = [], loadedMetadata = structuredClone(st);
+    const src = "let activeCatalogMap = { map: { id: 'm-b' } };\n" + sourceOf("function act(") + "\nact(" + JSON.stringify(action) + ");\nreturn activeCatalogMap;";
+    return new Function("E", "moveRules", "gs", "world", "units", "loadedMetadata", "applySheets", "refuseMove", "lockedError", src)(E, { ready: true }, () => loadedMetadata, () => ({}), units, loadedMetadata, () => {}, () => {}, () => Error("locked"));
+  };
+  assert.equal(run({ type: "player_setup", side: "p2", disposition: "Disruption" }), null);
+  assert.deepEqual(run({ type: "player_setup", side: "p2", name: "Zed" }), { map: { id: "m-b" } });
+});

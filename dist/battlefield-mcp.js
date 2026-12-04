@@ -781,6 +781,7 @@ var ACTION_TYPES = [
   "muster_clear_army"
 ];
 var MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
+var musterDispositions = (state2) => JSON.stringify(SIDES.map((s) => playerSetup(state2, s).disposition ?? null));
 var MUSTER_FIRST = "Finish Muster first: both armies and the map are needed before deployment";
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
@@ -890,6 +891,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
     const bad = validateAction(c0);
     if (bad) fail(bad);
     const u = c.unit != null ? unitOf(c.unit, fail) : null;
+    const dispositions = musterActive(state2) ? musterDispositions(state2) : null;
     switch (op) {
       case "move": {
         if (!u) fail("unit required");
@@ -1409,6 +1411,11 @@ function applyAll(input, actions, world = {}, opts = {}) {
       }
       default:
         fail("unknown op");
+    }
+    if (dispositions && state2.setup?.muster?.map?.how === "rolled" && musterDispositions(state2) !== dispositions) {
+      delete state2.setup.muster.map;
+      delete state2.map_id;
+      applied.push({ op: "muster_map", map_id: null, dropped: true });
     }
   }
   for (const r of touched) {

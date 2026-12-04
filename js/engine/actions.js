@@ -17,6 +17,8 @@ export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charg
   "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done", "muster_clear_army"];
 
 const MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
+/** Both sides' dispositions as one text, to tell whether an action changed either. */
+const musterDispositions = (state) => JSON.stringify(E.SIDES.map((s) => E.playerSetup(state, s).disposition ?? null));
 const MUSTER_FIRST = "Finish Muster first: both armies and the map are needed before deployment";
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
@@ -138,6 +140,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     const bad = validateAction(c0);
     if (bad) fail(bad);
     const u = c.unit != null ? unitOf(c.unit, fail) : null;
+    const dispositions = E.musterActive(state) ? musterDispositions(state) : null;
     switch (op) {
       case "move": { if (!u) fail("unit required"); const from = { x: u.x, y: u.y }; relocate(u, c, "move", fail); together(u, from, c, "move", fail); break; }
       case "pile_in": case "consolidate": {
@@ -537,6 +540,12 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       default: fail("unknown op");
+    }
+    // A rolled map stands for the two dispositions it was rolled from: when either changes during Muster (an army
+    // taken off or brought, a disposition chosen), the map goes and is rolled again. A preset or picked map stays.
+    if (dispositions && state.setup?.muster?.map?.how === "rolled" && musterDispositions(state) !== dispositions) {
+      delete state.setup.muster.map; delete state.map_id;
+      applied.push({ op: "muster_map", map_id: null, dropped: true });
     }
   }
   for (const r of touched) { const u = state.units.find((v) => String(v.id) === r); if (u) { const c = E.coherency(state, u); if (!c.ok) warnings.push(u.name + " coherency: " + c.issues.join("; ")); } }
