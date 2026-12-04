@@ -223,7 +223,7 @@ to the file's width; empty list wording). Test: `test/actions.test.js`, `test/ro
 - [ ] **Step 1: Failing tests:**
   - T4b: `move` with `route: []` tidies exactly like a move with no `route`.
   - T6l: one leg crossing two dense walls gives two AI warning lines (or one line saying "2 dense walls").
-  - T6j: issue lines name the models: "passes through Boyz (model 3, leg 2)"; models 1-3 on leg 2 read
+  - T6j: issue lines name the models: "passes through Squad A (model 3, leg 2)"; models 1-3 on leg 2 read
     "models 1–3, leg 2".
   - T6k: a piece with id 2 and the third id-less piece get different `against` labels.
   - T4a: `relocate` computes the move cost once (spy on `moveCost` call count via the exported function).
