@@ -518,10 +518,16 @@ export function rosterRuleWarnings(plan, lib, opts = {}) {
 const CP_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3 };
 const CP_GAIN = /\b(?:re)?gains?\s+(?:an?\s+(?:additional|extra)\s+)?(\d+|one|two|three|an|a)\s?(?:additional\s+|extra\s+)?(?:CP|command\s+points?)\b/i;
 const ruleText = (rule) => String(rule?.summary || rule?.text || "");
+const CP_WARLORD = /\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i;
+const CP_TIMING = /\b(?:at|in|during)\s+(?:the\s+)?(?:start\s+of\s+)?(?:each\s+of\s+your|each|every|the|your)\s+(?:battle\s+rounds?|command\s+phases?)\b/gi;
+const CP_CONDITIONAL = /\b(?:if|unless|while|whilst|when(?:ever)?|only|each time|for each|provided|roll(?:s|ed)?|D\d+|can(?:not)?|may|instead|opponents?|except)\b/i;
+const CP_OTHER_SUBJECT = /\b(?:opponents?|opposing (?:player|army)|enemy)\s*$/i;
 /** What a rule says about gaining command points, or null: { cp, when, condition, text }. when is "round_start" (the
     start of each battle round), "your_command" (that army's own command phase) or "other"; condition is "warlord_has"
-    ("if your Warlord has this ability"), the text of any other if/while/when clause before the gain, or null. An
-    explicit data tag rule.cp = { gain, when, condition } wins over the text. */
+    ("if your Warlord has this ability"), the text of any other if/while/when clause before the gain, or null. Only a
+    known-safe wording has a null or Warlord condition: otherwise the condition is the gain's sentence or the whole text.
+    A gain by the opponent is not this army's, so null. An explicit data tag rule.cp = { gain, when, condition } wins
+    over the text. */
 export function cpRule(rule) {
   const text = ruleText(rule);
   if (rule?.cp && typeof rule.cp === "object" && Number(rule.cp.gain)) {
@@ -539,18 +545,30 @@ export function cpRule(rule) {
   const when = /\bstart of (?:each|the|every) battle round\b/i.test(timing) ? "round_start"
     : /\b(?:your|each of your) command phases?\b/i.test(timing) ? "your_command" : "other";
   const before = sentence.slice(0, at), lead = before.slice(before.lastIndexOf("; ") + 1), after = sentence.slice(at + m[0].length);
+  if (CP_OTHER_SUBJECT.test(before)) return null; // the opponent gains it: not this army's CP
   let condition = null;
   // A roll, a choice ("can", "may") or a clause after the gain ("if ...", "for each ...") is the player's to judge,
   // with or without a Warlord condition: the whole sentence is then the condition.
   const judged = /\bD\d\b|\broll\b|\bon an? \d\+|\b(?:can|may)\b/i.test(sentence) || /\b(?:if|while|when(?:ever)?|for each|each time|provided|unless)\b/i.test(after);
   if (judged) condition = sentence;
-  else if (/\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i.test(lead)) condition = "warlord_has";
+  else if (CP_WARLORD.test(lead)) condition = "warlord_has";
   else {
     const c = lead.match(/\b(?:if|while|when(?:ever)?|each time|provided)\b[^,;]*/i);
     if (c) condition = c[0].trim().replace(/^./, (x) => x.toUpperCase());
   }
   // A once-per-battle gain is not due every round: it is a condition the player keeps track of.
-  if (!condition && /\bonce per (?:battle|game)\b/i.test(text)) condition = "Once per battle";
+  if (!condition && /\bonce per (?:battle|game)\b(?!\s+round)/i.test(text)) condition = "Once per battle";
+  // Fail closed: a gain is certain (no condition, or only the Warlord one) only when the whole text is a known-safe shape.
+  // The gain's sentence holds nothing but the gain, its timing, "you" and that Warlord clause, and no other sentence
+  // has a conditional word. Anything else is the player's to judge: the text is the condition.
+  if (condition === null || condition === "warlord_has") {
+    let own = before + " " + after;
+    if (condition === "warlord_has") own = own.replace(CP_WARLORD, " ");
+    own = own.replace(CP_TIMING, " ");
+    const rest = text.slice(0, from) + " " + text.slice(from + sentence.length);
+    if (!/^[\s,.;:]*(?:you\b)?[\s,.;:]*$/i.test(own)) condition = sentence.trim();
+    else if (CP_CONDITIONAL.test(rest)) condition = text.trim();
+  }
   return { cp, when, condition, text };
 }
 /** A rule whose text makes stratagems cost more or less CP, or null: { text }. A reminder only; nothing is enforced. */

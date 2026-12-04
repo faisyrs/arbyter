@@ -336,3 +336,35 @@ test("a correction visit or a set turn marker into a command phase gives no offe
   to(s, "end"); E.advancePhase(s); // round 2, p1's command phase, reached by advancing
   assert.ok(E.commandCpOffers(s, "p1", cpLib(), sheetsOf).some((o) => o.rule.name === "Loud Drums"));
 });
+
+/* ---------- cpRule is automatic only for a known-safe wording ---------- */
+const autoShape = (summary) => { const c = E.cpRule({ name: "r", summary }); return c && (c.condition === null || c.condition === "warlord_has"); };
+test("cpRule keeps the Warlord rule and plain gains automatic", () => {
+  assert.equal(E.cpRule({ name: "r", summary: WARLORD_RULE }).condition, "warlord_has");
+  assert.equal(E.cpRule({ name: "r", summary: "If a model with this ability is your WARLORD, gain 1CP at the start of each battle round." }).condition, "warlord_has");
+  for (const t of ["Gain 1CP at the start of each battle round.", "At the start of each battle round, gain 1CP.", "Gain 1CP in your Command phase.",
+    "At the start of each of your Command phases, gain one Command point.", "At the start of each battle round, regain 1CP.", "At the start of your Command phase, you gain 1CP."])
+    assert.equal(E.cpRule({ name: "r", summary: t }).condition, null, t);
+});
+test("cpRule fails closed: a condition anywhere in the text, or a Warlord clause with more to it, is not automatic", () => {
+  for (const t of ["Unless your Warlord has been destroyed, at the start of each battle round gain 1CP.",
+    "This ability only works while your army holds the high ground. At the start of each battle round, gain 1CP.",
+    "If your Warlord has this ability and is on the battlefield, gain 1CP at the start of each battle round.",
+    "Gain 1CP at the start of each battle round. You cannot use this ability if you went first.",
+    "Gain 1CP at the start of each battle round instead of the usual reward."]) {
+    const c = E.cpRule({ name: "r", summary: t });
+    assert.ok(c, t); assert.equal(autoShape(t), false, t); assert.equal(typeof c.condition, "string", t);
+  }
+});
+test("a rule by which the opponent gains CP is not this army's gain", () => {
+  assert.equal(E.cpRule({ name: "r", summary: "At the start of your Command phase, your opponent gains 1CP." }), null);
+});
+test("once per battle round is not labelled once per battle", () => {
+  const c = E.cpRule({ name: "r", summary: "Once per battle round, at the start of your Command phase, gain 1CP." });
+  assert.notEqual(c.condition, "Once per battle"); assert.equal(autoShape("Once per battle round, at the start of your Command phase, gain 1CP."), false);
+  assert.equal(E.cpRule({ name: "r", summary: "Once per battle, at the start of the battle round, gain 1CP." }).condition, "Once per battle");
+});
+test("a gain by each player is this army's too, but not automatic", () => {
+  const c = E.cpRule({ name: "r", summary: "At the start of each battle round, each player gains 1CP." });
+  assert.ok(c); assert.equal(typeof c.condition, "string");
+});

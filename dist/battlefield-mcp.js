@@ -2637,6 +2637,10 @@ function rulesForUnit(lib, sheets, opts = {}) {
 var CP_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3 };
 var CP_GAIN = /\b(?:re)?gains?\s+(?:an?\s+(?:additional|extra)\s+)?(\d+|one|two|three|an|a)\s?(?:additional\s+|extra\s+)?(?:CP|command\s+points?)\b/i;
 var ruleText = (rule) => String(rule?.summary || rule?.text || "");
+var CP_WARLORD = /\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i;
+var CP_TIMING = /\b(?:at|in|during)\s+(?:the\s+)?(?:start\s+of\s+)?(?:each\s+of\s+your|each|every|the|your)\s+(?:battle\s+rounds?|command\s+phases?)\b/gi;
+var CP_CONDITIONAL = /\b(?:if|unless|while|whilst|when(?:ever)?|only|each time|for each|provided|roll(?:s|ed)?|D\d+|can(?:not)?|may|instead|opponents?|except)\b/i;
+var CP_OTHER_SUBJECT = /\b(?:opponents?|opposing (?:player|army)|enemy)\s*$/i;
 function cpRule(rule) {
   const text = ruleText(rule);
   if (rule?.cp && typeof rule.cp === "object" && Number(rule.cp.gain)) {
@@ -2651,15 +2655,24 @@ function cpRule(rule) {
   const timing = sentence.replace(/\buntil (?:the )?(?:end of )?(?:your |the |their )?(?:next |following )?[^.,;]*/gi, "");
   const when = /\bstart of (?:each|the|every) battle round\b/i.test(timing) ? "round_start" : /\b(?:your|each of your) command phases?\b/i.test(timing) ? "your_command" : "other";
   const before = sentence.slice(0, at2), lead = before.slice(before.lastIndexOf("; ") + 1), after = sentence.slice(at2 + m[0].length);
+  if (CP_OTHER_SUBJECT.test(before)) return null;
   let condition = null;
   const judged = /\bD\d\b|\broll\b|\bon an? \d\+|\b(?:can|may)\b/i.test(sentence) || /\b(?:if|while|when(?:ever)?|for each|each time|provided|unless)\b/i.test(after);
   if (judged) condition = sentence;
-  else if (/\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i.test(lead)) condition = "warlord_has";
+  else if (CP_WARLORD.test(lead)) condition = "warlord_has";
   else {
     const c = lead.match(/\b(?:if|while|when(?:ever)?|each time|provided)\b[^,;]*/i);
     if (c) condition = c[0].trim().replace(/^./, (x) => x.toUpperCase());
   }
-  if (!condition && /\bonce per (?:battle|game)\b/i.test(text)) condition = "Once per battle";
+  if (!condition && /\bonce per (?:battle|game)\b(?!\s+round)/i.test(text)) condition = "Once per battle";
+  if (condition === null || condition === "warlord_has") {
+    let own = before + " " + after;
+    if (condition === "warlord_has") own = own.replace(CP_WARLORD, " ");
+    own = own.replace(CP_TIMING, " ");
+    const rest = text.slice(0, from) + " " + text.slice(from + sentence.length);
+    if (!/^[\s,.;:]*(?:you\b)?[\s,.;:]*$/i.test(own)) condition = sentence.trim();
+    else if (CP_CONDITIONAL.test(rest)) condition = text.trim();
+  }
   return { cp, when, condition, text };
 }
 function cpCostRule(rule) {

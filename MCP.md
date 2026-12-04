@@ -15,7 +15,9 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
 1. `get_turn_brief(game_id, side)` — one compact call per phase: turn, VP/CP, both armies, objective control, threats, pending proposals.
    `cp` gives each side's `{cp, gained, cap}` (CP gained this round against the per-round cap), `offers` (in a command phase
    reached by advancing, not during a correction visit or after the turn marker was set by hand, the extra CP your army's
-   rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain and the app adds them, as long as they fit
+   rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain (the rule's whole text is a plain gain with
+   its timing, at most conditioned on the Warlord having the ability; any other wording is offered, and a gain by the
+   opponent is not offered at all) and the app adds them, as long as they fit
    under the cap after holding back the CP the round's second command phase still owes; one that doesn't fit is offered,
    its reason saying it is over the cap) and
    `costReminders` (rules that change stratagem costs; nothing is enforced). In a command phase the `readme` names the offers that
