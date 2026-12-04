@@ -62,12 +62,16 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    `charge` takes `roll` or the two `dice`, and an optional declared `target` (default: the nearest enemy). `stratagem` takes `side`, `name`,
    `cp` and an optional `unit`; it spends the CP (rejected when the side has too few) and logs the use.
    `cp` changes a side's CP: `side`, `delta`, `reason`, and optionally `rule`, `key` (an offer's key from the brief: a key applies once, so
-   the same occasion is never added twice) and `gain: true` (counts as CP gained; a negative change with `gain` and the key takes it back).
+   the same occasion is never added twice) and `gain: true` (counts as CP gained; a negative change with `gain` and the key takes it back,
+   lowering the CP gained this round only when the key is this round's; an earlier round's take-back is a plain −CP).
    A `phase` change with `to: "next"` that enters a command phase also adds the CP both armies' rules surely grant (the `auto` offers),
    as `cp` changes in the same proposal.
    `secondary` records the side's own secondary mission cards: `name` (as `list_secondary_missions` gives it) with `mode`
    `tactical` or `fixed` draws or chooses a card (fixed only where the catalog allows), `done` marks it achieved or not, `discard`
-   discards it (it stays listed) or takes the discard back, and `remove` puts back a card picked by mistake. The approval panel lists the side's cards, and the log records each draw, completion and discard.
+   discards it (it stays listed) or takes the discard back, and `remove` puts back a card picked by mistake. A discard gains 1 CP only in
+   the side's own End of turn and while the cap has room; the applied entry says `cp` (0 or 1), with `capped: true` or
+   `notEndOfTurn: true` when it gains none. Taking a discard back (or putting the card back) returns its CP: in the round it was gained
+   that lowers the CP gained, in a later round it is a plain −1. The approval panel lists the side's cards, and the log records each draw, completion and discard.
    `damage` marks models brought to 0 wounds as slain (they stay, crossed out, and take no more damage) because a unit's
    attacks resolve together; `remove_slain` (`unit`, or `side`) removes them at the end of the attacking unit's activation,
    unless they fight on death. `remove_now: true` removes at once. Changing phase removes any left. The player can edit a

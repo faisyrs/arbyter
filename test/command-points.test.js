@@ -44,6 +44,7 @@ test("the stratagem spend is a ledger row", () => {
 
 test("discarding gains 1 CP while room remains, else 0 and capped; undiscard takes back what it gained", () => {
   const s = game();
+  to(s, "end"); // p1's End of turn: room is 3 - 1 still due = 2
   for (const n of ["A", "B", "C"]) E.setSecondary(s, "p1", { name: n });
   const a = E.setSecondary(s, "p1", { name: "A", discard: true });
   assert.equal(a.cp, 1); assert.equal(s.score.p1.cp, 1);
@@ -367,4 +368,71 @@ test("once per battle round is not labelled once per battle", () => {
 test("a gain by each player is this army's too, but not automatic", () => {
   const c = E.cpRule({ name: "r", summary: "At the start of each battle round, each player gains 1CP." });
   assert.ok(c); assert.equal(typeof c.condition, "string");
+});
+
+/* ---------- discards: only at the end of your turn; take-backs in the round they were gained ---------- */
+test("a discard gains CP only in the discarding side's own End of turn", () => {
+  const s = game(); E.finishDeployment(s, { firstSide: "p1" });
+  for (const n of ["A", "B", "C"]) E.setSecondary(s, "p1", { name: n });
+  E.setSecondary(s, "p2", { name: "D" });
+  assert.deepEqual(E.discardCpNow(s, "p1"), { cp: 0, why: "notEndOfTurn" });
+  const rows = s.score.p1.cpLog.length;
+  const a = E.setSecondary(s, "p1", { name: "A", discard: true });
+  assert.deepEqual([a.cp, a.notEndOfTurn, a.capped], [0, true, undefined]);
+  assert.equal(s.score.p1.cpLog.length, rows, "no ledger row");
+  to(s, "end");
+  const d = E.setSecondary(s, "p2", { name: "D", discard: true });
+  assert.deepEqual([d.cp, d.notEndOfTurn], [0, true], "not the active side");
+  assert.deepEqual(E.discardCpNow(s, "p1"), { cp: 1, why: null });
+  const b = E.setSecondary(s, "p1", { name: "B", discard: true });
+  assert.deepEqual([b.cp, b.notEndOfTurn], [1, undefined]);
+  assert.deepEqual(E.discardCpNow(s, "p1"), { cp: 0, why: "capped" });
+});
+
+test("a discard taken back in a later round is a plain -1: it doesn't lower that round's gained", () => {
+  const s = game(); E.finishDeployment(s, { firstSide: "p1" });
+  E.setSecondary(s, "p1", { name: "A" });
+  to(s, "end");
+  assert.equal(E.setSecondary(s, "p1", { name: "A", discard: true }).cp, 1);
+  assert.equal(s.score.p1.secondaries[0].cpRound, 1);
+  while (s.turn.round < 2) E.advancePhase(s);
+  const g2 = E.cpGained(s, "p1"), g1 = E.cpGained(s, "p1", 1), cp = s.score.p1.cp;
+  E.setSecondary(s, "p1", { name: "A", discard: false });
+  assert.equal(s.score.p1.cp, cp - 1);
+  assert.equal(E.cpGained(s, "p1"), g2, "round 2's gained is untouched");
+  assert.equal(E.cpGained(s, "p1", 1), g1);
+  assert.equal(s.score.p1.cpLog.at(-1).gain, false);
+});
+
+test("putting back a discarded card that earned CP takes the CP back", () => {
+  const s = game(); E.finishDeployment(s, { firstSide: "p1" });
+  E.setSecondary(s, "p1", { name: "A" });
+  to(s, "end");
+  E.setSecondary(s, "p1", { name: "A", discard: true });
+  const cp = s.score.p1.cp, g = E.cpGained(s, "p1");
+  E.setSecondary(s, "p1", { name: "A", remove: true });
+  assert.equal(s.score.p1.cp, cp - 1); assert.equal(E.cpGained(s, "p1"), g - 1);
+});
+
+test("the secondary op tells the AI the discard's CP, the cap and the timing", () => {
+  const world = { secondaries: [{ mission_name: "A" }, { mission_name: "B" }] };
+  let s = game(); E.finishDeployment(s, { firstSide: "p1" });
+  for (const n of ["A", "B"]) s = E.apply(s, { type: "secondary", side: "p1", name: n, mode: "tactical" }, world).state;
+  const early = E.apply(s, { type: "secondary", side: "p1", name: "A", discard: true }, world);
+  assert.deepEqual([early.applied[0].cp, early.applied[0].notEndOfTurn], [0, true]);
+  s = early.state; to(s, "end");
+  E.cpChange(s, "p1", 1, { reason: "R", source: "rule" }); // no room left
+  const capped = E.apply(s, { type: "secondary", side: "p1", name: "B", discard: true }, world).applied[0];
+  assert.deepEqual([capped.cp, capped.capped], [0, true]);
+});
+
+test("taking back a rule's CP with a key from an earlier round is a plain -1", () => {
+  const s0 = cpGame({ warlordSheet: "Test-Grunts" });
+  let s = E.apply(s0, { type: "cp", side: "p1", delta: 1, reason: "Loud Drums", rule: "Loud Drums", key: "1/p1/Loud Drums" }).state;
+  while (s.turn.round < 2) E.advancePhase(s);
+  const g2 = E.cpGained(s, "p1");
+  s = E.apply(s, { type: "cp", side: "p1", delta: -1, reason: "Loud Drums", rule: "Loud Drums", key: "1/p1/Loud Drums", gain: true }).state;
+  assert.equal(E.cpGained(s, "p1"), g2);
+  assert.equal(s.score.p1.cpLog.at(-1).gain, false);
+  assert.deepEqual(s.score.p1.cpRulesApplied, []);
 });

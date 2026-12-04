@@ -46,3 +46,8 @@ export function appliedRuleKey(applied, round, ruleName) {
 export function cpGainedText({ gained, cap }) {
   return { text: "Gained this round " + gained + "/" + cap, over: gained > cap, warning: gained > cap ? "over the " + cap + "-per-round cap (only if a rule allows it)" : null };
 }
+
+/** The Discard button's words, from E.discardCpNow: whether a discard now earns CP, and why not. */
+export function discardLabel({ cp, why }) {
+  return cp ? "Discard (+" + cp + " CP)" : why === "notEndOfTurn" ? "Discard (no CP: only at the end of your turn)" : "Discard (no CP: cap reached)";
+}

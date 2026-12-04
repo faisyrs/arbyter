@@ -8,7 +8,7 @@ import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { tapTarget } from "./ui/targeting.js";
-import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText } from "./ui/cp.js";
+import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText, discardLabel } from "./ui/cp.js";
 import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
 import { idlePoller } from "./ui/idle.js";
@@ -1780,7 +1780,7 @@ function openObjectives(ctx = {}) {
     // Each card: its rules (tap the name), Scored, Discard, and × to put it back if it was picked by mistake.
     const sec = (c) => { if (refuseMove()) return; snap();
       const e = E.setSecondary(st, side, c);
-      note = c.discard === true && e ? "Discarded " + c.name + ": " + (e.cp ? "+1 CP" : "no CP: the round's cap is reached") : null;
+      note = c.discard === true && e ? "Discarded " + c.name + ": " + (e.cp ? "+" + e.cp + " CP" : e.notEndOfTurn ? "no CP: only at the end of your turn" : "no CP: the round's cap is reached") : null;
       if (note) toast(note, 5000);
       commitSoon(); rebuild();
     };
@@ -1807,7 +1807,7 @@ function openObjectives(ctx = {}) {
         el("div", { class: "cardh" }, nameEl, el("small", { class: "muted" }, " " + card.mode + (card.discarded ? " · discarded" : card.done ? " · scored" : "")), el("span", { style: "margin-left:auto" }, rSel, ": " + subtotal("secondary", card.name, cr) + " VP"),
           card.mode === "tactical" && !card.discarded ? btn(card.done ? "Scored ✓" : "Scored?", () => { openScored.delete(ck); sec({ name: card.name, done: !card.done, round: cr }); }, { title: "Mark this card achieved (scored) in R" + cr }) : "",
           past ? btn("▾", () => { openScored.delete(ck); rebuild(); }, { title: "Fold it again" }) : "",
-          card.mode === "tactical" && !card.done ? btn(card.discarded ? "Undo discard" : E.cpStatus(st, side).room >= 1 ? "Discard (+1 CP)" : "Discard (no CP: cap reached)", () => sec({ name: card.name, discard: !card.discarded }), { title: card.discarded ? "Make it active again" : "Discard it (it can't be drawn again)" }) : "",
+          card.mode === "tactical" && !card.done ? btn(card.discarded ? "Undo discard" : discardLabel(E.discardCpNow(st, side)), () => sec({ name: card.name, discard: !card.discarded }), { title: card.discarded ? "Make it active again" : "Discard it (it can't be drawn again)" }) : "",
           drewRedrawable.has(card.name) && Number(E.moment(st).round) === 1 ? btn("Redraw (round 1)", () => {
             snap(); drewRedrawable.delete(card.name); E.setSecondary(st, side, { name: card.name, remove: true });
             const r = E.drawSecondary(st, side, (missionData?.secondary || []).filter((x) => x.mission_name !== card.name)); if (r?.canRedraw) drewRedrawable.add(r.name);

@@ -105,6 +105,24 @@ export function addVP(state, side, kind, delta, reason) {
 
 export function setPainted(state, side, on) { upgradeState(state); state.score[side].painted = !!on; return state.score[side]; }
 
+/** The CP a secondary discarded now would gain for a side: { cp, why }. 1 in the side's own End of turn while the cap
+    has room; otherwise 0, why "notEndOfTurn" (the CP is for discarding at the end of your turn) or "capped". */
+export function discardCpNow(state, side) {
+  upgradeState(state);
+  const m = moment(state);
+  if (m.phase !== "end" || m.active !== side) return { cp: 0, why: "notEndOfTurn" };
+  return cpStatus(state, side).room >= 1 ? { cp: 1, why: null } : { cp: 0, why: "capped" };
+}
+/** A discarded card's CP goes back: in the round it was gained it lowers that round's gained; in a later round it is a
+    plain -1. */
+function returnDiscardCp(state, side, card) {
+  if (card.cpGained) {
+    const same = card.cpRound == null || Number(card.cpRound) === Number(moment(state).round);
+    cpChange(state, side, -card.cpGained, { reason: card.name, source: "discard", gain: same });
+  }
+  delete card.cpGained; delete card.cpRound;
+}
+
 /* One secondary mission card: draw or choose it (new name), mark it done or not (done), or discard it (remove).
    Logged, so the AI and replay see which cards a player had. */
 export function setSecondary(state, side, c) {
@@ -114,27 +132,26 @@ export function setSecondary(state, side, c) {
   if (!name) throw Error("Secondary name required");
   const i = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
   const entry = (action, card) => log(state, { kind: "secondary", side, name: card.name, mode: card.mode, action });
-  if (c.remove) { // put back: chosen by mistake, as if never drawn
+  if (c.remove) { // put back: chosen by mistake, as if never drawn (a discard's CP goes back with it)
     if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state, side));
     const [gone] = list.splice(i, 1);
+    returnDiscardCp(state, side, gone);
     return entry("remove", gone);
   }
   if (c.discard != null) { // discarded cards stay listed (they can't be drawn again)
     if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state, side));
     if (!!c.discard === !!list[i].discarded) return null;
-    const card = list[i];
-    let cp = 0, capped = false;
+    const card = list[i], now = discardCpNow(state, side);
     if (c.discard) {
       card.discarded = true;
-      if (cpStatus(state, side).room >= 1) { cpChange(state, side, 1, { reason: card.name, source: "discard" }); cp = 1; } else capped = true;
-      card.cpGained = cp;
+      if (now.cp) { cpChange(state, side, now.cp, { reason: card.name, source: "discard" }); card.cpRound = Number(moment(state).round); }
+      card.cpGained = now.cp;
     } else {
       delete card.discarded;
-      if (card.cpGained) cpChange(state, side, -card.cpGained, { reason: card.name, source: "discard", gain: true });
-      delete card.cpGained;
+      returnDiscardCp(state, side, card);
     }
     const e = entry(c.discard ? "discard" : "undiscard", card);
-    if (c.discard) { e.cp = cp; if (capped) e.capped = true; }
+    if (c.discard) { e.cp = now.cp; if (now.why === "capped") e.capped = true; if (now.why === "notEndOfTurn") e.notEndOfTurn = true; }
     return e;
   }
   if (i >= 0) {

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
-import { cpRowText, cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText } from "../js/ui/cp.js";
+import { cpRowText, cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText, discardLabel } from "../js/ui/cp.js";
 
 test("ledger rows read as the panel lists them", () => {
   assert.equal(cpRowText({ delta: 1, source: "command", reason: "command phase" }), "+1 command phase");
@@ -61,4 +61,15 @@ test("a taken-back rule is offered again by the engine and the app shows it as a
   const split = splitCpOffers([{ rule: { name: "Loud Drums" }, cp: 1, when: "round_start", auto: true, key }], sc.cpLog, round);
   assert.equal(split.buttons.length, 1);
   assert.equal(cpRoundRows(sc.cpLog, round).map((x) => x.text).join(", "), "+1 Loud Drums, −1 Loud Drums (taken back)");
+});
+
+test("the Discard button says whether the discard earns CP, from the engine's discardCpNow", () => {
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [] });
+  E.finishDeployment(s, { firstSide: "p1" });
+  assert.equal(discardLabel(E.discardCpNow(s, "p1")), "Discard (no CP: only at the end of your turn)");
+  while (s.turn.phase !== "end") E.advancePhase(s);
+  assert.equal(discardLabel(E.discardCpNow(s, "p1")), "Discard (+1 CP)");
+  assert.equal(discardLabel(E.discardCpNow(s, "p2")), "Discard (no CP: only at the end of your turn)");
+  E.cpChange(s, "p1", 1, { reason: "x", source: "manual" });
+  assert.equal(discardLabel(E.discardCpNow(s, "p1")), "Discard (no CP: cap reached)");
 });

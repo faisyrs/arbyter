@@ -1372,7 +1372,8 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const sc = state2.score[c.side];
         const takeBack = Number(c.delta) < 0 && c.gain === true, key = c.key != null ? String(c.key) : null;
         if (key && !takeBack && (sc.cpRulesApplied || []).includes(key)) fail("already applied: " + key);
-        const r = cpChange(state2, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule, ...c.gain != null ? { gain: !!c.gain } : {} });
+        const earlier = takeBack && key && Number(key.split("/")[0]) !== Number(moment(state2).round);
+        const r = cpChange(state2, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule, ...earlier ? { gain: false } : c.gain != null ? { gain: !!c.gain } : {} });
         if (key && takeBack) sc.cpRulesApplied = (sc.cpRulesApplied || []).filter((k) => k !== key);
         else if (key) (sc.cpRulesApplied ??= []).push(key);
         applied.push({ op: "cp", side: c.side, delta: Number(c.delta), ...r, ...c.key != null ? { key: String(c.key) } : {} });
@@ -1412,7 +1413,16 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (!card) fail("unknown secondary mission: " + c.name + " (see list_secondary_missions)");
         if (!c.remove && c.mode === "fixed" && !card.fixed_available) fail(card.mission_name + " can't be held as a fixed mission");
         const e = setSecondary(state2, c.side, { name: card.mission_name, mode: c.mode, done: c.done, discard: c.discard, remove: c.remove });
-        applied.push({ op: "secondary", side: c.side, name: card.mission_name, action: e?.action || "unchanged", active: state2.score[c.side].secondaries.map((x) => x.name + (x.done ? " \u2713" : "")) });
+        applied.push({
+          op: "secondary",
+          side: c.side,
+          name: card.mission_name,
+          action: e?.action || "unchanged",
+          active: state2.score[c.side].secondaries.map((x) => x.name + (x.done ? " \u2713" : "")),
+          ...e?.cp != null ? { cp: e.cp } : {},
+          ...e?.capped ? { capped: true } : {},
+          ...e?.notEndOfTurn ? { notEndOfTurn: true } : {}
+        });
         break;
       }
       case "set": {
@@ -3430,6 +3440,20 @@ function addVP(state2, side, kind, delta, reason) {
   if (sc.history.length > 200) sc.history.shift();
   return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc), ...kind === "cp" ? { gained: cpResult.gained, cap: cpResult.cap, over: cpResult.over } : {} };
 }
+function discardCpNow(state2, side) {
+  upgradeState(state2);
+  const m = moment(state2);
+  if (m.phase !== "end" || m.active !== side) return { cp: 0, why: "notEndOfTurn" };
+  return cpStatus(state2, side).room >= 1 ? { cp: 1, why: null } : { cp: 0, why: "capped" };
+}
+function returnDiscardCp(state2, side, card) {
+  if (card.cpGained) {
+    const same = card.cpRound == null || Number(card.cpRound) === Number(moment(state2).round);
+    cpChange(state2, side, -card.cpGained, { reason: card.name, source: "discard", gain: same });
+  }
+  delete card.cpGained;
+  delete card.cpRound;
+}
 function setSecondary(state2, side, c) {
   upgradeState(state2);
   if (!SIDES.includes(side)) throw Error("Unknown side");
@@ -3440,29 +3464,29 @@ function setSecondary(state2, side, c) {
   if (c.remove) {
     if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
     const [gone] = list.splice(i, 1);
+    returnDiscardCp(state2, side, gone);
     return entry("remove", gone);
   }
   if (c.discard != null) {
     if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
     if (!!c.discard === !!list[i].discarded) return null;
-    const card2 = list[i];
-    let cp = 0, capped = false;
+    const card2 = list[i], now = discardCpNow(state2, side);
     if (c.discard) {
       card2.discarded = true;
-      if (cpStatus(state2, side).room >= 1) {
-        cpChange(state2, side, 1, { reason: card2.name, source: "discard" });
-        cp = 1;
-      } else capped = true;
-      card2.cpGained = cp;
+      if (now.cp) {
+        cpChange(state2, side, now.cp, { reason: card2.name, source: "discard" });
+        card2.cpRound = Number(moment(state2).round);
+      }
+      card2.cpGained = now.cp;
     } else {
       delete card2.discarded;
-      if (card2.cpGained) cpChange(state2, side, -card2.cpGained, { reason: card2.name, source: "discard", gain: true });
-      delete card2.cpGained;
+      returnDiscardCp(state2, side, card2);
     }
     const e = entry(c.discard ? "discard" : "undiscard", card2);
     if (c.discard) {
-      e.cp = cp;
-      if (capped) e.capped = true;
+      e.cp = now.cp;
+      if (now.why === "capped") e.capped = true;
+      if (now.why === "notEndOfTurn") e.notEndOfTurn = true;
     }
     return e;
   }
