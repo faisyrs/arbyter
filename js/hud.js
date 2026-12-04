@@ -288,12 +288,13 @@ async function commit(action = "turn", why = "") {
   if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return false; }
   if (saving) return false;
   saving = true;
-  const before = history.length; // snapshots taken while this save is in flight (a drag that just started) survive it
+  const gid = cloudGameId, before = history.length; // snapshots taken while this save is in flight (a drag that just started) survive it
   try {
     window.beforeSave();
-    const gid = cloudGameId, state = JSON.parse(JSON.stringify(cloudState())), journalled = (state.journal || []).length;
+    const state = JSON.parse(JSON.stringify(cloudState())), journalled = (state.journal || []).length;
     const change = window.saveChange(state);
     const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: change ?? null } });
+    if (gid !== cloudGameId) return true; // saved, but another game was opened meanwhile: its revision, baseline and history are its own
     window.noteSaved(gid, Number(rev), state, action, change);
     cloudRevision = Number(rev);
     savedRedo = { at: cloudRevision, n: 0 }; // a new save ends the chance to redo
@@ -306,6 +307,7 @@ async function commit(action = "turn", why = "") {
     if (why) toast(why + " · saved r" + cloudRevision);
     return true;
   } catch (e) {
+    if (gid !== cloudGameId) return false; // another game is open now: nothing of this save's game to reload
     if (/Revision conflict/.test(e.message)) {
       toast("The game changed elsewhere. Reloading the latest version; redo your last action.", 6000);
       await reloadLatest();
@@ -335,6 +337,17 @@ const eventRows = async (gid, select = "revision,action") => {
   for (let page; (page = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=gt." + (rows.at(-1)?.revision ?? 0) + "&select=" + select + "&order=revision.asc&limit=1000")).length;) { rows.push(...page); if (page.length < 1000) break; }
   return rows;
 };
+/** Whether the table has local edits since the save point (the first local snapshot). Worked out again only when the
+    snapshots change, and taken as yes while a piece is being dragged, so a redraw never serialises the game. A change
+    made without a snapshot can leave it stale; Redo's saved step still asks before dropping unsaved changes. */
+let redoEdits = null;
+function unsavedEdits() {
+  if (!history.length) return false;
+  if (drag && drag.type !== "pan" && drag.type !== "measure") return true;
+  if (redoEdits?.first !== history[0] || redoEdits.last !== history.at(-1) || redoEdits.n !== history.length)
+    redoEdits = { first: history[0], last: history.at(-1), n: history.length, edited: history[0] !== stateNow() };
+  return redoEdits.edited;
+}
 // Redo is greyed out unless it would do something: a local redo, or a saved redo with no unsaved edits on the table.
 function syncRedo() {
   const b = $("redo"), top = $("topRedo"); if (!b) return;
@@ -347,7 +360,7 @@ function syncRedo() {
       .then((rows) => { if (savedHist() === h && h.game === cloudGameId) h.setRows(rows); if (cloudRevision === rev) savedRedo = { at: rev, n: E.savedHistory(rows).redoable.length }; })
       .catch(() => {}).finally(() => { redoFetch = null; syncRedo(); });
   }
-  const saved = online() && savedRedo.at === cloudRevision && savedRedo.n > 0 && !(history.length && history[0] !== stateNow());
+  const saved = online() && savedRedo.at === cloudRevision && savedRedo.n > 0 && !unsavedEdits();
   b.disabled = !(future.length || saved);
   if (top) top.disabled = b.disabled;
 }
@@ -1235,6 +1248,7 @@ const baseLoad = window.cloudLoadState;
 let gameMapId = null;
 window.cloudLoadState = async function (state) {
   refusedSave = null; // a save refused for the table being replaced is never made
+  clearTimeout(commitTimer); commitPending = null; // nor one that was about to be made (it would save the new table)
   gameMapId = state?.map_id || null;
   await baseLoad(state);
   refusedSave = null;

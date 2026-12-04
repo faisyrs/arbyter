@@ -40,7 +40,7 @@ function world() {
     E, gate, commits, ensureSeen, hooks, A, B,
     cloudRequest: async (path, opts) => {
       await null;
-      if (/rpc\/tabletop_commit/.test(path)) { commits.push(opts.body); return 99; }
+      if (/rpc\/tabletop_commit/.test(path)) { commits.push(opts.body); if (holder.commitGate) await holder.commitGate; return 99; }
       if (/tabletop_games\?id=eq\.B/.test(path)) return [{ id: "B", name: "Game B", revision: 9, state: structuredClone(B) }];
       throw Error("unexpected request " + path);
     },
@@ -78,6 +78,7 @@ function world() {
     ${sourceOf(hud, "window.cloudLoadState = async function")};
     const cloudLoadState = (s) => window.cloudLoadState(s);
     ${sourceOf(page, "async function loadGame(")}
+    let commitTimer = null, commitPending = null;
     return { commit, loadGame, saveRefused, get: () => ({ cloudGameId, cloudRevision, proposalBaseline, refusedSave }), set: (v) => { if ("cloudRevision" in v) cloudRevision = v.cloudRevision; } };`;
   const window = {};
   const api = new Function("window", ...Object.keys(stubs), src)(window, ...Object.values(stubs));
@@ -227,4 +228,47 @@ test("approving a stale AI proposal in the app saves it as a change from the gam
   assert.equal(revision, 7, "checked against the revision it was rebased onto");
   assert.deepEqual(E.applyChange(now, change), JSON.parse(JSON.stringify(rebased.state)), "the change takes the game it was rebased onto to the rebased proposal");
   assert.match(sourceOf(page, "function proposalUI("), /window\.approvalChange\?\.\(p,rebased\)/, "the approve button saves what approvalChange gives");
+});
+
+test("a save still in flight when another game opens leaves the new game's revision, baseline and history alone", async () => {
+  const w = world();
+  w.release({ rules: [], abilities: {} });
+  await new Promise((r) => setTimeout(r, 0));
+  let finish;
+  w.stubs.holder.commitGate = new Promise((r) => { finish = r; });
+  const saving = w.commit("score");
+  await new Promise((r) => setTimeout(r, 0));
+  await w.loadGame("B");
+  finish();
+  assert.equal(await saving, true, "A's save was made");
+  assert.equal(w.stubs.commits.at(-1).p_game, "A");
+  const g = w.get();
+  assert.deepEqual([g.cloudGameId, g.cloudRevision], ["B", 9], "B keeps its own revision");
+  assert.equal(g.proposalBaseline, JSON.stringify(w.stubs.B), "and its own saved baseline");
+  const edited = structuredClone(w.stubs.B); edited.units[0].x = 31;
+  assert.ok(w.window.saveChange(edited), "and its history");
+});
+
+test("loading another state onto the table cancels a save that was about to be made", () => {
+  const wrap = sourceOf(hud, "window.cloudLoadState = async function");
+  assert.match(wrap, /clearTimeout\(commitTimer\); commitPending = null;/);
+});
+
+test("Redo's check for unsaved edits doesn't serialise the game on every redraw", () => {
+  let reads = 0;
+  const history = ["s0"], b = { disabled: false };
+  const scope = {
+    $: (id) => (id === "redo" ? b : null), online: () => true, cloudRevision: 4, savedRedo: { at: 4, n: 1 }, savedHist: () => ({ rowsAt: () => null }),
+    E: {}, eventRows: null, redoFetch: null, undoing: false, cloudGameId: "A", history, future: [], drag: null,
+    stateNow: () => { reads++; return "s1"; },
+  };
+  const src = "let redoEdits = null;\n" + sourceOf(hud, "function unsavedEdits(") + "\n" + sourceOf(hud, "function syncRedo(") + ";\nreturn [syncRedo, (d) => { drag = d; }];";
+  const [sync, setDrag] = new Function(...Object.keys(scope), src)(...Object.values(scope));
+  for (let i = 0; i < 10; i++) sync();
+  assert.equal(reads, 1, "worked out once for the same snapshots");
+  assert.equal(b.disabled, true, "unsaved edits: no saved redo");
+  setDrag({ type: "move" }); for (let i = 0; i < 10; i++) sync();
+  assert.equal(reads, 1, "not during a drag");
+  history.push("s2"); setDrag(null); sync();
+  assert.equal(reads, 2, "again once the snapshots change");
 });
