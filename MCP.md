@@ -290,6 +290,12 @@ Kinds:
   A move made during a correction visit is a separate entry with `correction: true`: an adjustment to the board, not a
   new move. Its text names the move's type when it is not a plain move, and the route: "adjusted 3.2″ (advance, route,
   correction)".
+  When a visit moves a unit that had already moved in the phase the visit returns to, that phase's move entry is still
+  open: it takes in the correction too, ending where the unit now stands, with its points after the start moved by the
+  correction, and it is marked `nudged: true`. A replay draws a `nudged` entry's paths as they are and does not animate
+  that unit's correction entries from visits that returned to the entry's round, side and phase (those between a
+  `visit` and its `visit_end`); they are already in it. Each path starts where its model was when the move began: a
+  move measured again from somewhere it was never recorded keeps that point as a corner.
 - `advance` (`dice`, `allowance`) and `charge` (`dice`, `roll`, `allowance`, `target`, `distance`, `reachable`). A charge
   succeeds when the roll exceeds the straight-line distance between the closest models, ignoring terrain, and at least one
   model can make a legal move that ends within engagement range (2″) of the target. `reachable` checks the first

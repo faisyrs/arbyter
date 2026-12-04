@@ -404,8 +404,20 @@ test("a model with its own facing heads the unit's way plus its own along its ro
   const [own, plain] = movePaths(s);
   assert.equal(s.log.findLast((e) => e.kind === "move").routed, true);
   assert.ok(own.pts.length > 2);
-  assert.deepEqual(own.pts.map((q) => q[2]), own.pts.map(() => 10), "340 + 30, within 0..360");
+  assert.equal(own.pts[0][2], 340, "it starts facing as it stood at the origin");
+  assert.deepEqual(own.pts.slice(1).map((q) => q[2]), own.pts.slice(1).map(() => 10), "340 + 30, within 0..360");
   assert.deepEqual(plain.pts.map((q) => q[2]), plain.pts.map(() => 340));
+});
+test("a path keeps the point where the move was measured again from, even when it was never recorded", () => {
+  for (const routed of [false, true]) {
+    const { s, me } = foeGame(); me.x = 8; E.recordMoves(s);
+    me.y = 6; E.resetOrigin(me); // the measurement cleared with nothing recorded since (as the app's clear button does)
+    me.x = 15;
+    if (routed) { E.extendRoutes(me, [[[12, 4, 0]]]); E.tidyRoutes(s, me, E.terrainContext([])); }
+    E.recordMoves(s);
+    const pts = movePaths(s)[0].pts.map((p) => p.slice(0, 2));
+    assert.deepEqual([pts[0], pts[1], pts[2], pts.at(-1)], [[5, 10], [8, 10], [8, 6], [15, 6]], routed ? "routed" : "straight");
+  }
 });
 test("a nudge in a correction visit does not double the path of the move it returns to", () => {
   for (const routed of [false, true]) {
@@ -421,6 +433,9 @@ test("a nudge in a correction visit does not double the path of the move it retu
     assert.equal(after.length, before.length, routed ? "routed" : "straight");
     assert.deepEqual(after[0], before[0], "it keeps its start");
     assert.deepEqual(after.at(-1).slice(0, 2), [before.at(-1)[0] + 0.5, before.at(-1)[1]], "it ends where the model stands");
+    const open = s.log.findLast((e) => e.kind === "move" && !e.correction), fix = s.log.findLast((e) => e.kind === "move" && e.correction);
+    assert.equal(open.nudged, true, "the open entry says it takes in the correction");
+    assert.ok(fix && fix.seq > open.seq && fix.round === 1 && fix.phase === "command", "the nudge is its own correction entry");
   }
 });
 test("a revived model joins the unit's routes standing still", () => {

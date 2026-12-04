@@ -2998,24 +2998,26 @@ function recordMoves(state2) {
     }
     if (still) continue;
     const now = models.map((m, k) => [ms[k].x, ms[k].y, heading(u.angle, m.angle)]);
-    const legs = models.map((m, k) => (routed ? u.routes[k].map((p) => [p[0], p[1], heading(p[2], m.angle)]) : [aligned ? [o[k].x, o[k].y, heading(u.origin.angle, o[k].angle)] : now[k], now[k]]).map((p) => p.map(round2)));
-    const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k])]));
+    const legs = models.map((m, k) => (routed ? u.routes[k].map((p, j2) => [p[0], p[1], heading(p[2], j2 === 0 && aligned ? o[k].angle : m.angle)]) : [aligned ? [o[k].x, o[k].y, heading(u.origin.angle, o[k].angle)] : now[k], now[k]]).map((p) => p.map(round2)));
+    const nudged = !!u.origin.nudged;
+    const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k], nudged)]));
     const paths = [.../* @__PURE__ */ new Set([...had.keys(), ...mine.keys()])].sort((a, b) => a - b).map((mid) => ({ mid, pts: mine.get(mid) ?? had.get(mid) }));
     if (e) {
       Object.assign(e, { name: u.name, to, distance, moveKind, paths });
       if (routed) e.routed = true;
       else delete e.routed;
-    } else log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, from, to, distance, paths });
+      if (nudged) e.nudged = true;
+    } else log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, ...nudged ? { nudged: true } : {}, from, to, distance, paths });
   }
 }
 var heading = (unit, own) => (((Number(unit) || 0) + (Number(own) || 0)) % 360 + 360) % 360;
 var samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05;
-function joinPath(path, leg) {
+function joinPath(path, leg, nudged) {
   let pts;
   if (!path?.length) pts = leg;
   else {
-    const k = path.findLastIndex((p) => samePoint(p, leg[0]));
-    pts = k > 0 ? [...path.slice(0, k), ...leg] : [path[0], ...leg.slice(1)];
+    const k = nudged ? 0 : path.findLastIndex((p) => samePoint(p, leg[0]));
+    pts = k === 0 ? [path[0], ...leg.slice(1)] : k > 0 ? [...path.slice(0, k), ...leg] : [...path, ...leg];
   }
   pts = pts.filter((p, k) => k === 0 || !(samePoint(p, pts[k - 1]) && p[2] === pts[k - 1][2]));
   return pts.length > 1 ? pts : [pts[0], [...pts[0]]];
@@ -3618,6 +3620,7 @@ function returnFromVisit(state2) {
         o.x += u.x - sv.x;
         o.y += u.y - sv.y;
       }
+      if (now.some((p, k) => p[0] !== sv.at[k][0] || p[1] !== sv.at[k][1])) o.nudged = true;
     }
     u.origin = o;
     for (const k of ROUTE_KEYS) delete u[k];

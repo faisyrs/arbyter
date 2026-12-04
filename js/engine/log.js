@@ -45,26 +45,36 @@ export function recordMoves(state) {
     if (still) continue;
     // This move so far, per model: its route, else straight from its origin (or from where it stands) to now.
     const now = models.map((m, k) => [ms[k].x, ms[k].y, heading(u.angle, m.angle)]);
-    const legs = models.map((m, k) => (routed ? u.routes[k].map((p) => [p[0], p[1], heading(p[2], m.angle)])
+    // A route point carries the unit's heading; the model's own facing is the origin's at the start, its current one after.
+    const legs = models.map((m, k) => (routed ? u.routes[k].map((p, j) => [p[0], p[1], heading(p[2], j === 0 && aligned ? o[k].angle : m.angle)])
       : [aligned ? [o[k].x, o[k].y, heading(u.origin.angle, o[k].angle)] : now[k], now[k]]).map((p) => p.map(round2)));
-    const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k])]));
+    const nudged = !!u.origin.nudged;
+    const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k], nudged)]));
     const paths = [...new Set([...had.keys(), ...mine.keys()])].sort((a, b) => a - b).map((mid) => ({ mid, pts: mine.get(mid) ?? had.get(mid) }));
-    if (e) { Object.assign(e, { name: u.name, to, distance, moveKind, paths }); if (routed) e.routed = true; else delete e.routed; }
-    else log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), from, to, distance, paths });
+    if (e) { Object.assign(e, { name: u.name, to, distance, moveKind, paths }); if (routed) e.routed = true; else delete e.routed; if (nudged) e.nudged = true; }
+    else log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), ...(nudged ? { nudged: true } : {}), from, to, distance, paths });
   }
 }
 
 /** A model's heading on the board, 0 to 360: its unit's plus its own facing within the unit. */
 const heading = (unit, own) => ((((Number(unit) || 0) + (Number(own) || 0)) % 360) + 360) % 360;
 const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05;
-/* A model's path from its logged path so far and its current leg. The path keeps its start. The leg continues the path
-   from the last point where it begins (the origin was reset mid-move, or a model returned where it stood); otherwise it
-   replaces everything after the start (the same move, redrawn, or shifted by a correction nudge). Repeated points are
-   dropped, keeping at least a start and an end. */
-function joinPath(path, leg) {
+/* A model's path from its logged path so far and its current leg (which starts at the model's origin). The path keeps
+   its start.
+   - The leg starts at the path's start, or its origin was shifted by a correction nudge (the same move, moved with the
+     nudge): the leg replaces everything after the start.
+   - The leg starts at a later point of the path (a model returned where it stood, an origin reset at a recorded point):
+     the path is kept up to that point and the leg continues it.
+   - Otherwise the origin was reset somewhere the path never recorded (the model went on after the last record): the
+     origin is a corner, and the leg continues from it.
+   Repeated points are dropped, keeping at least a start and an end. */
+function joinPath(path, leg, nudged) {
   let pts;
   if (!path?.length) pts = leg;
-  else { const k = path.findLastIndex((p) => samePoint(p, leg[0])); pts = k > 0 ? [...path.slice(0, k), ...leg] : [path[0], ...leg.slice(1)]; }
+  else {
+    const k = nudged ? 0 : path.findLastIndex((p) => samePoint(p, leg[0]));
+    pts = k === 0 ? [path[0], ...leg.slice(1)] : k > 0 ? [...path.slice(0, k), ...leg] : [...path, ...leg];
+  }
   pts = pts.filter((p, k) => k === 0 || !(samePoint(p, pts[k - 1]) && p[2] === pts[k - 1][2]));
   return pts.length > 1 ? pts : [pts[0], [...pts[0]]];
 }
