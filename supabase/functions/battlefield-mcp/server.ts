@@ -190,6 +190,7 @@ Deno.serve(async (req) => {
   // Content documents (army/detachment rules and the core glossary; unit abilities), read from the database. A read that
   // finds no row is an empty document (there is no such content); a read that fails is an error the tool reports, never
   // an empty library, since a tool would then answer without rules that apply.
+  const RULES_FREE = new Set(["list_games", "list_maps", "get_map", "create_game", "send_message", "agent_notes", "withdraw_proposal", "list_secondary_missions"]);
   const EMPTY_DOC: Record<string, any> = { rules: { factions: {}, detachments: {}, core: [] }, abilities: { units: {} } };
   const docs = new Map<string, any>();
   const contentDoc = async (key: "rules" | "abilities") => {
@@ -292,7 +293,9 @@ Deno.serve(async (req) => {
   };
 
   try {
-    E.setVocabulary((await contentDoc("rules")).vocabulary); // names and keyword effects come from the content
+    // Names and keyword effects come from the rules content. Tools that touch no rule don't read it, so they still work
+    // when it can't be read; every other tool reads it first and reports a failed read.
+    if (!RULES_FREE.has(name)) E.setVocabulary((await contentDoc("rules")).vocabulary);
     if (a.side != null && !E.SIDES.includes(a.side)) throw Error("side must be " + E.SIDES.join(" or ") + ", not " + a.side);
     for (const c of Array.isArray(a.changes) ? a.changes : []) if (c && c.side != null && !E.SIDES.includes(c.side)) throw Error("side must be " + E.SIDES.join(" or ") + ", not " + c.side);
     switch (name) {

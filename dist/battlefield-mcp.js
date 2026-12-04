@@ -4137,6 +4137,7 @@ Deno.serve(async (req) => {
   };
   let sheetRows = null;
   const allSheets = async () => sheetRows ??= await api("datasheets?edition=eq.11&select=faction,slug,name,base,profiles,ranged,melee,keywords,faction_keywords&limit=1000").catch(() => []);
+  const RULES_FREE = /* @__PURE__ */ new Set(["list_games", "list_maps", "get_map", "create_game", "send_message", "agent_notes", "withdraw_proposal", "list_secondary_missions"]);
   const EMPTY_DOC = { rules: { factions: {}, detachments: {}, core: [] }, abilities: { units: {} } };
   const docs = /* @__PURE__ */ new Map();
   const contentDoc = async (key) => {
@@ -4273,7 +4274,7 @@ Deno.serve(async (req) => {
     };
   };
   try {
-    setVocabulary((await contentDoc("rules")).vocabulary);
+    if (!RULES_FREE.has(name)) setVocabulary((await contentDoc("rules")).vocabulary);
     if (a.side != null && !SIDES.includes(a.side)) throw Error("side must be " + SIDES.join(" or ") + ", not " + a.side);
     for (const c of Array.isArray(a.changes) ? a.changes : []) if (c && c.side != null && !SIDES.includes(c.side)) throw Error("side must be " + SIDES.join(" or ") + ", not " + c.side);
     switch (name) {

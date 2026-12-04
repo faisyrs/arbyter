@@ -815,3 +815,13 @@ test("a failed read of the rules is an error the tool reports, never an empty li
     assert.equal(back.error, undefined, "the next call reads again");
   } finally { db.contentDown = false; db.contentDocuments = docs; }
 });
+
+test("a failed rules read fails only the tools that use rules", async () => {
+  try {
+    db.contentDown = true;
+    const games = await call("list_games", {});
+    assert.equal(games.error, undefined, JSON.stringify(games));
+    assert.ok(Array.isArray(games));
+    assert.equal((await call("search_rules", { game_id: "g1", q: "anything" })).error, "Rules didn't load; try again");
+  } finally { db.contentDown = false; }
+});

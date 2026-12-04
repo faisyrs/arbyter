@@ -460,7 +460,7 @@ test("move rules load as part of loading a game; until they are in, no move is t
   // A move action is refused with the notice.
   const applied = [];
   const E = { apply: (st, a) => { applied.push(a.type); return { state: { units: [] } }; } };
-  const act = bind(sourceOf(hud, "function act("), "act", { E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate });
+  const act = bind(sourceOf(hud, "function act("), "act", { refuseMove: () => !gate.ready, lockedError: () => Object.assign(Error(gate.notice()), { rulesLocked: true }), E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate });
   assert.throws(() => act({ type: "move", unit: 1, x: 1, y: 1 }), /Loading rules…/);
   assert.deepEqual(applied, []);
   // No check while the rules load: the unit's rules are never answered without them.
@@ -605,7 +605,7 @@ test("while the rules load or after they failed, the board takes no game action 
   const gate = rulesGate(async () => ({ rules: [], abilities: {} }));
   const applied = [];
   const E = { apply: (st, a) => { applied.push(a.type); return { state: { units: [] } }; } };
-  const act = bind(sourceOf(hud, "function act("), "act", { E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate });
+  const act = bind(sourceOf(hud, "function act("), "act", { refuseMove: () => !gate.ready, lockedError: () => Object.assign(Error(gate.notice()), { rulesLocked: true }), E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate });
   for (const type of ["move", "attack", "damage", "effect", "stratagem", "phase", "dice"]) assert.throws(() => act({ type }), /Loading rules…/, type);
   assert.deepEqual(applied, []);
   await gate.ensure();
@@ -620,7 +620,7 @@ test("while the rules load or after they failed, the board takes no game action 
   now = 2600; refuse();
   assert.equal(toasts.length, 2);
   // Saves, and the controls that change the game without an action, are refused too; viewing and Retry are not.
-  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) return;/);
+  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) \{/);
   const guard = (target, ready) => {
     let stopped = false, refused = 0;
     const e = { target: { closest: (sel) => (target.split(" ").some((t) => sel.split(",").map((s) => s.trim()).includes(t)) ? target : null) }, stopImmediatePropagation() { stopped = true; }, preventDefault() {} };
@@ -657,4 +657,50 @@ test("the rules lock always clears its load and survives a failing change callba
   assert.equal(n, 2, "the load clears, so a fresh one runs");
   const doc = sourceOf(hudText(), "async function contentDoc(");
   assert.match(doc, /if \(body \|\| \(cloudSession && !contentError\.has\(key\)\)\) provisional\.delete\(key\); else provisional\.add\(key\);/);
+});
+
+test("read-only, round 2: the score panel, snapshots and refused actions change nothing, and refuse quietly", async () => {
+  const hud = hudText(), html = pageText();
+  // The score panel's handlers change the game without act(): each refuses first.
+  assert.match(hud, /const set = \(n\) => \{ if \(refuseMove\(\)\) return; E\.setCondition\(/);
+  assert.match(hud, /const sec = \(c\) => \{ if \(refuseMove\(\)\) return; snap\(\);/);
+  assert.match(hud, /function add\(name, mode\) \{ if \(refuseMove\(\)\) return; gs\(\)\.score\[side\]\.secondaries\.push/);
+  // A snapshot while locked is refused, so a handler that snaps then acts leaves no history entry and changes nothing.
+  const { rulesGate } = await import("../js/ui/rulesGate.js");
+  const gate = rulesGate(async () => ({}));
+  const history = [], refusals = [];
+  const lockedSnap = bind(sourceOf(hud, "function lockedSnap("), "lockedSnap", { moveRules: gate, refuseMove: () => (refusals.push(1), true), lockedError: () => Object.assign(Error("Loading rules…"), { rulesLocked: true }), baseSnap: () => history.push("s"), window: { replayActive: () => false } });
+  assert.throws(() => lockedSnap(), (e) => e.rulesLocked === true);
+  assert.deepEqual(history, []);
+  await gate.ensure();
+  lockedSnap();
+  assert.deepEqual(history, ["s"]);
+  // Refusals are quiet: the page drops a refused action's error instead of reporting it uncaught.
+  assert.match(hud, /addEventListener\("error", \(e\) => \{ if \(e\.error\?\.rulesLocked\) e\.preventDefault\(\); \}\)/);
+  assert.match(hud, /addEventListener\("unhandledrejection", \(e\) => \{ if \(e\.reason\?\.rulesLocked\) e\.preventDefault\(\); \}\)/);
+  // Handlers that catch a failed action skip a refusal (its notice is the throttled one, and there is no snapshot to drop).
+  for (const at of ['act({ type: "move_reset"', 'act({ type: "move_type"', 'act({ type: "stratagem"']) {
+    const i = hud.indexOf(at);
+    assert.match(hud.slice(i, i + 220), /catch \(e\) \{ if \(e\.rulesLocked\) return;/, at);
+  }
+  // Placement can be cancelled while locked (nothing in the game changes); Confirm and a new game from the table can't.
+  const list = hud.match(/const LOCKED_CONTROLS = "([^"]+)"/)[1].split(",");
+  assert.ok(!list.includes("#placementControls") && !list.includes("#placementCancel"));
+  assert.ok(list.includes("#placementConfirm") && list.includes("#cloudCreate"));
+  assert.match(html, /\$\('cloudCreate'\)[\s\S]{0,300}cloudState\(\)/, "Create uploads the table as it stands");
+});
+
+test("a save refused while locked is made once the rules are in, when there are unsaved changes", () => {
+  const hud = hudText();
+  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) \{ refusedSave \?\?= \[action, why\]; return; \}/);
+  const run = (state, ready = true) => {
+    const calls = [];
+    const f = bind("let refusedSave = [\"score\", \"VP\"];\n" + sourceOf(hud, "function saveRefused("), "saveRefused", { moveRules: { ready }, online: () => true, proposalBaseline: "saved", cloudState: () => state, JSON: { stringify: (x) => x }, commit: (a, w) => calls.push([a, w]) });
+    f(); f();
+    return calls;
+  };
+  assert.deepEqual(run("changed"), [["score", "VP"]], "saved once, when the rules come in");
+  assert.deepEqual(run("saved"), [], "nothing unsaved: no save");
+  assert.deepEqual(run("changed", false), [], "still locked: no save");
+  assert.match(hud, /rulesGate\(loadMoveLib, \(\) => \{[^}]*saveRefused\(\);/, "the lock's change runs it");
 });

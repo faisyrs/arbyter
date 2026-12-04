@@ -40,7 +40,7 @@ const selUnit = () => (typeof unit === "function" ? unit() : null);
    identity, so the rest of the app reads the result as before. Unit objects are replaced; look units up again after. */
 const world = () => ({ map: activeCatalogMap ? { ...activeCatalogMap.map, features: features() } : null, terrain: terrain(), rules: (u) => unitRules(unitById(u.id) || u) });
 function act(action) {
-  moveRules.refuse(); // read-only until the game's rules are in: every rule-reading answer would otherwise be wrong
+  if (!moveRules.ready) { refuseMove(); throw lockedError(); } // read-only until the game's rules are in
   const r = E.apply(gs(), action, world(), { allow_overrun: true });
   const { units: next, ...rest } = r.state;
   units.splice(0, units.length, ...next);
@@ -221,7 +221,7 @@ window.resetToStart = (u, mi = -1) => {
   if (!u || replay) return;
   if (window.canDrag?.(u) === false) { refuseMove(); return; } // only a unit the player may move now
   snap();
-  try { act({ type: "move_reset", unit: u.id, ...(mi >= 0 ? { model: mi } : {}) }); } catch (e) { history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
+  try { act({ type: "move_reset", unit: u.id, ...(mi >= 0 ? { model: mi } : {}) }); } catch (e) { if (e.rulesLocked) return; history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
   commit("move", u.name + " back to start");
 };
 /** Backspace: Back to start for the hovered model (Model mode) or the hovered, else selected, unit (Unit mode). A key it
@@ -282,7 +282,7 @@ window.saveChange = (state) => {
 window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
 async function commit(action = "turn", why = "") {
   if (replay) { toast("Close the replay to change the game."); return; }
-  if (refuseMove()) return;
+  if (refuseMove()) { refusedSave ??= [action, why]; return; }
   render();
   if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return; }
   if (saving) return;
@@ -906,7 +906,7 @@ const ROUTE_RED = "#ff5252";
 // The rules that can lift a move's checks: the unit's own and its attached units', the army's and the detachment's, built
 // as the MCP server builds them. They load as part of loading a game (and of opening the offline board); until they are
 // in, the board is read-only: it takes no game action, and no check is worked out (moveRules, js/ui/rulesGate.js).
-const moveRules = rulesGate(loadMoveLib, () => { unitRulesCache.clear(); readoutKey = null; updateBanner(); render(); });
+const moveRules = rulesGate(loadMoveLib, () => { unitRulesCache.clear(); readoutKey = null; updateBanner(); render(); saveRefused(); });
 const unitRulesCache = new Map();
 function unitRules(u) {
   if (!u) return [];
@@ -944,10 +944,30 @@ function refuseMove() {
   return true;
 }
 window.refuseMove = refuseMove;
+/** The error a refused action throws: the page drops it quietly (the notice has been shown). */
+const lockedError = () => Object.assign(Error(moveRules.notice() || "Loading rules…"), { rulesLocked: true });
+window.addEventListener("error", (e) => { if (e.error?.rulesLocked) e.preventDefault(); });
+window.addEventListener("unhandledrejection", (e) => { if (e.reason?.rulesLocked) e.preventDefault(); });
+/** An undo snapshot is taken only before a change; while the board is read-only there is none, so a handler that snaps
+    then changes the game stops at the snapshot, leaving no history entry. */
+const baseSnap = window.snap;
+function lockedSnap() {
+  if (!moveRules.ready && !window.replayActive?.()) { refuseMove(); throw lockedError(); }
+  return baseSnap();
+}
+window.snap = lockedSnap;
+/** A save refused while the board was read-only is made once the rules are in, if the table still has unsaved changes. */
+let refusedSave = null;
+function saveRefused() {
+  if (!moveRules.ready || !refusedSave) return;
+  const [action, why] = refusedSave;
+  refusedSave = null;
+  if (online() && proposalBaseline !== JSON.stringify(cloudState())) commit(action, why);
+}
 /* The controls that change the game without going through act() (saves, undo, set-up, the drawer's unit edits, the unit
    menu's actions, proposals): while the board is read-only, a press on one is stopped before its handler runs. Viewing,
    measuring, layers, sign-in, opening games and Retry are not among them. */
-const LOCKED_CONTROLS = "#topDeploy,#topSave,#topUndo,#topRedo,#undo,#redo,#save,#import,#cloudSave,#resetView,#catalogApply,#placementControls,#proposalControls,#movement,#minus,#plus,#barMinus,#barPlus,#clearBonus,#applyDice,#clearUnit,#resetMove,#addModel,#formation,#modelCount,#baseSize,#rotateLeft,#rotateRight,#rotateReset,#unitContext [data-act]:not([data-act=close]):not([data-act=model])";
+const LOCKED_CONTROLS = "#topDeploy,#topSave,#topUndo,#topRedo,#undo,#redo,#save,#import,#cloudSave,#resetView,#catalogApply,#placementConfirm,#proposalControls,#cloudCreate,#movement,#minus,#plus,#barMinus,#barPlus,#clearBonus,#applyDice,#clearUnit,#resetMove,#addModel,#formation,#modelCount,#baseSize,#rotateLeft,#rotateRight,#rotateReset,#unitContext [data-act]:not([data-act=close]):not([data-act=model])";
 function lockedGuard(e) {
   if (moveRules.ready || !e.target?.closest?.(LOCKED_CONTROLS)) return;
   e.stopImmediatePropagation(); e.preventDefault();
@@ -1152,7 +1172,7 @@ function setKind(id, kind) {
   const u = unitById(id);
   if (!u) return;
   snap();
-  try { act({ type: "move_type", unit: u.id, kind }); } catch (e) { history.pop(); toast(e.message); return; }
+  try { act({ type: "move_type", unit: u.id, kind }); } catch (e) { if (e.rulesLocked) return; history.pop(); toast(e.message); return; }
   restoreCost(unitById(u.id));
   commit("move", u.name + ": " + KIND_LABEL[kind]);
 }
@@ -1505,7 +1525,7 @@ function openObjectives(ctx = {}) {
     if (oc.objectives.length) b.append(el("p", { class: "muted" }, "Board now: " + SIDE_NAME[side] + " control " + held.length + " objective(s), " + heldNoHome + " excluding home."));
     const rowFor = (kind, mission, c, i, r = round) => {
       const key = E.conditionKey(kind, mission, i), cur = sc.sheet?.[r]?.[key]?.n || 0;
-      const set = (n) => { E.setCondition(st, side, r, { kind, mission, index: i, vp: c.vp, label: c.condition || c.per, n, eob: isEob(c) }); commitSoon(); rebuild(); };
+      const set = (n) => { if (refuseMove()) return; E.setCondition(st, side, r, { kind, mission, index: i, vp: c.vp, label: c.condition || c.per, n, eob: isEob(c) }); commitSoon(); rebuild(); };
       const text = (c.condition || (c.per ? "Per " + c.per : "")) + (c.max ? " (max " + c.max + ")" : "");
       const hint = E.isCounter(c) && /objective/i.test(text) ? el("small", { class: "muted" }, " board: " + (/excluding your home/i.test(text) ? heldNoHome : held.length)) : "";
       const ctl = E.isCounter(c)
@@ -1526,7 +1546,7 @@ function openObjectives(ctx = {}) {
     }
     b.append(el("h3", {}, "Secondary", el("span", { class: "tot" }, sc.secondary + "/" + E.CAPS.secondary)));
     // Each card: its rules (tap the name), Scored, Discard, and × to put it back if it was picked by mistake.
-    const sec = (c) => { snap(); E.setSecondary(st, side, c); commitSoon(); rebuild(); };
+    const sec = (c) => { if (refuseMove()) return; snap(); E.setSecondary(st, side, c); commitSoon(); rebuild(); };
     const nowM = E.moment(st), lastRound = Math.max(1, Number(nowM.round) || 1);
     for (const card of sc.secondaries || []) {
       const m = missionData?.secondary.find((x) => x.mission_name === card.name);
@@ -1621,7 +1641,7 @@ async function pickSecondary(side, done) {
     const have = new Set(gs().score[side].secondaries.map((c) => c.name));
     for (const m of list.filter((x) => !have.has(x.mission_name))) b.append(el("div", { class: "btns", style: "margin:3px 0" }, el("span", { style: "flex:1" }, m.mission_name),
       btn("Tactical", () => add(m.mission_name, "tactical")), m.fixed_available ? btn("Fixed", () => add(m.mission_name, "fixed")) : ""));
-    function add(name, mode) { gs().score[side].secondaries.push({ name, mode, done: false }); commitSoon(); d.close(); done?.(); }
+    function add(name, mode) { if (refuseMove()) return; gs().score[side].secondaries.push({ name, mode, done: false }); commitSoon(); d.close(); done?.(); }
   });
 }
 
@@ -1694,7 +1714,7 @@ function drawStrats(b, u, s, rebuild) {
       el("div", {}, ruleText(x.summary)),
       el("div", { class: "btns" }, btn("Use · " + x.cp + "CP", () => {
         snap();
-        try { act({ type: "stratagem", side: u.side, name: x.name, cp: Number(x.cp || 0), unit: u.id }); } catch (e) { toast(e.message.replace(/^#\d+ \S+( \S+)?: /, "")); return; }
+        try { act({ type: "stratagem", side: u.side, name: x.name, cp: Number(x.cp || 0), unit: u.id }); } catch (e) { if (e.rulesLocked) return; toast(e.message.replace(/^#\d+ \S+( \S+)?: /, "")); return; }
         commit("stratagem", SIDE_NAME[u.side] + " used " + x.name + " on " + u.name + " · " + st.score[u.side].cp + "CP left"); rebuild();
       }, { disabled: Number(st.score[u.side]?.cp || 0) < Number(x.cp || 0) }))));
   }
