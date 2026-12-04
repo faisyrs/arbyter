@@ -231,7 +231,8 @@ Deno.serve(async (req) => {
   const cpLibs = new Map<string, Promise<any>>();
   const cpLibFor = (state: any, side: string) => {
     if (!cpLibs.has(side)) cpLibs.set(side, (async () => {
-      const units = state.units.filter((u: any) => u.side === side && u.locationState !== "destroyed");
+      // Every unit of the side, destroyed ones too: a later state in the same request may have one back (sideCpRules skips the destroyed).
+      const units = state.units.filter((u: any) => u.side === side);
       const sheets = new Map(await Promise.all(units.map(async (u: any) => [u.id, [await datasheetFor(u)].filter(Boolean)] as [any, any[]])));
       return { lib: { rules: await contentDoc("rules"), abilities: (await contentDoc("abilities")).units || {} }, sheetsOf: (u: any) => sheets.get(u.id) || [] };
     })());
@@ -330,7 +331,12 @@ Deno.serve(async (req) => {
           return {
             ...numbers,
             offers: offers.map((o: any) => ({ rule: o.rule.name, source: o.rule.source, cp: o.cp, key: o.key, auto: o.auto, reason: o.reason, ...(o.when ? { when: o.when } : {}) })),
-            costReminders: E.sideCpRules(s, me, lib, sheetsOf).map((r: any) => ({ r, c: E.cpCostRule(r) })).filter((x: any) => x.c).map((x: any) => ({ rule: x.r.name, source: x.r.source, text: x.c.text })),
+            // Rules that change stratagem costs, this army's and the opponent's (marked): reminders, nothing is enforced.
+            costReminders: (await Promise.all(E.SIDES.map(async (x: string) => {
+              const l = x === me ? { lib, sheetsOf } : await cpLibFor(s, x);
+              return E.sideCpRules(s, x, l.lib, l.sheetsOf).map((r: any) => ({ r, c: E.cpCostRule(r) })).filter((y: any) => y.c)
+                .map((y: any) => ({ rule: y.r.name, source: y.r.source, text: y.c.text, ...(x === me ? {} : { side: x, opponent: true }) }));
+            }))).flat(),
           };
         } catch { return { ...numbers, offers: [], costReminders: [] }; } // rules or datasheets didn't load: the numbers still stand
       })(),

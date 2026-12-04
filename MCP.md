@@ -20,7 +20,8 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    opponent is not offered at all) and the app adds them, as long as they fit
    under the cap after holding back the CP the round's second command phase still owes; one that doesn't fit is offered,
    its reason saying it is over the cap) and
-   `costReminders` (rules that change stratagem costs; nothing is enforced). In a command phase the `readme` names the offers that
+   `costReminders` (rules that change stratagem costs, your army's and the opponent's, the latter with `side` and `opponent: true`;
+   nothing is enforced). In a command phase the `readme` names the offers that
    are not automatic. If the rules or datasheets fail to load, the brief still answers: `cp` keeps the numbers and has no offers or cost reminders.
 2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
    `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).

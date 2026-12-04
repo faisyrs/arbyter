@@ -936,7 +936,8 @@ const withCpRules = async (fn) => {
     { name: "Drum Roll", summary: "Gain 1CP at the start of each battle round." },
     { name: "Hail Mary", summary: "While you control the middle objective, gain 1CP at the start of each battle round." },
     { name: "Thrift", summary: "Your first stratagem each phase costs 1CP less." });
-  rules.factions.wardens.army.push({ name: "Drum Roll", summary: "Gain 1CP at the start of each battle round." });
+  rules.factions.wardens.army.push({ name: "Drum Roll", summary: "Gain 1CP at the start of each battle round." },
+    { name: "Toll Gate", summary: "Your opponent's stratagems cost 1CP more." });
   db.contentDocuments = [{ key: "rules", body: rules }, db.contentDocuments.find((d) => d.key === "abilities")];
   const turn = structuredClone(db.game.state.turn), state = structuredClone(db.game.state);
   db.game.state.rosters = { p1: { faction: "Marauders", units: [] }, p2: { faction: "Wardens", units: [] } }; // earlier tests leave their own
@@ -959,6 +960,36 @@ test("the brief shows each side's CP against the cap, the CP its rules offer at 
     const m = await call("get_turn_brief", { game_id: "g1", side: "p1" });
     assert.deepEqual(m.cp.offers, [], "offers come only at a command phase");
     assert.ok(!lastReadme.some((l) => /CP rules to consider/.test(l)));
+  });
+});
+
+test("the brief's cost reminders cover both armies, the opponent's marked", async () => {
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(b.error, undefined, b.error);
+    const mine = b.cp.costReminders.find((r) => r.rule === "Thrift"), theirs = b.cp.costReminders.find((r) => r.rule === "Toll Gate");
+    assert.ok(mine && !mine.opponent, JSON.stringify(b.cp.costReminders));
+    assert.ok(theirs, JSON.stringify(b.cp.costReminders)); assert.equal(theirs.opponent, true); assert.equal(theirs.side, "p2");
+  });
+});
+
+test("a unit destroyed when the CP rules are first read still has its rules once it is back", async () => {
+  await withCpRules(async () => {
+    const rules = db.contentDocuments.find((d) => d.key === "rules").body;
+    rules.factions.marauders.army = rules.factions.marauders.army.filter((r) => r.name !== "Drum Roll"); // leave room under the cap
+    const abilities = structuredClone(db.contentDocuments.find((d) => d.key === "abilities").body);
+    abilities.units["Test-Gun-Truck"] = [...(abilities.units["Test-Gun-Truck"] || []), ["Scavenge", "datasheet", "At the start of your Command phase, gain 1CP."]];
+    db.contentDocuments = [db.contentDocuments.find((d) => d.key === "rules"), { key: "abilities", body: abilities }];
+    db.game.state.units.find((u) => u.name === "Truck").locationState = "destroyed";
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "end", started: true };
+    const next = { op: "phase", to: "next" };
+    // Into p2's command phase (the rules are read with the Truck destroyed), the Truck back, then on to round 2's first command phase.
+    const r = await call("propose_changes", { game_id: "g1", changes: [next, { op: "restore", unit: "Truck" }, next, next, next, next, next, next] });
+    assert.equal(r.error, undefined, r.error);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.deepEqual([st.turn.round, st.turn.active, st.turn.phase], [2, "p1", "command"]);
+    assert.ok(r.applied.some((x) => x.op === "cp" && x.side === "p1" && x.key === "2/p1/Scavenge"), JSON.stringify(r.applied.filter((x) => x.op === "cp")));
   });
 });
 

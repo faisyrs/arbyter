@@ -4503,7 +4503,7 @@ Deno.serve(async (req) => {
   const cpLibs = /* @__PURE__ */ new Map();
   const cpLibFor = (state2, side) => {
     if (!cpLibs.has(side)) cpLibs.set(side, (async () => {
-      const units = state2.units.filter((u) => u.side === side && u.locationState !== "destroyed");
+      const units = state2.units.filter((u) => u.side === side);
       const sheets = new Map(await Promise.all(units.map(async (u) => [u.id, [await datasheetFor(u)].filter(Boolean)])));
       return { lib: { rules: await contentDoc("rules"), abilities: (await contentDoc("abilities")).units || {} }, sheetsOf: (u) => sheets.get(u.id) || [] };
     })());
@@ -4635,7 +4635,11 @@ Deno.serve(async (req) => {
           return {
             ...numbers,
             offers: offers.map((o) => ({ rule: o.rule.name, source: o.rule.source, cp: o.cp, key: o.key, auto: o.auto, reason: o.reason, ...o.when ? { when: o.when } : {} })),
-            costReminders: sideCpRules(s, me, lib, sheetsOf).map((r) => ({ r, c: cpCostRule(r) })).filter((x) => x.c).map((x) => ({ rule: x.r.name, source: x.r.source, text: x.c.text }))
+            // Rules that change stratagem costs, this army's and the opponent's (marked): reminders, nothing is enforced.
+            costReminders: (await Promise.all(SIDES.map(async (x) => {
+              const l = x === me ? { lib, sheetsOf } : await cpLibFor(s, x);
+              return sideCpRules(s, x, l.lib, l.sheetsOf).map((r) => ({ r, c: cpCostRule(r) })).filter((y) => y.c).map((y) => ({ rule: y.r.name, source: y.r.source, text: y.c.text, ...x === me ? {} : { side: x, opponent: true } }));
+            }))).flat()
           };
         } catch {
           return { ...numbers, offers: [], costReminders: [] };
