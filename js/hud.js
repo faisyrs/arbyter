@@ -9,8 +9,10 @@ import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { tapTarget } from "./ui/targeting.js";
 import { rulesGate } from "./ui/rulesGate.js";
+import { pinPage } from "./ui/viewport.js";
 import { idlePoller } from "./ui/idle.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
+pinPage(); // the page goes back to the top if a browser scrolls it (js/ui/viewport.js)
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
 connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sheetFor: (u) => sheetFor(u), membersOf: (u) => membersOf(u),
