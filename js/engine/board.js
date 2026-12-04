@@ -211,25 +211,30 @@ const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid
  * the rules that can lift a check); while deploying, each placed unit's deployment problems (`zoneOf(u)` gives its
  * deployment zone, or null) and the dedicated transports on the table with no unit embarked.
  * One row per attached unit and kind: { unit (the attached unit's name, bodyguard first), units (its member ids), side,
- * mids ({ member id: [model numbers the warning names] }; an empty list is a warning about the unit as a whole), kind
- * ("coherency" | "move" | "deployment"), severity ("problem" | "caution"), lines (one per problem), text (the lines
- * joined) }. Rows follow the units' order in the state.
+ * mids ({ member id: [every model number a line names] }; an empty list: only lines about the member as a whole), kind
+ * ("coherency" | "move" | "deployment"), severity (the worst line's: "problem" | "caution"), lines (one per problem),
+ * lineMids and lineSeverity (each line's own mids and severity, in the lines' order; in a line's mids an empty list is
+ * the member as a whole, and a line that names no member has none), text (the lines joined) }. Rows follow the units'
+ * order in the state.
  */
 export function unitWarnings(state, { ctx = null, rulesOf = () => [], zoneOf = () => null } = {}) {
   const rows = new Map();
   const row = (u, kind) => {
     const members = unitMembers(state, u), key = String(members[0]?.id ?? u.id) + "|" + kind;
-    if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [] });
+    if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [], lineMids: [], lineSeverity: [] });
     return rows.get(key);
   };
   // `mids` null adds the line without naming the member; [] names the member as a whole.
   const add = (r, member, mids, line, severity) => {
-    if (mids) {
-      const list = (r.mids[member.id] ??= []);
-      for (const mid of mids) if (!list.includes(mid)) list.push(mid);
-      list.sort((a, b) => a - b);
-    }
-    if (!r.lines.includes(line)) r.lines.push(line);
+    let i = r.lines.indexOf(line);
+    if (i < 0) { i = r.lines.push(line) - 1; r.lineMids.push({}); r.lineSeverity.push(severity); }
+    else if (severity === "problem") r.lineSeverity[i] = "problem";
+    if (mids)
+      for (const into of [r.mids, r.lineMids[i]]) {
+        const list = (into[member.id] ??= []);
+        for (const mid of mids) if (!list.includes(mid)) list.push(mid);
+        list.sort((a, b) => a - b);
+      }
     if (severity === "problem") r.severity = "problem";
   };
   const units = (state.units || []).filter(isOnTable);

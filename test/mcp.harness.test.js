@@ -1117,3 +1117,16 @@ test("the readme lists at most three of the AI's units with warnings", async () 
   const lines = E.buildReadme({ tool: "get_turn_brief", side: "p1", warnings: [1, 2, 3, 4, 5].map((i) => ({ side: "p1", unit: "U" + i, text: "x" })) });
   assert.ok(lines.includes("Your units with warnings: U1 (x); U2 (x); U3 (x) and 2 more"), JSON.stringify(lines));
 });
+
+test("the brief stands when the table's warnings can't be worked out: they are empty", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+    // A start position with a broken model: checking the unit's move fails.
+    db.game.state.units.push(inf(9, "p2", 40, 55, 1, { name: "Wreck", origin: { angle: 0, models: [null] } }));
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(b.error, undefined, b.error);
+    assert.deepEqual(b.warnings, []);
+    assert.equal(b.turn.phase, "movement");
+  } finally { db.game = saved; }
+});

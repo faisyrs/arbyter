@@ -298,13 +298,16 @@ ends on leaving round 5's last End of turn, and a finished game stays there (`tu
 `get_applicable_scoring` treats `end` as its `end_of_turn` moment.
 
 `get_turn_brief` carries `warnings`: the table's warnings for both sides, one row per unit and kind, as the app's unit
-warnings list them: `{unit, units, side, kind, severity, text, lines, mids}`. `unit` is the attached unit's name
-(bodyguard first, members joined with " + "), `units` its member ids, `kind` is `coherency`, `move` (the checks on a unit
-that has left its start position, with the units' rules applied) or `deployment` (only while deploying: outside the zone,
-overlap, an empty dedicated transport), `severity` is `problem` or `caution`, `lines` one entry per problem and `text`
-those joined with "; ". `mids` maps each member id to the model numbers the warning concerns; a member with an empty list
-(or no key) is a warning about the unit as a whole. When the map or the rules do not load, the move rows are left out and
-the rest stands. The readme adds "Your units with warnings: ..." when the AI's own side has any.
+warnings list them: `{unit, units, side, kind, severity, text, lines, lineMids, lineSeverity, mids}`. `unit` is the
+attached unit's name (bodyguard first, members joined with " + "), `units` its member ids, `kind` is `coherency`, `move`
+(the checks on a unit that has left its start position, with the units' rules applied) or `deployment` (only while
+deploying: outside the zone, overlap, an empty dedicated transport), `lines` one entry per problem and `text` those joined
+with "; ". Each line has its own models and severity, in the lines' order: `lineMids[i]` maps each member id the line
+names to its model numbers, where an empty list is the member as a whole, and `lineSeverity[i]` is `problem` or
+`caution`. `severity` is the row's worst, and `mids` every model number any line names, by member (an empty list: only
+lines about the member as a whole). When the map or the rules do not load, the move rows are left out and the rest
+stands; when the warnings can't be worked out at all, `warnings` is empty and the brief still answers. The readme adds
+"Your units with warnings: ..." when the AI's own side has any.
 
 Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}` (plus `visit
 {from, saved}` during a correction visit, and units' `visitSpent`: the distance already logged for them in the visited phase), `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,

@@ -307,8 +307,12 @@ Deno.serve(async (req) => {
   };
 
   // Every unit's warnings, both sides. The move rows need the map and the units' rules; when either fails to load the
-  // coherency and deployment rows still stand.
+  // coherency and deployment rows still stand. When the warnings can't be worked out at all there are none, and the
+  // brief stands.
   const warningsFor = async (s: any, m: any, ctx: any) => {
+    try { return await tableWarnings(s, m, ctx); } catch (e) { console.warn("warnings", e); return []; }
+  };
+  const tableWarnings = async (s: any, m: any, ctx: any) => {
     const zoneOf = (u: any) => { const role = E.sideRole(s.setup, u.side); return role && m?.features ? E.deploymentZone(m.features, role) : null; };
     const ruleMap = new Map<any, any[]>(), failed = new Set<any>();
     if (m) await Promise.all(s.units.filter((u: any) => u.locationState !== "destroyed" && E.awayFromStart(u)).map(async (u: any) => {

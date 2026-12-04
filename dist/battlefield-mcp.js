@@ -3291,16 +3291,22 @@ function unitWarnings(state2, { ctx = null, rulesOf = () => [], zoneOf = () => n
   const rows = /* @__PURE__ */ new Map();
   const row = (u, kind) => {
     const members = unitMembers(state2, u), key = String(members[0]?.id ?? u.id) + "|" + kind;
-    if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [] });
+    if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [], lineMids: [], lineSeverity: [] });
     return rows.get(key);
   };
   const add = (r, member, mids, line, severity) => {
-    if (mids) {
-      const list = r.mids[member.id] ??= [];
-      for (const mid of mids) if (!list.includes(mid)) list.push(mid);
-      list.sort((a, b) => a - b);
-    }
-    if (!r.lines.includes(line)) r.lines.push(line);
+    let i = r.lines.indexOf(line);
+    if (i < 0) {
+      i = r.lines.push(line) - 1;
+      r.lineMids.push({});
+      r.lineSeverity.push(severity);
+    } else if (severity === "problem") r.lineSeverity[i] = "problem";
+    if (mids)
+      for (const into of [r.mids, r.lineMids[i]]) {
+        const list = into[member.id] ??= [];
+        for (const mid of mids) if (!list.includes(mid)) list.push(mid);
+        list.sort((a, b) => a - b);
+      }
     if (severity === "problem") r.severity = "problem";
   };
   const units = (state2.units || []).filter(isOnTable);
@@ -4715,6 +4721,14 @@ Deno.serve(async (req) => {
     return { warnings: r.warnings, applied: r.applied };
   };
   const warningsFor = async (s, m, ctx) => {
+    try {
+      return await tableWarnings(s, m, ctx);
+    } catch (e) {
+      console.warn("warnings", e);
+      return [];
+    }
+  };
+  const tableWarnings = async (s, m, ctx) => {
     const zoneOf = (u) => {
       const role = sideRole(s.setup, u.side);
       return role && m?.features ? deploymentZone(m.features, role) : null;

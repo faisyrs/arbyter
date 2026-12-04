@@ -132,3 +132,36 @@ test("placement checks pass over far-off units but still catch overlaps, too-clo
   const s2 = game([ride, friend, inf(5, "p2", 33, 10, 1)]);
   assert.match(E.placementError(s2, ride, { x: 31.5, y: 10, angle: 0 }, { action: "disembark", disembark: 3, engage: 2 }), /^Within engagement range \(2″\) of Squad 5/);
 });
+
+test("each line names its own models: a unit-wide line merged with a model's line still names the member as a whole", () => {
+  const a = inf(1, "p1", 10, 10, 2), foe = inf(2, "p2", 14, 10, 1);
+  const s = game([a, foe]);
+  E.resetOrigin(a);
+  a.models[1].x = 1.5;
+  a.x += 9; // over the 6″ allowance, and model #2 runs through the enemy
+  a.routes = [[[10, 10, 0], [19, 10, 0]], [[11.5, 13, 0], [20.5, 10, 0]]];
+  const r = E.unitWarnings(s, opts()).find((x) => x.kind === "move");
+  assert.ok(r, "a move row");
+  assert.equal(r.lineMids.length, r.lines.length);
+  assert.equal(r.lineSeverity.length, r.lines.length);
+  const over = r.lines.findIndex((l) => /allowance/.test(l)), through = r.lines.findIndex((l) => /passes through/.test(l));
+  assert.ok(over >= 0 && through >= 0, JSON.stringify(r.lines));
+  assert.deepEqual(r.lineMids[over], { 1: [] }, "the allowance is about the unit as a whole");
+  assert.ok(r.lineMids[through][1].length > 0, "the pass-through names its models");
+  assert.deepEqual(r.mids[1], r.lineMids[through][1], "the row's mids are every model a line names");
+});
+
+test("a line's severity is its own: a caution in a row with a problem stays a caution", () => {
+  const a = inf(1, "p1", 10, 10, 1);
+  const s = game([a]);
+  E.resetOrigin(a);
+  a.x += 10; // over the allowance (a problem) and ends in light terrain (a caution)
+  const ctx = E.terrainContext([{ feature_id: "l", feature_type: "light", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [[[18, 8], [22, 8], [22, 12], [18, 12], [18, 8]]] } }]);
+  const r = E.unitWarnings(s, opts({ ctx })).find((x) => x.kind === "move");
+  assert.ok(r, "a move row");
+  assert.equal(r.severity, "problem");
+  const ends = r.lines.findIndex((l) => /ends|terrain/i.test(l) && !/allowance/.test(l)), over = r.lines.findIndex((l) => /allowance/.test(l));
+  assert.ok(ends >= 0, JSON.stringify(r.lines));
+  assert.equal(r.lineSeverity[ends], "caution");
+  assert.equal(r.lineSeverity[over], "problem");
+});
