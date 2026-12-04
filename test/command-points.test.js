@@ -268,3 +268,8 @@ test("a Warlord rule that also needs a roll is not automatic; regain reads as a 
 test("commandCpOffers on a state without a turn returns nothing", () => {
   assert.deepEqual(E.commandCpOffers({ units: [], score: {}, setup: { deployed: true } }, "p1", cpLib(), sheetsOf), []);
 });
+
+test("isPhaseAdvance tells an advance from setting the turn marker", () => {
+  for (const c of [{ op: "phase", to: "next" }, { type: "phase" }]) assert.equal(E.isPhaseAdvance(c), true);
+  for (const c of [{ op: "phase", to: "movement" }, { op: "phase", round: 2 }, { op: "phase", visit: true, to: "next" }, { op: "phase", return: true }, { op: "move" }, null]) assert.equal(E.isPhaseAdvance(c), false);
+});

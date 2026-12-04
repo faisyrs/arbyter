@@ -126,6 +126,7 @@
  "isDestroyed",
  "isLeading",
  "isOnTable",
+ "isPhaseAdvance",
  "issueLines",
  "keywordEffect",
  "label",

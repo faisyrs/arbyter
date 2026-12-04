@@ -998,3 +998,29 @@ test("an AI advance into a command phase carries the CP its rules surely grant, 
     assert.deepEqual(db.proposals.at(-1).proposed_state.score.p1.cpRulesApplied || [], []);
   });
 });
+
+test("a batch with an overrun move and an advance is checked with the same allow_overrun, each change applied once", async () => {
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+    const changes = [{ op: "move", unit: "Grunts", x: 25, y: 30 }, { op: "phase", to: "next" }];
+    assert.match((await call("propose_changes", { game_id: "g1", changes })).error, /allowance/);
+    const r = await call("propose_changes", { game_id: "g1", changes, allow_overrun: true });
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(db.proposals.at(-1).proposed_state.turn.phase, "shooting");
+    assert.equal(r.applied.filter((x) => x.op === "cp").length, 0);
+  });
+});
+
+test("the brief still answers when the rules or datasheets don't load: cp keeps the numbers, no offers", async () => {
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "command", started: true };
+    try {
+      db.contentDown = true;
+      const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+      assert.equal(b.error, undefined, b.error);
+      assert.equal(b.cp.p1.cap, 3);
+      assert.deepEqual([b.cp.offers, b.cp.costReminders], [[], []]);
+      assert.equal(b.turn.phase, "command");
+    } finally { db.contentDown = false; }
+  });
+});

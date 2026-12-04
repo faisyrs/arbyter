@@ -6,6 +6,9 @@
 import * as E from "../engine.js";
 import { catalog } from "./datasheets.js";
 
+/** Whether a phase change advances the turn marker ("next", or one that names no phase, round or visit) rather than setting it. */
+export const isPhaseAdvance = (c) => (c?.type ?? c?.op) === "phase" && !c.visit && !c.return && (c.to === "next" || (!c.to && !c.phase && c.round == null));
+
 /** The changes an AI player can propose (propose_changes); the rest of the vocabulary is the app's. */
 export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage", "attack",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set"];
@@ -523,7 +526,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         // to: "next" advances (effects expire, CP is gained); otherwise the turn marker is set (reopen: a finished game resumes).
         if (c.visit) { E.visitPhase(state, { round: c.round, active: c.active, phase: c.to || c.phase }); applied.push({ op: "phase", to: { ...state.turn }, visit: true }); }
         else if (c.return) { const was = !!state.turn?.visit; E.returnFromVisit(state); applied.push({ op: "phase", to: { ...state.turn }, returned: was }); }
-        else if (c.to === "next" || (!c.to && !c.phase && c.round == null)) {
+        else if (isPhaseAdvance(c)) {
           if (!state.turn?.started && !(state.units || []).some(E.isOnTable)) fail("Nothing is on the table yet: deploy (or place) units before the battle starts");
           const r = E.advancePhase(state); applied.push({ op: "phase", to: r.to, prompts: r.prompts, expired: r.expired, gameOver: r.gameOver, ...(r.returned ? { returned: true } : {}) }); }
         else { if (c.reopen && state.turn) delete state.turn.over; E.setPhase(state, { round: c.round, active: c.active, phase: c.to || c.phase }); if (c.started) state.turn.started = true; applied.push({ op: "phase", to: { ...state.turn } }); }

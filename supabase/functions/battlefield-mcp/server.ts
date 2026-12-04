@@ -182,7 +182,7 @@ Deno.serve(async (req) => {
       const touched = refs.map(find).filter(Boolean);
       const side = a.side || (a.attacker != null ? find(a.attacker)?.side : null) || touched[0]?.side || notes.find((n: any) => n.side)?.side || null;
       let cpOffers: any[] = [];
-      if (state && side && ["get_turn_brief", "propose_changes"].includes(name)) cpOffers = (await cpOffersFor(state, side)).filter((o: any) => !o.auto);
+      if (state && side && ["get_turn_brief", "propose_changes"].includes(name)) cpOffers = (await cpOffersFor(state, side).catch(() => [])).filter((o: any) => !o.auto);
       readme = E.buildReadme({ tool: name, state, side, notes, cpOffers, units: [...touched.map((u: any) => u.name), ...refs.filter((r) => typeof r === "string")] });
     } catch { /* guidance is best-effort */ }
     const body = Array.isArray(v) ? { items: v, readme } : v && typeof v === "object" ? { ...v, readme } : { value: v, readme };
@@ -227,29 +227,36 @@ Deno.serve(async (req) => {
     const detachment = E.playerSetup(state, u.side).detachment || null;
     return E.rulesForUnit({ rules: await contentDoc("rules"), strats: [], abilities: (await contentDoc("abilities")).units || {} }, sheets, { detachment, faction });
   };
-  /** A side's rules library and sheet lookup for the CP rules: the datasheets of its units are read first, since the lookup is synchronous. */
-  const cpLibFor = async (state: any, side: string) => {
-    const units = state.units.filter((u: any) => u.side === side && u.locationState !== "destroyed");
-    const sheets = new Map(await Promise.all(units.map(async (u: any) => [u.id, [await datasheetFor(u)].filter(Boolean)] as [any, any[]])));
-    return { lib: { rules: await contentDoc("rules"), abilities: (await contentDoc("abilities")).units || {} }, sheetsOf: (u: any) => sheets.get(u.id) || [] };
+  /** A side's rules library and sheet lookup for the CP rules (read once per request): the datasheets of its units are read first, since the lookup is synchronous. */
+  const cpLibs = new Map<string, Promise<any>>();
+  const cpLibFor = (state: any, side: string) => {
+    if (!cpLibs.has(side)) cpLibs.set(side, (async () => {
+      const units = state.units.filter((u: any) => u.side === side && u.locationState !== "destroyed");
+      const sheets = new Map(await Promise.all(units.map(async (u: any) => [u.id, [await datasheetFor(u)].filter(Boolean)] as [any, any[]])));
+      return { lib: { rules: await contentDoc("rules"), abilities: (await contentDoc("abilities")).units || {} }, sheetsOf: (u: any) => sheets.get(u.id) || [] };
+    })());
+    return cpLibs.get(side)!;
   };
   const cpOffersFor = async (state: any, side: string) => {
     if (state?.turn?.phase !== "command") return [];
     const { lib, sheetsOf } = await cpLibFor(state, side);
     return E.commandCpOffers(state, side, lib, sheetsOf);
   };
-  /** The cp changes an advance into a command phase carries: what both armies' rules surely grant (the app adds the same). */
-  const withCommandCp = async (state: any, changes: any[]) => {
+  /** The cp changes an advance into a command phase carries: what both armies' rules surely grant (the app adds the same).
+      A scratch copy follows the batch, each change applied once, to see which advances enter a command phase. */
+  const withCommandCp = async (state: any, changes: any[], opts: any) => {
     const out = [...changes];
+    if (!out.some((c) => E.isPhaseAdvance(c))) return out;
+    const probe = structuredClone(state);
+    let done = 0;
     for (let i = 0; i < out.length; i++) {
-      const c = out[i];
-      if ((c?.type ?? c?.op) !== "phase" || c.visit || c.return || !(c.to === "next" || (!c.to && !c.phase && c.round == null))) continue;
-      const probe = structuredClone(state);
-      await applyChanges(probe, out.slice(0, i + 1));
+      if (!E.isPhaseAdvance(out[i])) continue;
+      await applyChanges(probe, out.slice(done, i + 1), opts);
+      done = i + 1;
+      if (probe.turn?.phase !== "command") continue;
       const extra: any[] = [];
       for (const side of E.SIDES) for (const o of await cpOffersFor(probe, side)) if (o.auto) extra.push({ op: "cp", side, delta: o.cp, reason: o.rule.name, source: "rule", rule: o.rule.name, key: o.key });
-      out.splice(i + 1, 0, ...extra);
-      i += extra.length;
+      if (extra.length) { await applyChanges(probe, extra, opts); out.splice(i + 1, 0, ...extra); i += extra.length; done = i + 1; }
     }
     return out;
   };
@@ -316,13 +323,16 @@ Deno.serve(async (req) => {
       deployment: (() => { const d = E.deploymentStatus(s); if (!d.active) return undefined; const nm = (id: any) => s.units.find((u: any) => u.id === id)?.name; return { attacker: d.attacker, defender: d.defender, next: d.next, yourTurnToPlace: d.next === me, done: d.done, placements: d.placed, remaining: Object.fromEntries(E.SIDES.map((x) => [x, d.remaining[x].map(nm)])), inReserves: Object.fromEntries(E.SIDES.map((x) => [x, d.reserves[x].map(nm)])) }; })(),
       score: Object.fromEntries(E.SIDES.map((x) => [x, { vp: E.vpTotal(s.score[x]), primary: s.score[x].primary, secondary: s.score[x].secondary, cp: s.score[x].cp, secondaries: s.score[x].secondaries }])),
       cp: await (async () => {
-        const { lib, sheetsOf } = await cpLibFor(s, me);
-        const offers = await cpOffersFor(s, me);
-        return {
-          ...Object.fromEntries(E.SIDES.map((x) => { const c = E.cpStatus(s, x); return [x, { cp: c.cp, gained: c.gained, cap: c.cap }]; })),
-          offers: offers.map((o: any) => ({ rule: o.rule.name, source: o.rule.source, cp: o.cp, key: o.key, auto: o.auto, reason: o.reason, ...(o.when ? { when: o.when } : {}) })),
-          costReminders: E.sideCpRules(s, me, lib, sheetsOf).map((r: any) => ({ r, c: E.cpCostRule(r) })).filter((x: any) => x.c).map((x: any) => ({ rule: x.r.name, source: x.r.source, text: x.c.text })),
-        };
+        const numbers = Object.fromEntries(E.SIDES.map((x) => { const c = E.cpStatus(s, x); return [x, { cp: c.cp, gained: c.gained, cap: c.cap }]; }));
+        try {
+          const { lib, sheetsOf } = await cpLibFor(s, me);
+          const offers = await cpOffersFor(s, me);
+          return {
+            ...numbers,
+            offers: offers.map((o: any) => ({ rule: o.rule.name, source: o.rule.source, cp: o.cp, key: o.key, auto: o.auto, reason: o.reason, ...(o.when ? { when: o.when } : {}) })),
+            costReminders: E.sideCpRules(s, me, lib, sheetsOf).map((r: any) => ({ r, c: E.cpCostRule(r) })).filter((x: any) => x.c).map((x: any) => ({ rule: x.r.name, source: x.r.source, text: x.c.text })),
+          };
+        } catch { return { ...numbers, offers: [], costReminders: [] }; } // rules or datasheets didn't load: the numbers still stand
       })(),
       prompts: E.phasePrompts(s),
       yours: army(me), enemy: army(E.otherSide(me)),
@@ -337,7 +347,8 @@ Deno.serve(async (req) => {
   try {
     // Names and keyword effects come from the rules content. Tools that touch no rule don't read it, so they still work
     // when it can't be read; every other tool reads it first and reports a failed read.
-    if (!RULES_FREE.has(name)) E.setVocabulary((await contentDoc("rules")).vocabulary);
+    if (name === "get_turn_brief") { try { E.setVocabulary((await contentDoc("rules")).vocabulary); } catch { /* the brief answers without rules; its cp then carries only the numbers */ } }
+    else if (!RULES_FREE.has(name)) E.setVocabulary((await contentDoc("rules")).vocabulary);
     if (a.side != null && !E.SIDES.includes(a.side)) throw Error("side must be " + E.SIDES.join(" or ") + ", not " + a.side);
     for (const c of Array.isArray(a.changes) ? a.changes : []) if (c && c.side != null && !E.SIDES.includes(c.side)) throw Error("side must be " + E.SIDES.join(" or ") + ", not " + c.side);
     switch (name) {
@@ -387,7 +398,7 @@ Deno.serve(async (req) => {
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
         // An advance into a command phase also carries the CP the army rules surely grant, as the app would add it.
-        const r = await applyChanges(next, await withCommandCp(game.state, a.changes), { allow_overrun: !!a.allow_overrun });
+        const r = await applyChanges(next, await withCommandCp(game.state, a.changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
         const note = (a.note ? a.note + " · " : "") + r.applied.map((x: any) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + (r.warnings.length ? " · ⚠ " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));

@@ -16,7 +16,7 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    `cp` gives each side's `{cp, gained, cap}` (CP gained this round against the per-round cap), `offers` (in a command phase, the
    extra CP your army's rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain and the app adds them) and
    `costReminders` (rules that change stratagem costs; nothing is enforced). In a command phase the `readme` names the offers that
-   are not automatic.
+   are not automatic. If the rules or datasheets fail to load, the brief still answers: `cp` keeps the numbers and has no offers or cost reminders.
 2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
    `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).
 3. Stage everything for the phase in one `propose_changes` call (move, advance, charge, pile_in, consolidate, location, deploy, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
