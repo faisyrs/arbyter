@@ -3185,8 +3185,8 @@ function recordMoves(state2) {
     const ms = models.map((m) => modelCenter(u, m)), o = u.origin.models, aligned = o?.length === ms.length;
     const start = models.map((m, k) => had.get(m.mid)?.[0] ?? (aligned ? [o[k].x, o[k].y] : null));
     const straight = round2(ms.length && start.every(Boolean) ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
-    const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
-    const distance = routed ? round2(cost) : straight;
+    const cost = routeDistance(u, straight), routed = cost != null;
+    const distance = routed ? cost : straight;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     const moveKind = moveType(state2, u);
     if (e && still) {
@@ -3206,6 +3206,15 @@ function recordMoves(state2) {
       if (nudged) e.nudged = true;
     } else log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, from, to, distance, paths });
   }
+}
+function routeDistance(u, straight) {
+  const cost = currentMoveCost(u);
+  return cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === (u.models || []).length ? round2(cost) : null;
+}
+function fromOrigin(u) {
+  const o = u.origin?.models, ms = (u.models || []).map((m) => modelCenter(u, m));
+  if (o?.length === ms.length && ms.length) return round2(Math.max(...ms.map((p, k) => Math.hypot(p.x - o[k].x, p.y - o[k].y))));
+  return u.origin ? round2(Math.hypot(u.x - u.origin.x, u.y - u.origin.y)) : 0;
 }
 var heading = (unit, own) => (((Number(unit) || 0) + (Number(own) || 0)) % 360 + 360) % 360;
 var samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05;
@@ -3454,7 +3463,7 @@ function describeChanges(prev, next) {
     }
     if (o.locationState !== u.locationState) out.push({ type: "location", unit: u.name, id: u.id, from: o.locationState, to: u.locationState });
     else if (u.locationState === "deployed" && (Math.abs(o.x - u.x) > 0.01 || Math.abs(o.y - u.y) > 0.01 || (o.angle || 0) !== (u.angle || 0)))
-      out.push({ type: "moved", unit: u.name, id: u.id, from: [round2(o.x), round2(o.y)], to: [round2(u.x), round2(u.y)], distance: round2(Math.hypot(o.x - u.x, o.y - u.y)) });
+      out.push({ type: "moved", unit: u.name, id: u.id, from: [round2(o.x), round2(o.y)], to: [round2(u.x), round2(u.y)], distance: routeDistance(u, fromOrigin(u)) ?? round2(Math.hypot(o.x - u.x, o.y - u.y)) });
     const om = o.models?.length || 0, nm = u.models?.length || 0;
     if (om !== nm) out.push({ type: "models", unit: u.name, id: u.id, from: om, to: nm });
     const ow = (o.models || []).reduce((s, m) => s + (m.wounds || 0), 0), nw = (u.models || []).reduce((s, m) => s + (m.wounds || 0), 0);

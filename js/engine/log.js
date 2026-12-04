@@ -36,9 +36,8 @@ export function recordMoves(state) {
     const ms = models.map((m) => modelCenter(u, m)), o = u.origin.models, aligned = o?.length === ms.length;
     const start = models.map((m, k) => had.get(m.mid)?.[0] ?? (aligned ? [o[k].x, o[k].y] : null));
     const straight = round2(ms.length && start.every(Boolean) ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
-    // The route's cost counts only while it is still about where the models are, and the unit is not back where it started.
-    const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
-    const distance = routed ? round2(cost) : straight;
+    const cost = routeDistance(u, straight), routed = cost != null;
+    const distance = routed ? cost : straight;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     // `moveKind` is the move's type (move, advance, fall_back...); the entry's own `kind` is "move".
     const moveKind = moveType(state, u);
@@ -55,6 +54,19 @@ export function recordMoves(state) {
     if (e) { Object.assign(e, { name: u.name, to, distance, moveKind, paths }); if (routed) e.routed = true; else delete e.routed; if (nudged) e.nudged = true; }
     else log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), from, to, distance, paths });
   }
+}
+
+/** The distance a routed move has come: its route's cost, which counts only while the route is still about where the
+    models are and the unit is not back where it started (straight: how far it is from there). null without one. */
+function routeDistance(u, straight) {
+  const cost = currentMoveCost(u);
+  return cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === (u.models || []).length ? round2(cost) : null;
+}
+/** How far a unit is from where its move started: its farthest model from that model's start, else its centre. */
+function fromOrigin(u) {
+  const o = u.origin?.models, ms = (u.models || []).map((m) => modelCenter(u, m));
+  if (o?.length === ms.length && ms.length) return round2(Math.max(...ms.map((p, k) => Math.hypot(p.x - o[k].x, p.y - o[k].y))));
+  return u.origin ? round2(Math.hypot(u.x - u.origin.x, u.y - u.origin.y)) : 0;
 }
 
 /** A model's heading on the board, 0 to 360: its unit's plus its own facing within the unit. */
@@ -374,7 +386,8 @@ export function describeChanges(prev, next) {
     if (!o) { out.push({ type: "added", unit: u.name }); continue; }
     if (o.locationState !== u.locationState) out.push({ type: "location", unit: u.name, id: u.id, from: o.locationState, to: u.locationState });
     else if (u.locationState === "deployed" && (Math.abs(o.x - u.x) > 0.01 || Math.abs(o.y - u.y) > 0.01 || (o.angle || 0) !== (u.angle || 0)))
-      out.push({ type: "moved", unit: u.name, id: u.id, from: [round2(o.x), round2(o.y)], to: [round2(u.x), round2(u.y)], distance: round2(Math.hypot(o.x - u.x, o.y - u.y)) });
+      // A routed move's distance is its route's cost this phase, as its log entry gives it.
+      out.push({ type: "moved", unit: u.name, id: u.id, from: [round2(o.x), round2(o.y)], to: [round2(u.x), round2(u.y)], distance: routeDistance(u, fromOrigin(u)) ?? round2(Math.hypot(o.x - u.x, o.y - u.y)) });
     const om = o.models?.length || 0, nm = u.models?.length || 0;
     if (om !== nm) out.push({ type: "models", unit: u.name, id: u.id, from: om, to: nm });
     const ow = (o.models || []).reduce((s, m) => s + (m.wounds || 0), 0), nw = (u.models || []).reduce((s, m) => s + (m.wounds || 0), 0);

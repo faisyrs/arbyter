@@ -282,7 +282,8 @@ lacks, once: from just after the newest state it holds below that revision (else
 `changes` from the events the save recorded with its change (`E.recordChange` stores `E.describeChanges` in the
 change's `e`), so they read the same as a comparison of the states before and after. A game's first save, which
 holds both, is compared that way; any other keyframe reports only its phase change, as does a change row without a list of events. `changes` lists units removed
-(`removed`, named from the state before) as well as added. Nothing is deleted: undo saves
+(`removed`, named from the state before) as well as added. A `moved` change's `distance` is the route's cost when the unit
+moved along a route this phase (the distance its log entry gives), else the straight distance. Nothing is deleted: undo saves
 an earlier state again as a revision with action `undo`, and redo re-applies an undone one with action `redo`.
 `E.savedHistory` works out which revisions are still in effect. `get_events_since` reports undo and redo revisions
 with their action and changes like any other revision, plus a `note` saying a change was taken back or re-applied, and

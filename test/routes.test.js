@@ -144,6 +144,18 @@ test("recordMoves logs the route's cost as the distance", () => {
   E.recordMoves(s);
   assert.equal(s.log.findLast((e) => e.kind === "move").distance, E.round2(2 * Math.hypot(5, 3)));
 });
+test("a routed move's moved event gives the route's cost, the distance its log entry gives", () => {
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
+  const s = game([me, foe]); s.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(me); const prev = structuredClone(s);
+  me.x = 15; E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
+  E.recordMoves(s);
+  const moved = E.describeChanges(prev, s).find((c) => c.type === "moved"), logged = s.log.findLast((e) => e.kind === "move").distance;
+  assert.equal(moved.distance, logged);
+  assert.equal(moved.distance, E.round2(2 * Math.hypot(5, 3)), "the route round the enemy, not the straight 10");
+  me.routes = null; // no route: the straight distance
+  assert.equal(E.describeChanges(prev, s).find((c) => c.type === "moved").distance, 10);
+});
 test("tidying 20 models of 200 raw points each takes under 250 ms", () => {
   const me = inf(1, "p1", 5, 10, 20, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   me.models = Array.from({ length: 20 }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 }));
