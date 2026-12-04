@@ -262,6 +262,7 @@ export function stepCaption(prior, next) {
     : c.type === "effects" ? c.unit + ": " + (c.effects.join(", ") || "no effects")
     : c.type === "score" ? sideName(next, c.side) + " " + c.kind + " " + c.from + " → " + c.to
     : c.type === "added" ? c.unit + " added"
+    : c.type === "removed" ? c.unit + " removed"
     : c.type === "secondaries" ? secondariesText(c, state)
     : c.text || c.type);
 }
@@ -381,6 +382,8 @@ export function describeChanges(prev, next) {
     const oe = (o.effects || []).map((e) => e.label).sort().join("|"), ne = (u.effects || []).map((e) => e.label).sort().join("|");
     if (oe !== ne) out.push({ type: "effects", unit: u.name, id: u.id, effects: (u.effects || []).map((e) => e.label) });
   }
+  const kept = new Set((next.units || []).map((u) => String(u.id)));
+  for (const u of prev.units || []) if (!kept.has(String(u.id))) out.push({ type: "removed", unit: u.name, id: u.id });
   return out;
 }
 
@@ -427,6 +430,7 @@ export function offTableChanges(prev, next) {
     else if (c.type === "models") out.push(c.unit + ": models " + c.from + " → " + c.to);
     else if (c.type === "wounds") out.push(c.unit + ": wounds " + c.from + " → " + c.to);
     else if (c.type === "phase" || c.type === "added") out.push(c.text || c.unit + " added");
+    else if (c.type === "removed") out.push(c.unit + " removed");
   }
   return out;
 }

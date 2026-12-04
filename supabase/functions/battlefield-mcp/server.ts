@@ -321,7 +321,7 @@ Deno.serve(async (req) => {
             let entries: any[], changes: any[], names: any;
             if (r.prior_state && r.next_state) { entries = E.revisionEntries(r.prior_state, r.next_state); changes = E.describeChanges(r.prior_state, r.next_state); names = r.next_state; }
             else if (r.next_state) { entries = (r.next_state.log || []).filter((e: any) => !(Number(e.seq) <= seq)); changes = phaseOnly(r); names = r.next_state; }
-            else { entries = E.changeEntries(r.change, seq); changes = r.change?.e ?? phaseOnly(r); names = now; }
+            else { entries = E.changeEntries(r.change, seq); changes = Array.isArray(r.change?.e) ? r.change.e : phaseOnly(r); names = now; }
             seq = Number(r.log_seq ?? r.klog) || seq;
             turn = r.turn ?? r.next_state?.turn ?? turn;
             return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e: any) => E.entryText(e, names)), changes: changes.slice(0, 40) };

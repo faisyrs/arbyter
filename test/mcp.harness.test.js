@@ -753,6 +753,7 @@ test("get_events_since reports the same events for a game saved as changes as fo
     (s) => { s.score.p1.primary = 5; s.score.p2.secondaries = [{ name: "Centre Ground", mode: "fixed" }]; }, // score, secondaries
     (s) => { s.units[2].locationState = "reserves"; E.addEffect(s, s.units[0], { label: "Pinned" }); },     // location, effect
     (s) => { s.turn = { ...s.turn, round: 2, active: "p2", phase: "command" }; dice(6)(s); },              // a new turn
+    (s) => { s.units = s.units.filter((u) => u.name !== "Bosses"); },                                       // a unit removed
   ];
   try {
     await savedGame(steps, start);
@@ -764,8 +765,9 @@ test("get_events_since reports the same events for a game saved as changes as fo
     db.events = states.map((st, i) => ({ revision: i + 1, action: "save", created_at: db.events[i].created_at, prior_state: i ? states[i - 1] : start, next_state: st }));
     const whole = await call("get_events_since", { game_id: "g1", since_revision: 0, wait_seconds: 0 });
     assert.deepEqual(asChanges.events.map((e) => [e.log, e.changes]), whole.events.map((e) => [e.log, e.changes]));
-    assert.deepEqual(whole.events.map((e) => e.changes.map((c) => c.type)), [["moved"], ["models"], ["wounds"], ["score", "secondaries"], ["effects", "location"], ["phase"]]);
+    assert.deepEqual(whole.events.map((e) => e.changes.map((c) => c.type)), [["moved"], ["models"], ["wounds"], ["score", "secondaries"], ["effects", "location"], ["phase"], ["removed"]]);
     assert.match(asChanges.events[5].changes[0].text, /Round 2/);
+    assert.equal(whole.events[6].changes[0].unit, "Bosses");
   } finally { db.game = saved; db.events = events; }
 });
 
@@ -783,4 +785,16 @@ test("an approval in chat saves what the proposal changes, not a whole copy", as
     const e = await call("get_events_since", { game_id: "g1", since_revision: 1, wait_seconds: 0 });
     assert.ok(e.events[0].changes.some((c) => c.type === "moved" && c.unit === "Grunts"), JSON.stringify(e.events[0]));
   } finally { db.game = saved; db.events = events; db.proposals.length = 0; }
+});
+
+test("a change row with no events, or malformed ones, reports only its phase change", async () => {
+  const saved = structuredClone(db.game), events = db.events;
+  try {
+    await savedGame([(s) => { s.units[0].x = 11; }, (s) => { s.units[0].x = 12; }, (s) => { s.units[0].x = 13; s.turn = { ...s.turn, phase: "shooting" }; }, (s) => { s.units[0].x = 14; }]);
+    delete db.events[1].change.e; db.events[2].change.e = "not a list"; db.events[3].change.e = { type: "moved" };
+    const e = await call("get_events_since", { game_id: "g1", since_revision: 1, wait_seconds: 0 });
+    assert.equal(e.error, undefined, e.error);
+    assert.deepEqual(e.events.map((x) => x.changes.map((c) => c.type)), [[], ["phase"], []]);
+    assert.match(e.events[1].changes[0].text, /Shooting/);
+  } finally { db.game = saved; db.events = events; }
 });

@@ -3361,6 +3361,8 @@ function describeChanges(prev, next) {
     const oe = (o.effects || []).map((e) => e.label).sort().join("|"), ne = (u.effects || []).map((e) => e.label).sort().join("|");
     if (oe !== ne) out.push({ type: "effects", unit: u.name, id: u.id, effects: (u.effects || []).map((e) => e.label) });
   }
+  const kept = new Set((next.units || []).map((u) => String(u.id)));
+  for (const u of prev.units || []) if (!kept.has(String(u.id))) out.push({ type: "removed", unit: u.name, id: u.id });
   return out;
 }
 
@@ -4187,7 +4189,7 @@ Deno.serve(async (req) => {
               names = r.next_state;
             } else {
               entries = changeEntries(r.change, seq);
-              changes = r.change?.e ?? phaseOnly(r);
+              changes = Array.isArray(r.change?.e) ? r.change.e : phaseOnly(r);
               names = now;
             }
             seq = Number(r.log_seq ?? r.klog) || seq;

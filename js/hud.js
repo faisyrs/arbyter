@@ -255,23 +255,9 @@ let saving = false;
    saves store what they changed (js/engine/history.js). The app holds the open game's history in memory
    (E.historyCache): each save sends its change from the state saved at the revision it builds on, and undo, redo and
    rollback rebuild states from memory. Reaching back before the game was opened fetches the rows once. */
-const firstSavedState = async (gid) => {
-  const [first] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1");
-  return first ? first.prior_state : (await cloudRequest("/rest/v1/tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
-};
-// Rows from revision from to to, a page at a time (PostgREST returns at most 1000 rows per request).
-const historyRows = async (gid, from, to, select = "revision,keyframe,change,next_state") => {
-  const rows = [];
-  for (let k = from; k <= to; k += 1000) rows.push(...await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + k + ",revision.lte." + Math.min(to, k + 999) + ")&select=" + select + "&order=revision.asc"));
-  return rows;
-};
-const savedStates = E.historyCache({ load: async (rev, upTo) => {
-  const gid = encodeURIComponent(cloudGameId);
-  if (rev <= 0) return [{ revision: 0, next_state: await firstSavedState(gid) }];
-  const [key] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1");
-  if (!key) throw Error("No saved state at or before revision " + rev);
-  return historyRows(gid, Number(key.revision), Math.max(rev, upTo));
-} });
+const reader = E.historyReader((path) => cloudRequest("/rest/v1/" + path));
+const firstSavedState = reader.start, historyRows = reader.rows;
+const savedStates = E.historyCache({ load: (rev, upTo, from) => reader.load(encodeURIComponent(cloudGameId), rev, upTo, from) });
 const savedHist = () => { if (savedStates.game !== cloudGameId) savedStates.reset(cloudGameId); return savedStates; };
 /** Remember the state saved at revision rev of game gid. action and change: the save made here that produced it and
     the change it sent. Call it before the state is loaded onto the table, which changes it. */
@@ -355,7 +341,7 @@ function syncRedo() {
 const changeText = (c) => c.text || ({
   moved: () => c.unit + " moved " + c.distance + "″", models: () => c.unit + " models " + c.from + "→" + c.to,
   wounds: () => c.unit + " wounds " + c.from + "→" + c.to, location: () => c.unit + " " + c.from + "→" + c.to,
-  score: () => SIDE_SHORT[c.side] + " " + c.kind + " " + c.from + "→" + c.to, effects: () => c.unit + " effects changed", added: () => c.unit + " added",
+  score: () => SIDE_SHORT[c.side] + " " + c.kind + " " + c.from + "→" + c.to, effects: () => c.unit + " effects changed", added: () => c.unit + " added", removed: () => c.unit + " removed",
 }[c.type]?.() ?? c.type);
 async function savedStep(kind) {
   if (!online()) return toast(kind === "undo" ? "Nothing to undo." : "Nothing to redo.");

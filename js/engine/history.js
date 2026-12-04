@@ -144,6 +144,32 @@ export function historyPoint(r) {
   return { revision: Number(r.revision), action: r.action, turn: pick(r.turn, r.kturn), logSeq: pick(r.log_seq, r.klogSeq), setup: pick(r.setup, r.ksetup) };
 }
 
+/* Reading a game's history through PostgREST. request(path) returns the parsed rows for a path under /rest/v1/ (the
+   app's cloudRequest, the server's api). gid is the URL-encoded game id. */
+export function historyReader(request) {
+  /** Rows from revision from to to, a page at a time (PostgREST returns at most 1000 rows per request). */
+  const rows = async (gid, from, to, select = "revision,keyframe,change,next_state") => {
+    const out = [];
+    for (let k = from; k <= to; k += 1000) out.push(...await request("tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + k + ",revision.lte." + Math.min(to, k + 999) + ")&select=" + select + "&order=revision.asc"));
+    return out;
+  };
+  /** The state before the first save (revision 0): kept with the first save, else the game's state. */
+  const start = async (gid) => {
+    const [first] = await request("tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1");
+    return first ? first.prior_state : (await request("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
+  };
+  /** historyCache's load: rows from `from` when given, else from the nearest keyframe at or before rev, up to upTo. */
+  const load = async (gid, rev, upTo, from) => {
+    if (rev <= 0) return [{ revision: 0, next_state: await start(gid) }];
+    const to = Math.max(rev, upTo ?? rev);
+    if (from != null) return rows(gid, from, to);
+    const [key] = await request("tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1");
+    if (!key) throw Error("No saved state at or before revision " + rev);
+    return rows(gid, Number(key.revision), to);
+  };
+  return { rows, start, load };
+}
+
 /* The app's memory of one game's saved history: each known revision as a whole state (a keyframe) or as its change,
    the last few states it rebuilt, and the list of revisions and their actions while it is known to be complete.
    A state is rebuilt from memory when its revision and every one back to a keyframe are known; otherwise

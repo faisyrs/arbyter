@@ -198,3 +198,32 @@ test("saves made through actions store units and log entries one by one, never w
     saved = JSON.parse(JSON.stringify(next));
   }
 });
+
+test("the history reader fetches from `from` when memory can rebuild the revision before it, else from the keyframe", async () => {
+  const paths = [];
+  const r = E.historyReader(async (p) => { paths.push(p); return p.includes("keyframe=is.true") ? [{ revision: 3 }] : p.includes("prior_state") ? [{ prior_state: { units: [] } }] : []; });
+  await r.load("g", 8, 10, 5);
+  assert.deepEqual(paths, ["tabletop_events?game_id=eq.g&and=(revision.gte.5,revision.lte.10)&select=revision,keyframe,change,next_state&order=revision.asc"], "no keyframe query");
+  paths.length = 0;
+  await r.load("g", 8, 8);
+  assert.match(paths[0], /revision=lte\.8&keyframe=is\.true/);
+  assert.match(paths[1], /and=\(revision\.gte\.3,revision\.lte\.8\)/);
+  paths.length = 0;
+  assert.deepEqual(await r.load("g", 0, 4), [{ revision: 0, next_state: { units: [] } }]);
+  // Long ranges are read a page (1000 rows) at a time.
+  paths.length = 0;
+  await r.rows("g", 1, 2500);
+  assert.deepEqual(paths.map((p) => p.match(/gte\.(\d+),revision\.lte\.(\d+)/).slice(1).join("-")), ["1-1000", "1001-2000", "2001-2500"]);
+});
+
+test("the app's history memory loads through the reader, passing on where to start", async () => {
+  const { appSource } = await import("./app-source.js");
+  assert.match(appSource(), /E\.historyCache\(\{ load: \(rev, upTo, from\) => reader\.load\(encodeURIComponent\(cloudGameId\), rev, upTo, from\) \}\)/);
+});
+
+test("describeChanges reports a unit removed, named from the state before", () => {
+  const a = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30)]), b = structuredClone(a);
+  b.units = b.units.filter((u) => u.id !== 2);
+  assert.deepEqual(E.describeChanges(a, b), [{ type: "removed", unit: "U2", id: 2 }]);
+  assert.deepEqual(E.stepCaption(a, b), ["U2 removed"]);
+});

@@ -108,6 +108,7 @@
  "healModel",
  "historyCache",
  "historyPoint",
+ "historyReader",
  "hitOutcome",
  "hitStep",
  "ignoreWoundsOn",
