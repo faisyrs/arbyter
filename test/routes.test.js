@@ -438,6 +438,16 @@ test("a nudge in a correction visit does not double the path of the move it retu
     assert.ok(fix && fix.seq > open.seq && fix.round === 1 && fix.phase === "command", "the nudge is its own correction entry");
   }
 });
+test("a nudge to a unit that had not moved in the phase returned to stays its own correction", () => {
+  let s = visitGame(); s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;
+  s.units[0].x += 0.5;
+  s = E.apply(s, { type: "phase", return: true }).state;
+  s.units[0].x += 4; E.recordMoves(s); s.units[0].x += 1; E.recordMoves(s);
+  const fix = s.log.find((e) => e.kind === "move" && e.correction), moved = s.log.findLast((e) => e.kind === "move" && !e.correction);
+  assert.ok(fix, "the correction entry stands");
+  assert.equal(moved.nudged, undefined, "the move made after the visit does not take it in");
+  assert.deepEqual(moved.paths[0].pts.map((p) => p[0]), [10.5, 15.5]);
+});
 test("a revived model joins the unit's routes standing still", () => {
   const { s, me } = routedUnit();
   E.removeModels(s, me, [2]);

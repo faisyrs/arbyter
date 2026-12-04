@@ -129,8 +129,11 @@ export function returnFromVisit(state) {
     if (now.length === sv.at.length && o.models?.length === now.length) {
       o.models = o.models.map((p, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return dx || dy ? { ...p, x: p.x + dx, y: p.y + dy } : p; });
       if (u.x !== sv.x || u.y !== sv.y) { o.x += u.x - sv.x; o.y += u.y - sv.y; }
-      // Marks the move's log entry as taking in the correction (see recordMoves); a later origin reset clears it.
-      if (now.some((p, k) => p[0] !== sv.at[k][0] || p[1] !== sv.at[k][1])) o.nudged = true;
+      // A nudge to a unit whose move in this phase is still open: that entry takes in the correction (see recordMoves).
+      // A later origin reset clears the mark.
+      const open = (state.log || []).some((e) => e.kind === "move" && !e.correction && String(e.unit) === String(u.id) && e.mode === (sv.moveMode || "move")
+        && e.round === t.round && e.side === t.active && e.phase === t.phase);
+      if (open && now.some((p, k) => p[0] !== sv.at[k][0] || p[1] !== sv.at[k][1])) o.nudged = true;
     }
     u.origin = o;
     for (const k of ROUTE_KEYS) delete u[k];

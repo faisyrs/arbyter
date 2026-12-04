@@ -52,7 +52,7 @@ export function recordMoves(state) {
     const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k], nudged)]));
     const paths = [...new Set([...had.keys(), ...mine.keys()])].sort((a, b) => a - b).map((mid) => ({ mid, pts: mine.get(mid) ?? had.get(mid) }));
     if (e) { Object.assign(e, { name: u.name, to, distance, moveKind, paths }); if (routed) e.routed = true; else delete e.routed; if (nudged) e.nudged = true; }
-    else log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), ...(nudged ? { nudged: true } : {}), from, to, distance, paths });
+    else log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), from, to, distance, paths });
   }
 }
 

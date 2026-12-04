@@ -3007,7 +3007,7 @@ function recordMoves(state2) {
       if (routed) e.routed = true;
       else delete e.routed;
       if (nudged) e.nudged = true;
-    } else log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, ...nudged ? { nudged: true } : {}, from, to, distance, paths });
+    } else log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, from, to, distance, paths });
   }
 }
 var heading = (unit, own) => (((Number(unit) || 0) + (Number(own) || 0)) % 360 + 360) % 360;
@@ -3620,7 +3620,8 @@ function returnFromVisit(state2) {
         o.x += u.x - sv.x;
         o.y += u.y - sv.y;
       }
-      if (now.some((p, k) => p[0] !== sv.at[k][0] || p[1] !== sv.at[k][1])) o.nudged = true;
+      const open = (state2.log || []).some((e) => e.kind === "move" && !e.correction && String(e.unit) === String(u.id) && e.mode === (sv.moveMode || "move") && e.round === t.round && e.side === t.active && e.phase === t.phase);
+      if (open && now.some((p, k) => p[0] !== sv.at[k][0] || p[1] !== sv.at[k][1])) o.nudged = true;
     }
     u.origin = o;
     for (const k of ROUTE_KEYS) delete u[k];
