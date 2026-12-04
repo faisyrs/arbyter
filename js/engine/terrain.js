@@ -2,6 +2,7 @@
 // Terrain pieces and area shapes are defined once (the catalogue) and placed on a map (placements). Placing builds the
 // same feature rows a traced map carries, so sight, cover, movement and drawing read one list either way.
 
+import { rings } from "./geometry.js";
 /** Placements fitted worse than this (mean inches between outlines) are not used: the traced outline stays. */
 export const MAX_FIT_ERROR = 0.5;
 
@@ -61,6 +62,26 @@ export function placeTerrain(catalogue, placements, traced) {
     row.geometry = { ...(row.geometry || {}), physical_component: false,
       ...(polys.length === 1 ? { type: "Polygon", coordinates: polys[0] } : { type: "MultiPolygon", coordinates: polys }) };
     if (i >= 0) out[i] = row; else out.push(row);
+  }
+  return out;
+}
+
+/** A short name for every terrain area and piece on the table, from its map id (logical-13 → A13, layer-10 → F10;
+    any other id as it is), so players and the AI can name one unambiguously. Areas are the merged areas players see,
+    labelled at their top-left corner; pieces at their centre. Returns [{ id, label, kind: "area"|"piece", x, y }]. */
+export function terrainLabels(features) {
+  const out = [];
+  for (const f of features || []) {
+    const area = f.feature_type === "terrain_area" && !f.geometry?.physical_component;
+    const piece = f.feature_type === "dense" || f.feature_type === "light";
+    if (!area && !piece) continue;
+    const pts = rings(f.geometry).flat();
+    if (!pts.length) continue;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const id = String(f.feature_id), m = /^(logical|layer)-(\d+)$/.exec(id);
+    const label = m ? (m[1] === "logical" ? "A" : "F") + m[2] : id;
+    out.push(area ? { id, label, kind: "area", x: x0, y: y0 } : { id, label, kind: "piece", x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
   }
   return out;
 }

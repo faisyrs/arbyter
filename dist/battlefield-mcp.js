@@ -4009,6 +4009,22 @@ function placeTerrain(catalogue, placements, traced) {
   }
   return out;
 }
+function terrainLabels(features) {
+  const out = [];
+  for (const f of features || []) {
+    const area = f.feature_type === "terrain_area" && !f.geometry?.physical_component;
+    const piece = f.feature_type === "dense" || f.feature_type === "light";
+    if (!area && !piece) continue;
+    const pts = rings(f.geometry).flat();
+    if (!pts.length) continue;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const id = String(f.feature_id), m = /^(logical|layer)-(\d+)$/.exec(id);
+    const label2 = m ? (m[1] === "logical" ? "A" : "F") + m[2] : id;
+    out.push(area ? { id, label: label2, kind: "area", x: x0, y: y0 } : { id, label: label2, kind: "piece", x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+  }
+  return out;
+}
 
 // supabase/functions/battlefield-mcp/server.ts
 var URL_BASE = Deno.env.get("SUPABASE_URL");
@@ -4167,7 +4183,7 @@ Deno.serve(async (req) => {
       console.warn("terrain placements unavailable for " + mapId + "; using traced terrain:", e.message);
       features = traced;
     }
-    const m = { map: maps[0], features };
+    const m = { map: maps[0], features, terrain_ids: terrainLabels(features).map((t) => ({ ...t, x: Math.round(t.x * 10) / 10, y: Math.round(t.y * 10) / 10 })) };
     mapCache.set(mapId, m);
     return m;
   };

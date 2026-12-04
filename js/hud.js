@@ -488,7 +488,7 @@ const weaponsOf = (u) => E.equippedProfiles(sheetFor(u), u, "ranged").map((w) =>
 const LAYERS = [
   ["zones", "Deployment zones", true], ["territory", "Territories", false], ["terrain", "Terrain areas", true],
   ["dense", "Dense / light terrain", true], ["objectives", "Objective control", true], ["markers", "Objective markers", false],
-  ["joins", "Terrain join marks", false], ["obstacles", "Solid / low terrain", true], ["labels", "Unit names", true],
+  ["joins", "Terrain join marks", false], ["terrainIds", "Terrain IDs (A = area, F = piece)", false], ["obstacles", "Solid / low terrain", true], ["labels", "Unit names", true],
   ["status", "Wounds & effects", true], ["paths", "Movement paths", true], ["sight", "Line-of-sight shading (selected unit)", false], ["los", "Line-of-sight lines to target", true],
 ];
 let layers = {};
@@ -564,6 +564,22 @@ window.drawCatalogMap = function (data) {
     }
     if (show("markers")) for (const o of objs) { ctx.beginPath(); ctx.arc(o.x * Sx, o.y * Sx, 0.787 * Sx, 0, Math.PI * 2); ctx.strokeStyle = "#333"; ctx.lineWidth = 2; ctx.stroke(); }
   } catch (e) { console.warn("map", e); }
+};
+
+/* Terrain IDs: each area (A13 = logical-13) and piece (F10 = layer-10) named on the board, drawn over the units so
+   they can be read on a full table. The names are the map's own ids, so the AI can look up exactly what is meant. */
+window.drawTerrainIds = function (g) {
+  if (!show("terrainIds") || !activeCatalogMap) return;
+  const Sx = 20;
+  g.save(); g.font = "bold 12px system-ui"; g.textBaseline = "middle";
+  for (const l of E.terrainLabels(features())) {
+    const w = g.measureText(l.label).width + 8, h = 16;
+    const x = l.kind === "area" ? l.x * Sx + 2 : l.x * Sx - w / 2, y = l.kind === "area" ? l.y * Sx + 2 : l.y * Sx - h / 2;
+    g.fillStyle = l.kind === "area" ? "#1d2b36e6" : "#27633ee6"; g.strokeStyle = "#fff"; g.lineWidth = 1;
+    g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, 4) : g.rect(x, y, w, h); g.fill(); g.stroke();
+    g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(l.label, x + 4, y + h / 2 + 0.5);
+  }
+  g.restore();
 };
 
 function openLayers() {

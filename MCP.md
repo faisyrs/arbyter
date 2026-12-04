@@ -123,6 +123,10 @@ mirror and the group of joined areas that forms one objective area). `get_map` r
 piece. Every piece is an instance of a catalogue piece, so a map with placements has only its placed pieces (traced
 leftovers are dropped). A map without placements keeps its traced outlines, and an area that fits poorly keeps its
 traced outline; a traced piece follows the area rules only: it neither blocks sight, obscures, nor limits moves.
+`get_map` also returns `terrain_ids`: a short name for each area and piece, `{id, label, kind, x, y}`, the same names
+the board's Terrain IDs layer shows. An area's label is `A` and the number of its merged area (`A13` = `logical-13`),
+a piece's is `F` and its number (`F10` = `layer-10`); any other id is used as it is. When a player names terrain
+this way, look it up here.
 A piece's parts: **floors** (any model may cross them and end a move on them), **low sections** (2″ high or lower: any model
 may cross them, none may end on them) and **walls** (the rest).
 - Sight: a line crossing a dense piece's wall is blocked (`dense`), even for a model on that piece's floor. Floors, low

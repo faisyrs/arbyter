@@ -143,7 +143,8 @@ Deno.serve(async (req) => {
       const [catalogue, placements] = await Promise.all([api("terrain_catalogue?select=*"), api("battlefield_map_placements?map_id=eq." + key + "&select=*&limit=2000")]);
       features = E.placeTerrain(catalogue, placements, traced);
     } catch (e) { console.warn("terrain placements unavailable for " + mapId + "; using traced terrain:", (e as Error).message); features = traced; }
-    const m = { map: maps[0], features };
+    // terrain_ids: the names the board's Terrain IDs layer shows (A13 = area logical-13, F10 = piece layer-10).
+    const m = { map: maps[0], features, terrain_ids: E.terrainLabels(features).map((t: any) => ({ ...t, x: Math.round(t.x * 10) / 10, y: Math.round(t.y * 10) / 10 })) };
     mapCache.set(mapId, m);
     return m;
   };

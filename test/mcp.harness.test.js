@@ -707,9 +707,12 @@ test("get_map places catalogue pieces over the traced outlines, and falls back t
     assert.equal(m.features.some((f) => f.feature_id === "layer-9"), false);
     assert.equal(m.features.find((f) => f.feature_id === "pl-1").feature_type, "dense");
     assert.equal(m.features.filter((f) => f.feature_type === "piece_floor").length, 1);
+    // The board's Terrain IDs layer names terrain the same way: the AI can resolve "F9" or "A3" from here.
+    assert.deepEqual(m.terrain_ids.find((t) => t.id === "pl-1"), { id: "pl-1", label: "pl-1", kind: "piece", x: 20, y: 22 });
     db.placementsDown = true;
     const t = await call("get_map", { map_id: "m1" });
     assert.ok(t.features.some((f) => f.feature_id === "layer-9"));
+    assert.equal(t.terrain_ids.find((x) => x.id === "layer-9").label, "F9");
     assert.equal(t.features.some((f) => f.feature_type === "piece_floor"), false);
   } finally {
     db.features.pop(); db.catalogue = []; db.placements = []; db.placementsDown = false;

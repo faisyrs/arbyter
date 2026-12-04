@@ -79,3 +79,24 @@ test("a unit standing on terrain it can't is said to stand there, not to end a m
   assert.deepEqual(E.endTerrainIssues(ctx, u, 10, 10, 0, "stands on"), ["Model stands on solid terrain"]);
   assert.deepEqual(E.endTerrainIssues(ctx, u, 10, 10, 0), ["Model would end on solid terrain"]);
 });
+
+test("terrain labels give every area and piece a short, unique name from its map id, placed where it can be read", () => {
+  const sq = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
+  const feats = [
+    { feature_id: "logical-13", feature_type: "terrain_area", geometry: { type: "MultiPolygon", coordinates: [[sq(10, 20, 6, 4)], [sq(16, 20, 2, 4)]], physical_component: false } },
+    { feature_id: "footprint-13", feature_type: "terrain_area", geometry: { type: "Polygon", coordinates: [sq(10, 20, 6, 4)], physical_component: true } },
+    { feature_id: "layer-10", feature_type: "dense", geometry: { type: "Polygon", coordinates: [sq(11, 21, 2, 2)] } },
+    { feature_id: "layer-24", feature_type: "light", geometry: { type: "Polygon", coordinates: [sq(30, 30, 4, 2)] } },
+    { feature_id: "layer-10/floor-0", feature_type: "piece_floor", geometry: { type: "Polygon", coordinates: [sq(11, 21, 1, 1)] } },
+    { feature_id: "layer-1", feature_type: "attacker_deployment", geometry: { type: "Polygon", coordinates: [sq(0, 0, 44, 6)] } },
+    { feature_id: "odd-name", feature_type: "dense", geometry: { type: "Polygon", coordinates: [sq(1, 1, 1, 1)] } },
+  ];
+  const got = E.terrainLabels(feats);
+  assert.deepEqual(got.map((l) => [l.label, l.id, l.kind]), [
+    ["A13", "logical-13", "area"], ["F10", "layer-10", "piece"], ["F24", "layer-24", "piece"], ["odd-name", "odd-name", "piece"]]);
+  const a = got[0], f = got[1], f24 = got[2];
+  assert.deepEqual([a.x, a.y], [10, 20], "an area's label sits at its top-left corner");
+  assert.deepEqual([f.x, f.y], [12, 22], "a piece's label sits at its centre");
+  assert.deepEqual([f24.x, f24.y], [32, 31]);
+  assert.equal(new Set(got.map((l) => l.label)).size, got.length);
+});
