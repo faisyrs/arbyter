@@ -1092,3 +1092,28 @@ test("the brief lists every unit's current warnings with the models concerned, a
     assert.deepEqual(ok.warnings.filter((w) => w.units.includes(1)), []);
   } finally { db.game = saved; }
 });
+
+test("the brief's warnings include a move row for a unit over its allowance, and without a map only the coherency rows remain", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+    const g = db.game.state.units[0];
+    g.origin = { angle: 0, models: g.models.map((m) => ({ x: g.x + m.x - 10, y: g.y + m.y })) }; // it started 10″ back: 6″ allowance
+    g.models[0] = { x: -6, y: 0 };
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(b.error, undefined, b.error);
+    const mv = b.warnings.find((w) => w.kind === "move" && w.units.includes(1));
+    assert.ok(mv, JSON.stringify(b.warnings));
+    assert.equal(mv.severity, "problem"); assert.match(mv.text, /allowance/);
+    db.game.state.map_id = null;
+    const nm = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(nm.error, undefined, nm.error);
+    assert.ok(nm.warnings.some((w) => w.kind === "coherency" && w.units.includes(1)), JSON.stringify(nm.warnings));
+    assert.deepEqual(nm.warnings.filter((w) => w.kind === "move"), []);
+  } finally { db.game = saved; }
+});
+
+test("the readme lists at most three of the AI's units with warnings", async () => {
+  const lines = E.buildReadme({ tool: "get_turn_brief", side: "p1", warnings: [1, 2, 3, 4, 5].map((i) => ({ side: "p1", unit: "U" + i, text: "x" })) });
+  assert.ok(lines.includes("Your units with warnings: U1 (x); U2 (x); U3 (x) and 2 more"), JSON.stringify(lines));
+});

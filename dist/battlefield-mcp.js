@@ -1907,7 +1907,7 @@ function buildReadme(ctx) {
   const cpo = side && t?.phase === "command" ? (ctx.cpOffers || []).filter((o) => !o.auto) : [];
   if (cpo.length) lines.push("CP rules to consider: " + cpo.map((o) => `${o.rule?.name || o.rule} +${o.cp} CP (${o.reason})`).join("; ") + " \u2014 propose {op:'cp', side, delta, reason, rule, key} if it applies");
   const mine = side ? (ctx.warnings || []).filter((w) => w.side === side) : [];
-  if (mine.length) lines.push("Your units with warnings: " + mine.map((w) => `${w.unit} (${w.text})`).join("; "));
+  if (mine.length) lines.push("Your units with warnings: " + mine.slice(0, 3).map((w) => `${w.unit} (${w.text})`).join("; ") + (mine.length > 3 ? ` and ${mine.length - 3} more` : ""));
   if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
   if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");
   return lines;
@@ -4709,14 +4709,16 @@ Deno.serve(async (req) => {
       const role = sideRole(s.setup, u.side);
       return role && m?.features ? deploymentZone(m.features, role) : null;
     };
-    const ruleMap = /* @__PURE__ */ new Map();
-    let moves = !!m;
-    if (moves) try {
-      for (const u of s.units) if (u.locationState !== "destroyed" && awayFromStart(u)) ruleMap.set(u.id, await rulesForUnit2(s, u));
-    } catch {
-      moves = false;
-    }
-    return unitWarnings(s, { ctx: moves ? ctx : null, rulesOf: (u) => ruleMap.get(u.id) ?? [], zoneOf });
+    const ruleMap = /* @__PURE__ */ new Map(), failed = /* @__PURE__ */ new Set();
+    if (m) await Promise.all(s.units.filter((u) => u.locationState !== "destroyed" && awayFromStart(u)).map(async (u) => {
+      try {
+        ruleMap.set(u.id, await rulesForUnit2(s, u));
+      } catch {
+        failed.add(u.id);
+      }
+    }));
+    const rows = unitWarnings(s, { ctx: m ? ctx : null, rulesOf: (u) => ruleMap.get(u.id) ?? [], zoneOf });
+    return rows.filter((r) => r.kind !== "move" || !r.units.some((id) => failed.has(id)));
   };
   const brief = async (game, side) => {
     const s = game.state, { m, ctx } = await terrainFor(s);

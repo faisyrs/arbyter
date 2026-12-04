@@ -310,10 +310,12 @@ Deno.serve(async (req) => {
   // coherency and deployment rows still stand.
   const warningsFor = async (s: any, m: any, ctx: any) => {
     const zoneOf = (u: any) => { const role = E.sideRole(s.setup, u.side); return role && m?.features ? E.deploymentZone(m.features, role) : null; };
-    const ruleMap = new Map<any, any[]>();
-    let moves = !!m;
-    if (moves) try { for (const u of s.units) if (u.locationState !== "destroyed" && E.awayFromStart(u)) ruleMap.set(u.id, await rulesForUnit(s, u)); } catch { moves = false; }
-    return E.unitWarnings(s, { ctx: moves ? ctx : null, rulesOf: (u: any) => ruleMap.get(u.id) ?? [], zoneOf });
+    const ruleMap = new Map<any, any[]>(), failed = new Set<any>();
+    if (m) await Promise.all(s.units.filter((u: any) => u.locationState !== "destroyed" && E.awayFromStart(u)).map(async (u: any) => {
+      try { ruleMap.set(u.id, await rulesForUnit(s, u)); } catch { failed.add(u.id); } // this unit's move can't be checked: no move row for it
+    }));
+    const rows = E.unitWarnings(s, { ctx: m ? ctx : null, rulesOf: (u: any) => ruleMap.get(u.id) ?? [], zoneOf });
+    return rows.filter((r: any) => r.kind !== "move" || !r.units.some((id: any) => failed.has(id)));
   };
 
   const brief = async (game: any, side?: string) => {

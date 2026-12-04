@@ -76,7 +76,7 @@ export function buildReadme(ctx) {
   const cpo = side && t?.phase === "command" ? (ctx.cpOffers || []).filter((o) => !o.auto) : [];
   if (cpo.length) lines.push("CP rules to consider: " + cpo.map((o) => `${o.rule?.name || o.rule} +${o.cp} CP (${o.reason})`).join("; ") + " — propose {op:'cp', side, delta, reason, rule, key} if it applies");
   const mine = side ? (ctx.warnings || []).filter((w) => w.side === side) : [];
-  if (mine.length) lines.push("Your units with warnings: " + mine.map((w) => `${w.unit} (${w.text})`).join("; "));
+  if (mine.length) lines.push("Your units with warnings: " + mine.slice(0, 3).map((w) => `${w.unit} (${w.text})`).join("; ") + (mine.length > 3 ? ` and ${mine.length - 3} more` : ""));
   if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
   if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");
   return lines;
