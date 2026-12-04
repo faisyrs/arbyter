@@ -760,7 +760,8 @@ window.deploymentIssuesFor = function (u) {
   return E.deploymentIssues(st, u, zone);
 };
 // A proposal made before the player's last change is re-applied onto the current game (only what it changes), then
-// approved as usual. Refused when the player has since changed the same units.
+// approved as usual. Refused when the player has since changed the same units. Returns the rebased proposal's state, the
+// revision it now applies to and that revision's state, or false.
 window.rebaseStaleProposal = async function (p) {
   const gid = encodeURIComponent(cloudGameId);
   const then = await savedHist().state(Number(p.based_on_revision)).catch(() => null);
@@ -769,7 +770,13 @@ window.rebaseStaleProposal = async function (p) {
   const r = E.rebaseProposal(then, p.proposed_state, g.state);
   if (r.conflicts) { toast("You've changed " + r.conflicts.join(", ") + " since the AI proposed this. Reject it and ask the AI to propose again.", 7000); return false; }
   await cloudRequest("/rest/v1/tabletop_proposals?id=eq." + encodeURIComponent(p.id), { method: "PATCH", body: { proposed_state: r.state, based_on_revision: Number(g.revision) } });
-  return true;
+  return { state: r.state, revision: Number(g.revision), base: g.state };
+};
+/** What approving proposal p saves, and the revision the game must be at: its change from the game it was rebased onto
+    (rebased: what rebaseStaleProposal returned), else from the table's saved state. A null change saves a keyframe. */
+window.approvalChange = function (p, rebased) {
+  if (rebased) return { change: E.recordChange(rebased.base, rebased.state), revision: rebased.revision };
+  return { change: Number(p.based_on_revision) === cloudRevision ? window.saveChange(p.proposed_state) : null, revision: cloudRevision };
 };
 /* Editing an AI proposal: its changes go onto the table as your own unsaved edits (rebased first if the game moved on);
    change anything (keep slain models for a fight-on-death stratagem, nudge a move), then "Accept with my edits" saves

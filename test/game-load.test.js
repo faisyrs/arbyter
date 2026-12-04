@@ -205,3 +205,26 @@ test("local undo snapshots are capped by their total size, keeping the newest", 
   assert.equal(run([3e7]).length, 1, "one snapshot larger than the cap is still kept, so the last change can be undone");
   assert.equal(run(Array(130).fill(10)).length, 120, "small snapshots: at most 120");
 });
+
+test("approving a stale AI proposal in the app saves it as a change from the game it was rebased onto", async () => {
+  const then = tableOf("A", 5); then.log = [];
+  const now = structuredClone(then); now.units.push({ id: "A2", name: "A other", x: 20, y: 20, side: "p2" }); now.log = [{ seq: 1, kind: "note", text: "player" }];
+  const proposed = structuredClone(then); proposed.units[0].x = 9; proposed.log = [{ seq: 1, kind: "proposal", text: "AI" }];
+  const patches = [];
+  const scope = {
+    E, cloudGameId: "A", toast() {}, window: {},
+    savedHist: () => ({ state: async () => structuredClone(then) }),
+    cloudRequest: async (path, opts) => { if (opts?.method === "PATCH") { patches.push(opts.body); return []; } return [{ revision: 7, state: structuredClone(now) }]; },
+  };
+  const rebase = new Function(...Object.keys(scope), sourceOf(hud, "window.rebaseStaleProposal = async function") + ";\nreturn window.rebaseStaleProposal;")(...Object.values(scope));
+  const p = { id: "p1", based_on_revision: 5, proposed_state: proposed };
+  const rebased = await rebase(p);
+  assert.equal(rebased.revision, 7, "the revision it was rebased onto");
+  assert.equal(patches[0].based_on_revision, 7);
+  const approval = new Function("E", "cloudRevision", "window", sourceOf(hud, "window.approvalChange = ") + ";\nreturn window.approvalChange;")(E, 5, { saveChange: () => null });
+  const { change, revision } = approval(p, rebased);
+  assert.ok(change, "a change, not a keyframe");
+  assert.equal(revision, 7, "checked against the revision it was rebased onto");
+  assert.deepEqual(E.applyChange(now, change), JSON.parse(JSON.stringify(rebased.state)), "the change takes the game it was rebased onto to the rebased proposal");
+  assert.match(sourceOf(page, "function proposalUI("), /window\.approvalChange\?\.\(p,rebased\)/, "the approve button saves what approvalChange gives");
+});
