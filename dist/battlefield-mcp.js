@@ -2468,25 +2468,30 @@ function turnFromText(txt) {
 var LIFT_CHECKS = [
   ["pass_models", /move(?:s|d)? (?:horizontally )?through (?:enemy )?models/i],
   ["cross_dense", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
-  ["cross_solid", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i]
+  ["cross_solid", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
+  ["end_engaged", /\bends? (?:an? |its |their )?(?:[\w-]+ ){0,3}?(?:move|advance|fall back|charge)\b[^.;!?]*?\bwithin engagement range/i]
 ];
 var LIFT_TYPES = [["charge", /charge move/i], ["fall_back", /fall(?:s|ing)? back/i], ["advance", /advance/i], ["move", /normal move/i], ["pile_in", /pile[- ]?in/i], ["consolidate", /consolidat/i]];
-var NEGATED = /\b(?:cannot|can['\u2019]t|can not|may not|must not|(?:is|are) not able to)\s+(?:ever\s+)?$/i;
+var NEGATED = /\b(?:cannot|can['\u2019]t|can not|may not|must not|never|(?:does|do) not|doesn['\u2019]t|don['\u2019]t|(?:is|are) (?:not able|unable|not allowed) to|(?:is|are)n['\u2019]t (?:able|allowed) to|unable to)\s+(?:ever\s+)?$/i;
 var liftMatch = (sentence, re) => {
   const m = re.exec(sentence);
   return !!m && !NEGATED.test(sentence.slice(0, m.index));
 };
 function liftsFromText(txt) {
   const out = [];
+  let carried = [];
   for (const sentence of String(txt).split(/(?<=[.;!?])\s+/)) {
-    const types = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
+    const own = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
+    if (own.length) carried = own;
+    const types = own.length ? own : carried;
     for (const [check, re] of LIFT_CHECKS) if (liftMatch(sentence, re)) for (const t of types.length ? types : [null]) out.push(t ? check + ":" + t : check);
   }
   return out;
 }
 function tagRule(rule) {
   if (rule._tagged) return rule;
-  const txt = [rule.name, rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ");
+  const body = [rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ");
+  const txt = [rule.name, body].filter(Boolean).join(". ");
   const pick = (group) => [.../* @__PURE__ */ new Set([
     ...Object.entries(RULE_VOCAB[group]).filter(([, f]) => f(txt)).map(([k]) => k),
     ...Object.entries(PHRASES[group]).filter(([, re]) => re.test(txt)).map(([k]) => k)
@@ -2495,7 +2500,7 @@ function tagRule(rule) {
   rule.events = merge(rule.events, pick("events"));
   rule.conditions = merge(rule.conditions, pick("conditions"));
   rule.affects = merge(rule.affects, pick("affects"));
-  rule.lifts = merge(rule.lifts, liftsFromText(txt));
+  rule.lifts = merge(rule.lifts, liftsFromText(body));
   const ph = rule.events.map((e) => PHASE_OF_EVENT[e]).filter(Boolean);
   rule.phases = merge(rule.phases?.length ? rule.phases : [], rule.phases?.length ? [] : ph.length ? ph : ["any"]);
   rule.turn ??= turnFromText(txt);
@@ -2887,10 +2892,11 @@ var legLegal = (state2, u, mi, a, b, ctx, lifted) => legIssues(state2, u, mi, a,
 var MIN_STEP = 0.25;
 var pt = (p, a) => [p.x, p.y, a];
 var lengthOf = (r) => r.reduce((s, p, i) => i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
+var originAngle = (u) => u.origin?.angle ?? u.angle ?? 0;
 function routesOf(u) {
   const n = (u.models || []).length;
   if (Array.isArray(u.routes) && u.routes.length === n) return u.routes;
-  const o = u.origin?.models, oa = u.origin?.angle ?? u.angle ?? 0;
+  const o = u.origin?.models, oa = originAngle(u);
   return (u.models || []).map((m, i) => {
     const now = pt(modelCenter(u, m), u.angle ?? 0);
     return [o?.length === n ? pt(o[i], oa) : now, now];
@@ -2945,7 +2951,7 @@ function tidyPath(state2, u, mi, path, ctx, lifted = /* @__PURE__ */ new Set()) 
 function moveCost(state2, u, ctx, lifted = /* @__PURE__ */ new Set()) {
   const routes = routesOf(u), o = u.origin?.models, n = (u.models || []).length;
   const models = (u.models || []).map((m, i) => {
-    const route = routes[i], now = pt(modelCenter(u, m), u.angle ?? 0), from = o?.length === n ? pt(o[i], u.origin.angle ?? 0) : route[0];
+    const route = routes[i], now = pt(modelCenter(u, m), u.angle ?? 0), from = o?.length === n ? pt(o[i], originAngle(u)) : route[0];
     if (legLegal(state2, u, i, from, now, ctx, lifted)) return { cost: Math.hypot(now[0] - from[0], now[1] - from[1]), used: "straight", legs: 1 };
     return { cost: lengthOf(route), used: "route", legs: Math.max(1, route.length - 1) };
   });
@@ -2960,7 +2966,7 @@ var MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolid
 function startedEngaged(state2, u) {
   const o = u.origin;
   if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
-  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, o.angle ?? 0));
+  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, originAngle(u)));
   return (state2.units || []).some((e) => e.side !== u.side && isOnTable(e) && (e.models || []).some((em) => !em.slain && mine.some((p) => polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS)));
 }
 function moveType(state2, u) {
@@ -2978,14 +2984,14 @@ function moveType(state2, u) {
 function moveLifts(rules, kind, ticks = []) {
   const lifted = /* @__PURE__ */ new Set(), applied = [], reminders = [];
   for (const r of rules || []) {
-    for (const tag of r.lifts || []) {
-      const [check, type] = String(tag).split(":");
-      if (type && type !== kind) continue;
-      const when = ruleCondition([r.name, r.summary, r.text].filter(Boolean).join(" ")).when;
-      if (when && !ticks.includes(r.name)) {
-        if (!reminders.some((x) => x.rule === r.name && x.check === check)) reminders.push({ rule: r.name, check, when });
-        continue;
-      }
+    const checks = [...new Set((r.lifts || []).map((tag) => String(tag).split(":")).filter(([, type]) => !type || type === kind).map(([check]) => check))];
+    if (!checks.length) continue;
+    const when = ruleCondition([r.name, r.summary, r.text].filter(Boolean).join(". ")).when;
+    if (when && !ticks.includes(r.name)) {
+      if (!reminders.some((x) => x.rule === r.name)) reminders.push({ rule: r.name, checks, when });
+      continue;
+    }
+    for (const check of checks) {
       lifted.add(check);
       if (!applied.some((x) => x.rule === r.name && x.check === check)) applied.push({ rule: r.name, check });
     }

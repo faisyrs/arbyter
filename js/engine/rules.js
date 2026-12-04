@@ -398,29 +398,34 @@ const LIFT_CHECKS = [
   ["pass_models", /move(?:s|d)? (?:horizontally )?through (?:enemy )?models/i],
   ["cross_dense", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
   ["cross_solid", /move(?:s|d)? (?:horizontally )?through (?:terrain|walls|ruins)|as if (?:they|it) were not there/i],
+  ["end_engaged", /\bends? (?:an? |its |their )?(?:[\w-]+ ){0,3}?(?:move|advance|fall back|charge)\b[^.;!?]*?\bwithin engagement range/i],
 ];
 const LIFT_TYPES = [["charge", /charge move/i], ["fall_back", /fall(?:s|ing)? back/i], ["advance", /advance/i], ["move", /normal move/i], ["pile_in", /pile[- ]?in/i], ["consolidate", /consolidat/i]];
-const NEGATED = /\b(?:cannot|can['\u2019]t|can not|may not|must not|(?:is|are) not able to)\s+(?:ever\s+)?$/i;
+const NEGATED = /\b(?:cannot|can['\u2019]t|can not|may not|must not|never|(?:does|do) not|doesn['\u2019]t|don['\u2019]t|(?:is|are) (?:not able|unable|not allowed) to|(?:is|are)n['\u2019]t (?:able|allowed) to|unable to)\s+(?:ever\s+)?$/i;
 /** Does the sentence say a unit can move that way, and not that it cannot? */
 const liftMatch = (sentence, re) => { const m = re.exec(sentence); return !!m && !NEGATED.test(sentence.slice(0, m.index)); };
 function liftsFromText(txt) {
   const out = [];
+  let carried = [];
   for (const sentence of String(txt).split(/(?<=[.;!?])\s+/)) {
-    const types = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
+    const own = LIFT_TYPES.filter(([, re]) => re.test(sentence)).map(([k]) => k);
+    if (own.length) carried = own;
+    const types = own.length ? own : carried;
     for (const [check, re] of LIFT_CHECKS) if (liftMatch(sentence, re)) for (const t of types.length ? types : [null]) out.push(t ? check + ":" + t : check);
   }
   return out;
 }
 export function tagRule(rule) {
   if (rule._tagged) return rule;
-  const txt = [rule.name, rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ");
+  const body = [rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ");
+  const txt = [rule.name, body].filter(Boolean).join(". ");
   const pick = (group) => [...new Set([...Object.entries(RULE_VOCAB[group]).filter(([, f]) => f(txt)).map(([k]) => k),
     ...Object.entries(PHRASES[group]).filter(([, re]) => re.test(txt)).map(([k]) => k)])];
   const merge = (a, b) => [...new Set([...(a || []), ...b])];
   rule.events = merge(rule.events, pick("events"));
   rule.conditions = merge(rule.conditions, pick("conditions"));
   rule.affects = merge(rule.affects, pick("affects"));
-  rule.lifts = merge(rule.lifts, liftsFromText(txt));
+  rule.lifts = merge(rule.lifts, liftsFromText(body));
   const ph = rule.events.map((e) => PHASE_OF_EVENT[e]).filter(Boolean);
   rule.phases = merge(rule.phases?.length ? rule.phases : [], rule.phases?.length ? [] : ph.length ? ph : ["any"]);
   rule.turn ??= turnFromText(txt);

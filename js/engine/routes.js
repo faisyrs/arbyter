@@ -91,11 +91,14 @@ const MIN_STEP = 0.25; // raw drag points closer than this to the last kept one 
 const pt = (p, a) => [p.x, p.y, a];
 const lengthOf = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0), 0);
 
+/** The heading the unit's move began with: the origin's, else (an origin saved before headings were kept) its current one. */
+export const originAngle = (u) => u.origin?.angle ?? u.angle ?? 0;
+
 /** One polyline of [x, y, angle] per model: u.routes when it fits the unit's models, else straight from the origin to now. */
 export function routesOf(u) {
   const n = (u.models || []).length;
   if (Array.isArray(u.routes) && u.routes.length === n) return u.routes;
-  const o = u.origin?.models, oa = u.origin?.angle ?? u.angle ?? 0;
+  const o = u.origin?.models, oa = originAngle(u);
   return (u.models || []).map((m, i) => {
     const now = pt(modelCenter(u, m), u.angle ?? 0);
     return [o?.length === n ? pt(o[i], oa) : now, now];
@@ -156,7 +159,7 @@ export function tidyPath(state, u, mi, path, ctx, lifted = new Set()) {
 export function moveCost(state, u, ctx, lifted = new Set()) {
   const routes = routesOf(u), o = u.origin?.models, n = (u.models || []).length;
   const models = (u.models || []).map((m, i) => {
-    const route = routes[i], now = pt(modelCenter(u, m), u.angle ?? 0), from = o?.length === n ? pt(o[i], u.origin.angle ?? 0) : route[0];
+    const route = routes[i], now = pt(modelCenter(u, m), u.angle ?? 0), from = o?.length === n ? pt(o[i], originAngle(u)) : route[0];
     if (legLegal(state, u, i, from, now, ctx, lifted)) return { cost: Math.hypot(now[0] - from[0], now[1] - from[1]), used: "straight", legs: 1 };
     return { cost: lengthOf(route), used: "route", legs: Math.max(1, route.length - 1) };
   });
@@ -178,7 +181,7 @@ export const MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", 
 function startedEngaged(state, u) {
   const o = u.origin;
   if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
-  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, o.angle ?? 0));
+  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, originAngle(u)));
   return (state.units || []).some((e) => e.side !== u.side && isOnTable(e) && (e.models || []).some((em) => !em.slain
     && mine.some((p) => polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS)));
 }
@@ -202,11 +205,11 @@ export function moveType(state, u) {
 export function moveLifts(rules, kind, ticks = []) {
   const lifted = new Set(), applied = [], reminders = [];
   for (const r of rules || []) {
-    for (const tag of r.lifts || []) {
-      const [check, type] = String(tag).split(":");
-      if (type && type !== kind) continue;
-      const when = ruleCondition([r.name, r.summary, r.text].filter(Boolean).join(" ")).when;
-      if (when && !ticks.includes(r.name)) { if (!reminders.some((x) => x.rule === r.name && x.check === check)) reminders.push({ rule: r.name, check, when }); continue; }
+    const checks = [...new Set((r.lifts || []).map((tag) => String(tag).split(":")).filter(([, type]) => !type || type === kind).map(([check]) => check))];
+    if (!checks.length) continue;
+    const when = ruleCondition([r.name, r.summary, r.text].filter(Boolean).join(". ")).when;
+    if (when && !ticks.includes(r.name)) { if (!reminders.some((x) => x.rule === r.name)) reminders.push({ rule: r.name, checks, when }); continue; }
+    for (const check of checks) {
       lifted.add(check);
       if (!applied.some((x) => x.rule === r.name && x.check === check)) applied.push({ rule: r.name, check });
     }

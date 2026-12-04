@@ -1118,14 +1118,17 @@ function updateReadout() {
     + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + format(Math.max(0, chk.left)) + "″ left");
   const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, head)];
   for (const text of issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
-  const box = (rule, check, on, when) => {
+  const labelOf = (checks) => checks.map((c) => LIFT_LABEL[c] || c).join(" and ");
+  const box = (rule, checks, on, when) => {
     const cb = el("input", { type: "checkbox" });
     cb.checked = on;
     cb.onchange = () => setTick(u.id, rule, cb.checked);
-    return el("label", { title: when ? "Applies " + when + ": tick it when it does" : "" }, cb, rule + " lifts " + (LIFT_LABEL[check] || check) + (when ? " (" + when + ")" : ""));
+    return el("label", { title: when ? "Applies " + when + ": tick it when it does" : "" }, cb, rule + " lifts " + labelOf(checks) + (when ? " (" + when + ")" : ""));
   };
-  for (const a of chk.applied) lines.push(ticks.includes(a.rule) ? box(a.rule, a.check, true) : el("div", { class: "ok" }, "✓ " + a.rule + " lifts " + (LIFT_LABEL[a.check] || a.check)));
-  for (const r of chk.reminders) lines.push(box(r.rule, r.check, false, r.when));
+  const byRule = new Map();
+  for (const a of chk.applied) byRule.set(a.rule, [...(byRule.get(a.rule) || []), a.check]);
+  for (const [rule, checks] of byRule) lines.push(ticks.includes(rule) ? box(rule, checks, true) : el("div", { class: "ok" }, "✓ " + rule + " lifts " + labelOf(checks)));
+  for (const r of chk.reminders) lines.push(box(r.rule, r.checks, false, r.when));
   const kind = el("select", { title: "The move's type: it sets which checks and rules apply" }, E.MOVE_KINDS.map((k) => el("option", { value: k }, KIND_LABEL[k] || k)));
   kind.value = chk.kind;
   kind.onchange = () => setKind(u.id, kind.value);

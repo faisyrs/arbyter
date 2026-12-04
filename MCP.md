@@ -243,7 +243,9 @@ in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with
   own `allowance`; the unit can be dragged until the phase changes), `move_reset` (a unit, or one model with `model`, goes back to where its
   current move began and the move leaves the log). Rules can lift move checks: the rule tag group `lifts` holds `"<check>"` or `"<check>:<move type>"`
   strings (checks `pass_models`, `cross_dense`, `cross_solid`, `end_engaged`), derived from the rule text or given explicitly as a fourth
-  ability-row element `{ lifts: [...] }` or a `lifts` field.
+  ability-row element `{ lifts: [...] }` or a `lifts` field. From text, a move type named in an earlier sentence of the same rule
+  text carries to the lifting sentence; "cannot", "never", "does not" and "unable to" make no lift. A lift with a condition the engine can't
+  check comes back from `E.moveLifts` as one reminder per rule, `{ rule, checks: [...], when }`, until the player ticks the rule.
 
 `phase` moves the turn marker: `to: "next"` advances (effects expire, CP is gained); `round`, `active`, `to` set it
 outright (`reopen` resumes a finished game). `visit: true` with `round`, `active`, `to` is a correction visit: the

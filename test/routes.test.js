@@ -498,3 +498,50 @@ test("a route's shadow is the ground the full base covers along each leg, turns 
   assert.ok(!on(3.3).some(covered), "nothing beyond the corners' reach (3.16″)");
   assert.deepEqual(E.routeShadow(me, 0, [[5, 10, 0]]).length, 1, "a route that has not moved is the base itself");
 });
+
+/* ---------- rule tagging reads movement rules ---------- */
+
+test("a rule naming a move type only in its name lifts for every move type", () => {
+  const r = E.tagRule({ name: "Advance Guard", summary: "This unit can move through enemy models." });
+  assert.deepEqual(r.lifts, ["pass_models"]);
+});
+test("a move type named in an earlier sentence of the same rule carries to the lifting sentence", () => {
+  const r = E.tagRule({ name: "Rule A", summary: "When this unit makes a charge move, this applies. It can move through models." });
+  assert.deepEqual(r.lifts, ["pass_models:charge"]);
+  const own = E.tagRule({ name: "Rule B", summary: "In a charge move this applies. It can move through models when it advances." });
+  assert.deepEqual(own.lifts, ["pass_models:advance"], "the lifting sentence's own type wins");
+});
+test("never, does not and unable to move through are not lifts", () => {
+  for (const t of ["This unit is unable to move through enemy models.", "It never moves through models.", "This unit does not move through terrain.", "It doesn't move through walls.", "Units do not move through ruins."])
+    assert.deepEqual(E.tagRule({ name: "N", summary: t }).lifts, [], t);
+});
+test("a rule that lets a unit end a Normal move within engagement range lifts end_engaged for normal moves", () => {
+  const r = E.tagRule({ name: "Rule C", summary: "This unit can end a Normal move within engagement range of enemy units." });
+  assert.deepEqual(r.lifts, ["end_engaged:move"]);
+  assert.deepEqual(E.tagRule({ name: "Rule D", summary: "This unit cannot end a move within engagement range." }).lifts, []);
+});
+test("a conditional terrain lift is one reminder listing both checks", () => {
+  const r = E.tagRule({ name: "Rule E", summary: "If this unit is within range of an objective, it can move through terrain as if it were not there." });
+  const { reminders, lifted } = E.moveLifts([r], "move");
+  assert.equal(lifted.size, 0);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].rule, "Rule E");
+  assert.deepEqual(reminders[0].checks, ["cross_dense", "cross_solid"]);
+  assert.ok(reminders[0].when);
+  assert.deepEqual([...E.moveLifts([r], "move", ["Rule E"]).lifted].sort(), ["cross_dense", "cross_solid"]);
+});
+test("an origin without an angle gives the same start heading in routesOf, startedEngaged and moveCost", () => {
+  const tank = inf(1, "p1", 10, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, angle: 90, models: [{ x: 0, y: 0 }], origin: { x: 10, y: 10, models: [{ x: 10, y: 10 }] } });
+  assert.equal(E.originAngle(tank), 90);
+  assert.equal(E.routesOf(tank)[0][0][2], 90);
+  const foe = (x, y) => inf(2, "p2", x, y, 1, { baseSize: 25.4 });
+  // heading 90 turns the hull's long side along the other axis, so a foe 4.5 inches off on one axis is engaged and on the other is not
+  const engagedAt = (x, y) => { const s = game([tank, foe(x, y)]); s.turn.phase = "movement"; return E.moveType(s, tank) === "fall_back"; };
+  const a = engagedAt(10, 14.5), b = engagedAt(14.5, 10);
+  assert.notEqual(a, b);
+  const withAngle = { ...tank, origin: { ...tank.origin, angle: 90 } };
+  const same = (x, y) => { const s = game([withAngle, foe(x, y)]); s.turn.phase = "movement"; return E.moveType(s, withAngle) === "fall_back"; };
+  assert.equal(same(10, 14.5), a); assert.equal(same(14.5, 10), b);
+  const ctx = E.terrainContext([]), s = game([tank]);
+  assert.equal(E.moveCost(s, tank, ctx).models[0].used, "straight");
+});
