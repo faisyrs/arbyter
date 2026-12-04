@@ -1484,11 +1484,13 @@ test("newGameState: same table and armies, nothing deployed, turns and score res
   assert.deepEqual(s.turn, { round: 1, active: "p1", first: "p1", phase: "command", started: false });
   assert.deepEqual(s.log, []); assert.deepEqual(s.journal, []);
   assert.equal(s.score.p1.cp, 0); assert.equal(E.vpTotal(s.score.p2), 0);
-  assert.deepEqual(s.setup, { names: { p1: "Mike" }, players: { p1: { detachment: "D1" }, p2: {} } });
+  assert.deepEqual(s.setup, { muster: {}, names: { p1: "Mike" }, players: { p1: { detachment: "D1" }, p2: {} } });
   const [u1, u2, u3] = s.units;
   assert.equal(u1.models.length, 3); assert.ok(u1.models.every((m) => m.wounds === 2)); assert.deepEqual(u1.casualties, []); assert.deepEqual(u1.effects, []);
   assert.ok(s.units.every((u) => u.locationState === "undeployed"));
   assert.equal(u3.models.length, 1);
+  assert.equal(E.deploymentStatus(s).pending, false, "Muster comes before deployment");
+  s.setup.muster.done = true;
   assert.equal(E.deploymentStatus(s).pending, true);
 });
 

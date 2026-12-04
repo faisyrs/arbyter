@@ -52,7 +52,7 @@ export function ruleTokens(text, lib, opts = {}) {
 /** Default name for a branch made at this state: "<game> - from R2 Wardens Shooting". */
 export function branchName(name, state) {
   const t = state?.turn || {}, base = String(name || "Game").replace(/ - from .*$/, "");
-  const at2 = t.started ? "R" + t.round + " " + sideName(state, t.active) + " " + (PHASE_LABEL[t.phase] || t.phase) : state?.setup?.deploying ? "deployment" : "setup";
+  const at2 = t.started ? "R" + t.round + " " + sideName(state, t.active) + " " + (PHASE_LABEL[t.phase] || t.phase) : state?.setup?.muster && !state.setup.muster.done ? "muster" : state?.setup?.deploying ? "deployment" : "setup";
   return base + " - from " + at2;
 }
 

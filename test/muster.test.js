@@ -1,0 +1,91 @@
+// The Muster stage: both sides bring an army and the map is settled before deployment; then both are locked.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../js/engine.js";
+
+const base = (muster = {}, extra = {}) => E.upgradeState({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], setup: { muster }, ...extra });
+const rosters = { p1: { name: "Alpha", mission: "Take and Hold" }, p2: { name: "Bravo", mission: "Take and Hold" } };
+const row = (id, a, b, variant) => ({ id, disposition_a: a, disposition_b: b, variant });
+const disp = (s, a, b) => { E.setPlayerSetup(s, "p1", { disposition: a }); E.setPlayerSetup(s, "p2", { disposition: b }); return s; };
+
+test("musterActive follows setup.muster, and deployment is not pending during it", () => {
+  assert.equal(E.musterActive(base({})), true);
+  assert.equal(E.musterActive(base({ done: true })), false);
+  const none = base(); delete none.setup.muster;
+  assert.equal(E.musterActive(none), false);
+  const u = { id: 1, name: "U1", side: "p1", locationState: "undeployed", models: [{ x: 0, y: 0 }] };
+  assert.equal(E.deploymentStatus(base({}, { units: [u] })).pending, false);
+  assert.equal(E.deploymentStatus(base({ done: true }, { units: [u] })).pending, true);
+});
+
+test("musterMaps finds the maps for the pair in either order, by variant", () => {
+  const maps = [row("m-c", "Take and Hold", "Disruption", "C"), row("m-a", "Take and Hold", "Disruption", "A"), row("m-b", "Take and Hold", "Disruption", "B"), row("m-x", "Purge the Foe", "Purge the Foe", "A")];
+  const s = disp(base(), "Disruption", "Take and Hold");
+  assert.deepEqual(E.musterMaps(s, maps), { pair: ["Disruption", "Take and Hold"], options: ["m-a", "m-b", "m-c"] });
+  assert.deepEqual(E.musterMaps(disp(base(), "Take and Hold", "Disruption"), maps).options, ["m-a", "m-b", "m-c"]);
+  assert.deepEqual(E.musterMaps(disp(base(), "Purge the Foe", "Purge the Foe"), maps).options, ["m-x"]);
+  assert.deepEqual(E.musterMaps(disp(base(), "Reconnaissance", "Disruption"), maps), { pair: ["Reconnaissance", "Disruption"], options: [] });
+  const one = base(); E.setPlayerSetup(one, "p1", { disposition: "Disruption" });
+  assert.deepEqual(E.musterMaps(one, maps), { pair: null, options: [] });
+});
+
+test("muster_map records a rolled map and refuses a roll that doesn't give it or a preset map", () => {
+  const options = ["m-a", "m-b", "m-c"];
+  const r = E.apply(base(), { type: "muster_map", map_id: "m-b", how: "rolled", roll: 2, options });
+  assert.equal(r.state.map_id, "m-b");
+  assert.deepEqual(r.state.setup.muster.map, { id: "m-b", how: "rolled", roll: 2, options });
+  assert.throws(() => E.apply(base(), { type: "muster_map", map_id: "m-c", how: "rolled", roll: 2, options }));
+  const picked = E.apply(r.state, { type: "muster_map", map_id: null, how: "picked" }).state;
+  assert.equal(picked.map_id, undefined);
+  assert.deepEqual(picked.setup.muster.map, { id: null, how: "picked" });
+  const preset = base(E.newMuster({ mapId: "x", preset: true }));
+  assert.deepEqual(preset.setup.muster, { map: { id: "x", how: "preset" } });
+  assert.throws(() => E.apply(preset, { type: "muster_map", map_id: "m-a", how: "picked" }));
+  assert.throws(() => E.apply(base({ done: true }), { type: "muster_map", map_id: "m-a", how: "picked" }));
+});
+
+test("musterStatus reports armies, map and readiness from the state alone", () => {
+  const s = base({ map: { id: "m-a", how: "picked" } }, { rosters: { p1: rosters.p1 } });
+  const st = E.musterStatus(s, []);
+  assert.deepEqual(st.armies, { p1: true, p2: false });
+  assert.equal(st.ready, false);
+  assert.deepEqual(st.map, { id: "m-a", how: "picked" });
+  s.rosters.p2 = rosters.p2;
+  assert.equal(E.musterStatus(s, []).ready, true);
+  assert.equal(E.musterStatus(s, []).active, true);
+});
+
+test("muster_done needs both armies and a map, then logs the muster", () => {
+  assert.throws(() => E.apply(base({ map: { id: "m-a", how: "picked" } }, { rosters: { p1: rosters.p1 } }), { type: "muster_done" }));
+  assert.throws(() => E.apply(base({}, { rosters }), { type: "muster_done" }));
+  const s = E.apply(base({ map: { id: "m-a", how: "picked" } }, { rosters }), { type: "muster_done" }).state;
+  assert.equal(s.setup.muster.done, true);
+  const last = s.log.at(-1);
+  assert.equal(last.kind, "muster");
+  assert.equal(last.stage, "muster");
+  assert.deepEqual(last.armies, { p1: "Alpha", p2: "Bravo" });
+  assert.equal(E.entryMoment(last, s), "Muster");
+});
+
+test("after Muster the armies and the map are locked", () => {
+  const s = E.apply(base({ map: { id: "m-a", how: "picked" } }, { rosters }), { type: "muster_done" }).state;
+  const locked = /Muster is over/;
+  assert.throws(() => E.apply(s, { type: "roster_import", side: "p1", parsed: {}, plan: [] }), locked);
+  assert.throws(() => E.apply(s, { type: "layout", map_id: "m-b" }), locked);
+  assert.throws(() => E.apply(s, { type: "player_setup", side: "p1", detachment: "D" }), locked);
+  assert.throws(() => E.apply(s, { type: "player_setup", side: "p1", disposition: "Disruption" }), locked);
+  assert.throws(() => E.apply(s, { type: "player_setup", side: "p1", name: "Z" }), locked);
+  assert.equal(E.apply(s, { type: "player_setup", side: "p1", role: "attacker" }).state.setup.players.p1.role, "attacker");
+  const old = base(); delete old.setup.muster; old.setup.deploying = true;
+  assert.throws(() => E.apply(old, { type: "layout", map_id: "m-b" }), locked);
+  const mid = base();
+  assert.equal(E.apply(mid, { type: "player_setup", side: "p1", detachment: "D" }).state.setup.players.p1.detachment, "D");
+});
+
+test("a new game keeping armies opens Muster; keeping deployment does not", () => {
+  const s = base({ done: true }, { rosters });
+  const a = E.newGameState(s, { keep: "armies" });
+  assert.deepEqual(a.setup.muster, {});
+  assert.deepEqual(a.rosters, rosters);
+  assert.equal(E.newGameState(s, { keep: "deployment" }).setup.muster, undefined);
+});

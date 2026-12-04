@@ -13,6 +13,8 @@ const started = (units) => {
   for (const u of s.units) E.resetOrigin(u);
   return s;
 };
+// The same game still in Muster, when armies, names and the map can change.
+const mustering = (s) => { const t = structuredClone(s); t.setup.muster = {}; return t; };
 const deepFreeze = (o) => { if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
 
 test("apply moves a unit and returns the new state, the log entries it added, and warnings", () => {
@@ -101,7 +103,7 @@ test("app actions: effects by key or id, revived models, wound overrides, nerve 
   assert.ok(r.events.some((x) => x.kind === "nerve"), JSON.stringify(r.events.map((x) => x.kind)));
   r = E.apply(r.state, { type: "nerve_test", unit: "U1", dice: [4, 4], ld: 7 });
   assert.equal(E.hasEffect(r.state.units[0], "shaken"), false);
-  r = E.apply(s, { type: "player_setup", side: "p2", detachment: "Test Wing", name: "Blue" });
+  r = E.apply(mustering(s), { type: "player_setup", side: "p2", detachment: "Test Wing", name: "Blue" });
   assert.equal(E.playerSetup(r.state, "p2").detachment, "Test Wing"); assert.equal(E.sideName(r.state, "p2"), "Blue");
   r = E.apply(s, { type: "phase", to: "next" });
   assert.ok(Array.isArray(r.applied[0].expired));
@@ -136,7 +138,7 @@ test("app actions: attacks, dice, setup declarations, deployment, unit edits, te
   assert.equal(r.state.obstacles.length, 1);
   r = E.apply(r.state, { type: "terrain", remove: "last" });
   assert.equal(r.state.obstacles.length, 0);
-  assert.equal(E.apply(s, { type: "layout", map_id: "m7" }).state.map_id, "m7");
+  assert.equal(E.apply(mustering(s), { type: "layout", map_id: "m7" }).state.map_id, "m7");
   const g = E.recordAction(structuredClone(s), { type: "move", unit: 1, x: 12, y: 10 }, "player");
   assert.deepEqual(g.journal.map((j) => j.action.type), ["move"]);
 });
@@ -148,7 +150,7 @@ test("review fixes: the journal never blocks a proposal, roster import works on 
   assert.equal(E.rebaseProposal(base, prop, cur).conflicts, undefined);
 
   E.useDatasheets([{ slug: "Test-Grunts", name: "Test Grunts", base: "32mm", profiles: [{ M: '6"', W: "1" }] }]);
-  const s = deepFreeze(started([inf(1, "p1", 10, 10, 2)]));
+  const s = deepFreeze(mustering(started([inf(1, "p1", 10, 10, 2)])));
   const action = deepFreeze({ type: "roster_import", side: "p1", parsed: { name: "L", faction: "Grunts", detachments: [], units: [{ name: "Test Grunts" }, { name: "Missing" }] }, create: false,
     plan: [{ index: 0, roster: { name: "Test Grunts" }, loadout: [{ kind: "Grunt", gear: ["Rifle"] }, { kind: "Grunt", gear: ["Rifle"] }], unit: 1, sheet: "Test-Grunts" },
            { index: 1, roster: { name: "Missing" }, loadout: [], unit: null, sheet: null }] });
@@ -158,7 +160,7 @@ test("review fixes: the journal never blocks a proposal, roster import works on 
   assert.deepEqual([r.applied[0].linked, r.applied[0].skipped], [1, ["Missing"]]);
   E.useDatasheets([]);
 
-  const m = E.apply(E.apply(started([inf(1, "p1", 10, 10)]), { type: "layout", map_id: "m7" }).state, { type: "layout", map_id: null });
+  const m = E.apply(E.apply(mustering(started([inf(1, "p1", 10, 10)])), { type: "layout", map_id: "m7" }).state, { type: "layout", map_id: null });
   assert.equal("map_id" in m.state, false);
 });
 

@@ -775,8 +775,11 @@ var ACTION_TYPES = [
   "datasheet_fix",
   "move_start",
   "move_type",
-  "move_reset"
+  "move_reset",
+  "muster_map",
+  "muster_done"
 ];
+var MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) return "an action is an object";
@@ -1260,6 +1263,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
       }
       case "roster_import": {
         if (!SIDES.includes(c.side)) fail("side must be " + SIDES.join(" or "));
+        if (musterOver(state2)) fail(MUSTER_OVER);
         const plan = (c.plan || []).map((p) => ({
           ...p,
           unit: p.unit == null ? null : findUnit(state2, typeof p.unit === "object" ? p.unit.id : p.unit) || null,
@@ -1281,6 +1285,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       case "layout": {
+        if (musterOver(state2)) fail(MUSTER_OVER);
         if (c.map_id) state2.map_id = c.map_id;
         else delete state2.map_id;
         applied.push({ op, map_id: c.map_id || null });
@@ -1289,6 +1294,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
       // no map: a plain board
       case "player_setup": {
         if (!SIDES.includes(c.side)) fail("side must be " + SIDES.join(" or "));
+        if (musterOver(state2) && ["detachment", "disposition", "name"].some((k) => k in c)) fail(MUSTER_OVER);
         const patch = {};
         for (const k of ["detachment", "role", "disposition"]) if (k in c) patch[k] = c[k];
         if (Object.keys(patch).length) setPlayerSetup(state2, c.side, patch);
@@ -1299,6 +1305,35 @@ function applyAll(input, actions, world = {}, opts = {}) {
           else delete state2.setup.names[c.side];
         }
         applied.push({ op, side: c.side, ...patch, ..."name" in c ? { name: c.name } : {} });
+        break;
+      }
+      case "muster_map": {
+        if (!musterActive(state2)) fail("the map is chosen during Muster");
+        const cur = state2.setup.muster.map;
+        if (cur?.how === "preset") fail("this game's map is preset");
+        const id = c.map_id ?? null;
+        if (!["rolled", "picked"].includes(c.how)) fail("how must be rolled or picked");
+        let rec = { id, how: c.how };
+        if (c.how === "rolled") {
+          const options = Array.isArray(c.options) ? c.options.map(String) : [];
+          if (![1, 2, 3].includes(Number(c.roll))) fail("roll must be 1, 2 or 3");
+          if (options[Number(c.roll) - 1] !== id) fail("the roll doesn't give that map");
+          rec = { id, how: "rolled", roll: Number(c.roll), options };
+        }
+        if (id) state2.map_id = id;
+        else delete state2.map_id;
+        state2.setup.muster.map = rec;
+        applied.push({ op, map_id: id, how: c.how });
+        break;
+      }
+      case "muster_done": {
+        if (!musterActive(state2)) fail("Muster is not in progress");
+        const st = musterStatus(state2, []);
+        if (!st.armies.p1 || !st.armies.p2) fail("both sides need an army");
+        if (!st.map) fail("the map is not chosen");
+        logEntry(state2, { kind: "muster", map: st.map, armies: { p1: state2.rosters.p1.name, p2: state2.rosters.p2.name } });
+        state2.setup.muster.done = true;
+        applied.push({ op });
         break;
       }
       case "score": {
@@ -1392,6 +1427,23 @@ function setPlayerSetup(state2, side, patch) {
   state2.setup.players[side] = cur;
   return cur;
 }
+var musterActive = (state2) => !!state2?.setup?.muster && !state2.setup.muster.done;
+function musterOver(state2) {
+  const setup = state2?.setup || {};
+  return setup.muster ? !!setup.muster.done : !!(setup.deploying || setup.deployed || state2?.turn?.started);
+}
+function musterMaps(state2, maps = []) {
+  const a = playerSetup(state2, "p1").disposition, b = playerSetup(state2, "p2").disposition;
+  if (!a || !b) return { pair: null, options: [] };
+  const hit = (m) => m.disposition_a === a && m.disposition_b === b || m.disposition_a === b && m.disposition_b === a;
+  const options = (maps || []).filter(hit).sort((x, y) => String(x.variant ?? "").localeCompare(String(y.variant ?? ""))).map((m) => m.id);
+  return { pair: [a, b], options };
+}
+function musterStatus(state2, maps = []) {
+  const armies = { p1: !!state2?.rosters?.p1, p2: !!state2?.rosters?.p2 };
+  const map = state2?.setup?.muster?.map ?? null;
+  return { active: musterActive(state2), armies, map, ...musterMaps(state2, maps), ready: armies.p1 && armies.p2 && !!map };
+}
 var OBJECTIVE_RANGE = RULESET.objectiveRange;
 var OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
 var PILE_IN = RULESET.pileIn;
@@ -1460,7 +1512,7 @@ function logEntry(state2, entry) {
   state2.logSeq = Math.max(Number(state2.logSeq) || 0, ...state2.log.map((e2) => Number(e2.seq) || 0)) + 1;
   const m = moment(state2), t = state2.turn || {};
   const late = state2.asOf ? { late: { round: t.round, side: t.active, phase: t.phase } } : {};
-  const stage = !state2.asOf && !t.started ? { stage: state2.setup?.deploying || state2.setup?.deployed ? "deployment" : "setup" } : {};
+  const stage = !state2.asOf && !t.started ? { stage: musterActive(state2) ? "muster" : state2.setup?.deploying || state2.setup?.deployed ? "deployment" : "setup" } : {};
   const e = { round: m.round, side: m.active, phase: m.phase, at: entry.at || null, ...late, ...stage, ...entry, seq: state2.logSeq };
   state2.log.push(e);
   return e;
@@ -1582,7 +1634,7 @@ function deploymentStatus(state2) {
     placed[s] = roots.filter((u) => (u.locationState ?? "deployed") === "deployed").reduce((n, u) => n + placementCost(u), 0);
   }
   const active = !!setup.deploying && !state2?.turn?.started;
-  const pending = !active && !setup.deployed && !setup.deploying && (state2?.turn?.round ?? 1) === 1 && !attacker && SIDES.some((s) => remaining[s].length);
+  const pending = !active && !musterActive(state2) && !setup.deployed && !setup.deploying && (state2?.turn?.round ?? 1) === 1 && !attacker && SIDES.some((s) => remaining[s].length);
   let next = null;
   if (defender) {
     const left = SIDES.filter((s) => remaining[s].length);

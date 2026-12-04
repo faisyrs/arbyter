@@ -35,6 +35,32 @@ export function setPlayerSetup(state, side, patch) {
   state.setup.players[side] = cur;
   return cur;
 }
+/* ---------- muster: the stage before deployment where each side brings its army and the map is settled ---------- */
+/** True while the game is in Muster: it has a muster record that isn't done. */
+export const musterActive = (state) => !!state?.setup?.muster && !state.setup.muster.done;
+/** True once armies and the map are fixed: Muster is done, or (for a game with no muster record) deployment or the battle has begun. */
+export function musterOver(state) {
+  const setup = state?.setup || {};
+  return setup.muster ? !!setup.muster.done : !!(setup.deploying || setup.deployed || state?.turn?.started);
+}
+/** The maps the two sides' dispositions allow: `pair` is [side p1's, side p2's] (null when either is missing) and
+    `options` the ids of the catalogue maps stored for that pair in either order, by variant. */
+export function musterMaps(state, maps = []) {
+  const a = playerSetup(state, "p1").disposition, b = playerSetup(state, "p2").disposition;
+  if (!a || !b) return { pair: null, options: [] };
+  const hit = (m) => (m.disposition_a === a && m.disposition_b === b) || (m.disposition_a === b && m.disposition_b === a);
+  const options = (maps || []).filter(hit).sort((x, y) => String(x.variant ?? "").localeCompare(String(y.variant ?? ""))).map((m) => m.id);
+  return { pair: [a, b], options };
+}
+/** Where Muster stands, from the game alone: who has brought an army, the map chosen, and whether it can be finished. */
+export function musterStatus(state, maps = []) {
+  const armies = { p1: !!state?.rosters?.p1, p2: !!state?.rosters?.p2 };
+  const map = state?.setup?.muster?.map ?? null;
+  return { active: musterActive(state), armies, map, ...musterMaps(state, maps), ready: armies.p1 && armies.p2 && !!map };
+}
+/** The `setup.muster` of a new game: empty when the map comes from the lists, else the map is preset. */
+export const newMuster = ({ mapId, preset } = {}) => (preset ? { map: { id: mapId ?? null, how: "preset" } } : {});
+
 export const OBJECTIVE_RANGE = RULESET.objectiveRange; // fallback only: inches from the marker edge when no terrain area holds the marker
 export const OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
 export const PILE_IN = RULESET.pileIn;
@@ -133,7 +159,7 @@ export function logEntry(state, entry) {
   const m = moment(state), t = state.turn || {};
   const late = state.asOf ? { late: { round: t.round, side: t.active, phase: t.phase } } : {};
   // Before the battle starts the turn still reads round 1, command phase: say setup or deployment instead.
-  const stage = !state.asOf && !t.started ? { stage: state.setup?.deploying || state.setup?.deployed ? "deployment" : "setup" } : {};
+  const stage = !state.asOf && !t.started ? { stage: musterActive(state) ? "muster" : state.setup?.deploying || state.setup?.deployed ? "deployment" : "setup" } : {};
   const e = { round: m.round, side: m.active, phase: m.phase, at: entry.at || null, ...late, ...stage, ...entry, seq: state.logSeq };
   state.log.push(e);
   return e;
@@ -311,7 +337,7 @@ export function deploymentStatus(state) {
   const active = !!setup.deploying && !state?.turn?.started;
   // A new game with units still to place and no roles yet: deployment hasn't been set up.
   // (Also catches games that were advanced into round 1 without deploying.)
-  const pending = !active && !setup.deployed && !setup.deploying && (state?.turn?.round ?? 1) === 1 && !attacker && SIDES.some((s) => remaining[s].length);
+  const pending = !active && !musterActive(state) && !setup.deployed && !setup.deploying && (state?.turn?.round ?? 1) === 1 && !attacker && SIDES.some((s) => remaining[s].length);
   let next = null;
   if (defender) {
     const left = SIDES.filter((s) => remaining[s].length);
@@ -338,6 +364,7 @@ export function newGameState(state, { keep = "armies" } = {}) {
   for (const k of ["log", "logSeq", "journal", "asOf", "score", "turn"]) delete s[k];
   const names = s.setup?.names, players = s.setup?.players || {};
   s.setup = {};
+  if (!deployment) s.setup.muster = newMuster({});
   if (names && Object.keys(names).length) s.setup.names = names;
   if (deployment) {
     if (state.setup?.attacker) s.setup.attacker = state.setup.attacker;

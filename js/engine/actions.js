@@ -14,8 +14,9 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done"];
 
+const MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
 export function validateAction(a) {
@@ -420,6 +421,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       case "roster_import": {
         // An army list already parsed and matched (parsed, plan from E.parseArmyList / E.rosterPlan): units linked or added.
         if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
+        if (E.musterOver(state)) fail(MUSTER_OVER);
         // plan rows name their unit by id and their datasheet by slug (plain JSON); they are resolved in this state.
         const plan = (c.plan || []).map((p) => ({ ...p,
           unit: p.unit == null ? null : E.findUnit(state, typeof p.unit === "object" ? p.unit.id : p.unit) || null,
@@ -438,15 +440,44 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         applied.push({ op, obstacles: state.obstacles.length });
         break;
       }
-      case "layout": { if (c.map_id) state.map_id = c.map_id; else delete state.map_id; applied.push({ op, map_id: c.map_id || null }); break; } // no map: a plain board
+      case "layout": { if (E.musterOver(state)) fail(MUSTER_OVER); if (c.map_id) state.map_id = c.map_id; else delete state.map_id; applied.push({ op, map_id: c.map_id || null }); break; } // no map: a plain board
       case "player_setup": {
         // A player's detachment, role, disposition, or army name (null clears it).
         if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
+        if (E.musterOver(state) && ["detachment", "disposition", "name"].some((k) => k in c)) fail(MUSTER_OVER);
         const patch = {};
         for (const k of ["detachment", "role", "disposition"]) if (k in c) patch[k] = c[k];
         if (Object.keys(patch).length) E.setPlayerSetup(state, c.side, patch);
         if ("name" in c) { state.setup ??= {}; state.setup.names ??= {}; if (c.name) state.setup.names[c.side] = String(c.name); else delete state.setup.names[c.side]; }
         applied.push({ op, side: c.side, ...patch, ...("name" in c ? { name: c.name } : {}) });
+        break;
+      }
+      case "muster_map": {
+        if (!E.musterActive(state)) fail("the map is chosen during Muster");
+        const cur = state.setup.muster.map;
+        if (cur?.how === "preset") fail("this game's map is preset");
+        const id = c.map_id ?? null;
+        if (!["rolled", "picked"].includes(c.how)) fail("how must be rolled or picked");
+        let rec = { id, how: c.how };
+        if (c.how === "rolled") {
+          const options = Array.isArray(c.options) ? c.options.map(String) : [];
+          if (![1, 2, 3].includes(Number(c.roll))) fail("roll must be 1, 2 or 3");
+          if (options[Number(c.roll) - 1] !== id) fail("the roll doesn't give that map");
+          rec = { id, how: "rolled", roll: Number(c.roll), options };
+        }
+        if (id) state.map_id = id; else delete state.map_id;
+        state.setup.muster.map = rec;
+        applied.push({ op, map_id: id, how: c.how });
+        break;
+      }
+      case "muster_done": {
+        if (!E.musterActive(state)) fail("Muster is not in progress");
+        const st = E.musterStatus(state, []);
+        if (!st.armies.p1 || !st.armies.p2) fail("both sides need an army");
+        if (!st.map) fail("the map is not chosen");
+        E.logEntry(state, { kind: "muster", map: st.map, armies: { p1: state.rosters.p1.name, p2: state.rosters.p2.name } }); // logged while still in Muster, so it carries that stage
+        state.setup.muster.done = true;
+        applied.push({ op });
         break;
       }
       case "score": {

@@ -181,6 +181,7 @@ const placeText = (action) => { const a = canonicalArrival(action), id = Object.
 export function entryMoment(e, state) {
   if (e.stage === "deployment") return "Deployment";
   if (e.stage === "setup") return "Setup";
+  if (e.stage === "muster") return "Muster";
   return "R" + (e.round ?? "?") + " " + sideName(state, e.side) + " " + (PHASE_LABEL[e.phase] || e.phase || "");
 }
 /** entryMoment for a whole log. Entries written before stages were recorded are placed by position: everything up to
