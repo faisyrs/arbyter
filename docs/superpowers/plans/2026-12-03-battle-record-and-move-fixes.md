@@ -272,6 +272,25 @@ position; `routeView` drag-time cost label; card warning label; `recordGesture`)
     needs, and a turn that swings through a wall is flagged.
 - [ ] **Step 2: Run** `npm test` → all pass (or fix and note). **Step 3: Commit.**
 
+### Task 8: No code for data saved by older versions
+
+Mike: "Any code that rewrites old entries is just accumulated noise in the code. I don't care about the old games.
+They can be deleted." Every saved game is deleted (Mike runs the DELETE in
+`supabase/migrations/20261204_tabletop_history_drop_old.sql`), so code that exists only to read, convert or repair
+data written by an earlier version of the app goes.
+
+**Files:** `js/engine/*.js` (`upgradeState` and the `upgrade*` helpers, legacy branches in `recordMoves`/`joinPath`
+for entries without `paths`, history readers' old-row branches), `js/hud.js`, `index.html`, `server.ts`, `MCP.md`,
+tests that exercise removed paths.
+
+- [ ] **Step 1: List** every legacy path (grep for legacy, old, older, upgrade, saved before, pre-, fallback for a
+  missing field written by every current save) with what writes the shape it handles; keep any branch a current save
+  can still produce, and normalisation of input that arrives from outside a save (an imported army list, an AI
+  proposal) — those are not old data.
+- [ ] **Step 2: Remove** the rest, with the tests that only covered them. History readers assume every row has the
+  new columns (`keyframe`, `change`, `turn`, `log_seq`, `setup`).
+- [ ] **Step 3:** `npm test` green; commit — "Code that read games saved by earlier versions is gone".
+
 ### Rulings in this plan (no change made)
 
 - T2a: a correction visit's nudge doesn't recompute the stored cost on return; the live readout recomputes it, and a
