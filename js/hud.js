@@ -8,6 +8,7 @@ import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { tapTarget } from "./ui/targeting.js";
+import { rulesGate } from "./ui/rulesGate.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
@@ -39,6 +40,7 @@ const selUnit = () => (typeof unit === "function" ? unit() : null);
    identity, so the rest of the app reads the result as before. Unit objects are replaced; look units up again after. */
 const world = () => ({ map: activeCatalogMap ? { ...activeCatalogMap.map, features: features() } : null, terrain: terrain(), rules: (u) => unitRules(unitById(u.id) || u) });
 function act(action) {
+  if (MOVE_ACTIONS.has(action?.type ?? action?.op)) moveRules.refuse(); // no move without the rules that may lift its checks
   const r = E.apply(gs(), action, world(), { allow_overrun: true });
   const { units: next, ...rest } = r.state;
   units.splice(0, units.length, ...next);
@@ -51,10 +53,12 @@ const unitById = (id) => units.find((v) => v.id === id);
 /** A gesture finished on the board (a drag, a rotation, a placement) is recorded as the action it amounts to, so the
     saved revision's journal lists it; the board already shows its result. */
 // A whole-unit drag is one move (the other members of the unit follow it); a single model or a turn moves alone.
+// A drag's journal entry carries the corners it added to each model's route (model_routes), as an AI's move does.
 function recordGesture(id, type = "move", extra = {}) {
   const u = unitById(id);
   if (!u || replay) return;
-  E.recordAction(loadedMetadata, { type, unit: u.id, x: u.x, y: u.y, rotation: u.angle ?? 0, models: (u.models || []).map((m) => ({ x: m.x, y: m.y })), ...(extra.alone ? { alone: true } : {}) });
+  const routes = Array.isArray(extra.model_routes) && extra.model_routes.some((l) => l?.length) ? { model_routes: extra.model_routes } : {};
+  E.recordAction(loadedMetadata, { type, unit: u.id, x: u.x, y: u.y, rotation: u.angle ?? 0, models: (u.models || []).map((m) => ({ x: m.x, y: m.y })), ...routes, ...(extra.alone ? { alone: true } : {}) });
 }
 window.recordGesture = recordGesture;
 window.recordAction = (action) => { if (!replay) E.recordAction(loadedMetadata, action); };
@@ -215,20 +219,25 @@ window.awayFromStart = (u, mi = -1) => {
 /** Back to start: the unit (or one model, mi) returns to where its current move began, with its route cleared. */
 window.resetToStart = (u, mi = -1) => {
   if (!u || replay) return;
+  if (window.canDrag?.(u) === false) { refuseMove(); return; } // only a unit the player may move now
   snap();
   try { act({ type: "move_reset", unit: u.id, ...(mi >= 0 ? { model: mi } : {}) }); } catch (e) { history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
   commit("move", u.name + " back to start");
 };
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Backspace") return;
+/** Backspace: Back to start for the hovered model (Model mode) or the hovered, else selected, unit (Unit mode). A key it
+    does nothing with is left to the page: during a replay, or on a unit the player can't move now. */
+function backspaceReset(e) {
+  if (e.key !== "Backspace" || replay) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,select,textarea,[contenteditable]") || document.querySelector("dialog[open]")) return;
   const h = hover && unitById(hover.id);
   if (modelMode && !h) return; // Model mode acts on the hovered model only
   const u = h || unitById(selected);
   if (!u || u.locationState !== "deployed") return;
+  if (window.canDrag?.(u) === false) { window.refuseMove?.(); return; }
   e.preventDefault();
   window.resetToStart(u, modelMode ? hover.mi : -1);
-});
+}
+document.addEventListener("keydown", backspaceReset);
 scoreBtn.onclick = () => openSummary();
 const phaseBar = el("div", { id: "phaseBar", role: "toolbar", "aria-label": "Phase actions" });
 $("bottom-bar").before(phaseBar);
@@ -894,25 +903,39 @@ const KIND_LABEL = { move: "Move", advance: "Advance", fall_back: "Fall Back", c
 const LIFT_LABEL = { pass_models: "moving through models", cross_dense: "crossing dense walls", cross_solid: "crossing solid terrain", end_engaged: "ending within engagement range" };
 const ROUTE_RED = "#ff5252";
 // The rules that can lift a move's checks: the unit's own and its attached units', the army's and the detachment's, built
-// as the MCP server builds them. The library loads once, in the background; until then a unit has no such rules.
-let moveLib = null, moveLibP = null;
+// as the MCP server builds them. They load as part of loading a game (and of opening the offline board); until they are
+// in, the board takes no moves and no check is worked out (moveRules, js/ui/rulesGate.js).
+const MOVE_ACTIONS = new Set(["move", "pile_in", "consolidate", "move_start", "move_type", "move_reset"]);
+const moveRules = rulesGate(loadMoveLib, () => { unitRulesCache.clear(); readoutKey = null; updateBanner(); render(); });
 const unitRulesCache = new Map();
 function unitRules(u) {
   if (!u) return [];
-  if (!moveLib) { primeMoveRules(); return []; }
+  if (!moveRules.ready) throw Error("Move rules are not loaded");
   const st = gs(), sheets = groupOf(u).map((v) => sheetFor(v)).filter(Boolean);
   const faction = sheets[0] ? E.stratFaction(sheets[0]) : E.sideFaction(st, u.side), detachment = E.playerSetup(st, u.side).detachment || null;
   const key = [detachment, faction, ...sheets.map((s) => s.name)].join("|"), hit = unitRulesCache.get(u.id);
   if (hit?.key === key) return hit.rules;
-  const rules = E.rulesForUnit({ rules: moveLib.rules, strats: [], abilities: moveLib.abilities }, sheets, { detachment, faction });
+  const rules = E.rulesForUnit({ rules: moveRules.lib.rules, strats: [], abilities: moveRules.lib.abilities }, sheets, { detachment, faction });
   unitRulesCache.set(u.id, { key, rules });
   return rules;
 }
-// Loading starts as soon as the page is up (and again for each game), so a drag's tidy normally has the rules.
-const primeMoveRules = () => { if (!moveLib) moveLibP ??= loadLib().then((l) => { moveLib = { rules: l.rules, abilities: l.abilities || {} }; unitRulesCache.clear(); render(); })
-  .catch(() => { moveLib = { rules: null, abilities: {} }; }); };
-const resetMoveRules = () => { moveLib = null; moveLibP = null; unitRulesCache.clear(); setTimeout(primeMoveRules, 0); };
-setTimeout(primeMoveRules, 0);
+/** Load the move rules for the game being opened. Content read while signed out, or from a read that failed, is read
+    again once signed in; a library already loaded from the database is kept. A failed read is a failed load. */
+function ensureMoveRules() {
+  const fresh = !!cloudSession && ["rules", "abilities"].some((k) => provisional.has(k));
+  return moveRules.ensure(fresh);
+}
+const retryMoveRules = () => moveRules.retry();
+async function loadMoveLib() {
+  dropProvisionalContent();
+  const [r, abilities] = await Promise.all([loadRules(), loadAbilities()]);
+  const failed = ["rules", "abilities"].find((k) => contentError.has(k));
+  if (failed) throw Error(contentError.get(failed));
+  return { rules: r, abilities: abilities || {} };
+}
+/** While the move rules load (or after they failed), a move is refused: the notice is shown and true returned. */
+function refuseMove() { const n = moveRules.notice(); if (n) toast(n, 4000); return !!n; }
+window.refuseMove = refuseMove;
 
 /* The check is memoised per unit on everything it reads: the unit's models, route, type, ticks and allowance, the phase,
    the enemy positions and the terrain. While a drag is on, it is worked out at most once per animation frame. */
@@ -920,9 +943,10 @@ const checkMemo = new Map();
 const frameBusy = new Set();
 let frameStale = false;
 function checkKey(st, u, rules) {
-  const enemies = (st.units || []).filter((v) => v.side !== u.side && E.isOnTable(v)).map((v) => [v.id, v.x, v.y, v.angle, (v.models || []).filter((m) => !m.slain).length]);
+  const enemies = (st.units || []).filter((v) => v.side !== u.side && E.isOnTable(v)).map((v) => [v.id, v.x, v.y, v.angle, (v.models || []).map((m) => (m.slain ? 0 : [m.x, m.y, m.angle || 0]))]);
+  const lifts = rules.filter((r) => r.lifts?.length).map((r) => [r.name, r.lifts]);
   return JSON.stringify([st.turn?.round, st.turn?.phase, st.turn?.active, u.x, u.y, u.angle, (u.models || []).map((m) => [m.x, m.y, m.angle || 0]), u.routes, u.origin,
-    E.moveType(st, u), u.moveTicks || [], E.allowance(u), u.moveCost, rules.length, enemies, (st.obstacles || []).length, activeCatalogMap?.map?.id ?? null]);
+    E.moveType(st, u), u.moveTicks || [], E.allowance(u), u.moveCost, rules.length, lifts, enemies, st.obstacles || [], activeCatalogMap?.map?.id ?? null]);
 }
 function checkOf(u) {
   // Contact points (`at`) are worked out only while the Movement paths layer shows them.
@@ -947,7 +971,7 @@ function routeView(u) {
 }
 /** The check of a unit that has moved this phase (it stands away from where its move began), else null. */
 function movedCheck(u) {
-  if (!u || !E.isOnTable(u) || !u.origin || replay) return null;
+  if (!u || !moveRules.ready || !E.isOnTable(u) || !u.origin || replay) return null;
   const { v, raw } = routeView(u);
   if (!raw && !window.awayFromStart?.(u)) return null;
   return checkOf(raw ? v : u);
@@ -955,16 +979,30 @@ function movedCheck(u) {
 const liftsFor = (u) => E.moveLifts(unitRules(u), E.moveType(gs(), u), u.moveTicks || []).lifted;
 
 /** On release of a drag that moved: each dragged unit's path joins its route, which is tidied. */
+/** On release of a drag that moved (or a turn): each dragged unit's path joins its route, which is tidied. Returns, per
+    unit, the corners the drag added to each model's route ([x, y], the AI's model_routes): the tidied route after the
+    part that was there before. */
 window.finishRoute = (d) => {
-  if (replay || !d || E.deploymentStatus(gs()).active) return;
+  const added = new Map();
+  if (replay || !d || E.deploymentStatus(gs()).active) return added;
   const st = gs(), ctx = terrain();
   for (const r of d.raw || [{ id: d.id, paths: [] }]) {
     const u = unitById(r.id);
     if (!u || u.placing || !E.isOnTable(u)) continue;
-    const lifted = liftsFor(u);
+    const lifted = liftsFor(u), before = Array.isArray(u.routes) && u.routes.length === u.models.length ? u.routes : E.routesOf(u).map((l) => l.slice(0, 1));
     E.extendRoutes(u, r.paths);
     E.tidyRoutes(st, u, ctx, lifted);
+    added.set(u.id, u.routes.map((l, i) => {
+      const old = before[i] || [];
+      let k = 0;
+      while (k < old.length && k < l.length && old[k][0] === l[k][0] && old[k][1] === l[k][1]) k++;
+      const rest = l.slice(k), from = l[k - 1];
+      // A model the drag left where it was adds nothing.
+      if (from && rest.every((p) => Math.hypot(p[0] - from[0], p[1] - from[1]) < 0.01)) return [];
+      return rest.map((p) => [E.round2(p[0]), E.round2(p[1])]);
+    }));
   }
+  return added;
 };
 /** The routes on the board, under the models: the selected unit's and every unit's moved this phase. With the Movement
     paths layer on, each model's centre line is drawn in the side's colour with a dark edge and corners as dots, over the route's
@@ -1058,7 +1096,9 @@ document.head.append(el("style", {}, `
 #moveReadout{position:absolute;left:8px;bottom:44px;z-index:5;max-width:min(440px,calc(100% - 32px));max-height:45%;overflow:auto;background:#14242df0;border:1px solid #4e6878;border-radius:10px;padding:6px 9px;font-size:12px;line-height:1.35;color:#eef5f8;box-shadow:0 6px 18px #0008}
 #moveReadout[hidden]{display:none}#moveReadout .head{font-weight:700}#moveReadout .bad{color:#ff8a80}#moveReadout .ok{color:#8fe3a8}
 #moveReadout .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;align-items:center}#moveReadout label{display:flex;gap:6px;align-items:center;margin-top:3px}
-#moveReadout input[type=checkbox]{width:20px;height:20px;margin:0}#moveReadout button,#moveReadout select{padding:4px 8px;font-size:12px}
+#moveReadout input[type=checkbox]{width:20px;height:20px;margin:0}#moveReadout button,#moveReadout select{padding:4px 8px;font-size:12px;min-height:32px}
+@media(pointer:coarse){#moveReadout button,#moveReadout select{min-height:44px}}
+#boardArea.withBanner #moveReadout{bottom:calc(var(--banner-top) + 8px)}
 @media(max-width:640px){#moveReadout{left:16px;right:16px;max-width:none}}`));
 const moveReadout = el("div", { id: "moveReadout", hidden: true });
 $("boardArea").append(moveReadout);
@@ -1067,7 +1107,7 @@ let readoutKey = null;
     follows, so the move's log entry matches the readout. */
 function setTick(id, rule, on) {
   const u = unitById(id);
-  if (!u) return;
+  if (!u || refuseMove()) return;
   snap();
   for (const v of membersOf(u)) {
     const t = new Set(v.moveTicks || []);
@@ -1085,9 +1125,10 @@ function restoreCost(u) {
 }
 function tidyRoute(id) {
   const u = unitById(id);
-  if (!u) return;
+  if (!u || refuseMove()) return;
   snap();
-  for (const v of membersOf(u)) if (v.origin && E.isOnTable(v)) E.tidyRoutes(gs(), v, terrain(), liftsFor(v));
+  // The route first reaches where the models stand (a model moved since without a drag), then is tidied.
+  for (const v of membersOf(u)) if (v.origin && E.isOnTable(v)) { E.extendRoutes(v, []); E.tidyRoutes(gs(), v, terrain(), liftsFor(v)); }
   commit("move", u.name + ": route tidied");
 }
 function setKind(id, kind) {
@@ -1097,6 +1138,13 @@ function setKind(id, kind) {
   try { act({ type: "move_type", unit: u.id, kind }); } catch (e) { history.pop(); toast(e.message); return; }
   restoreCost(unitById(u.id));
   commit("move", u.name + ": " + KIND_LABEL[kind]);
+}
+/** The readout's first line: the move's type and allowance, its cost and what is left. While dragging, the path drawn so
+    far is not yet tidied, so the cost is "about"; released and tidied, it is exact. */
+function readoutHead(u, chk, dragging) {
+  const al = chk.allowance, about = dragging ? "about " : "";
+  return u.name + " · " + KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″") + " · used " + about + format(chk.cost) + "″ ("
+    + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + about + format(Math.max(0, chk.left)) + "″ left");
 }
 function updateReadout() {
   const moving = drag?.type === "move" && drag.raw?.some((r) => r.paths.some((p) => p.length > 1));
@@ -1108,10 +1156,7 @@ function updateReadout() {
   moveReadout.hidden = false;
   if (key === readoutKey) return; // an open type chip or a focused tick box survives a redraw
   readoutKey = key;
-  const al = chk.allowance;
-  const head = u.name + " · " + KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″") + " · used " + format(chk.cost) + "″ ("
-    + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + format(Math.max(0, chk.left)) + "″ left");
-  const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, head)];
+  const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, readoutHead(u, chk, !!dragged))];
   for (const text of E.issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
   const labelOf = (checks) => checks.map((c) => LIFT_LABEL[c] || c).join(" and ");
   const box = (rule, checks, on, when) => {
@@ -1141,13 +1186,13 @@ const baseLoad = window.cloudLoadState;
 let gameMapId = null;
 window.cloudLoadState = async function (state) {
   gameMapId = state?.map_id || null;
-  resetMoveRules();
   await baseLoad(state);
   for (const u of units) if (E.isOnTable(u) && u.models?.length === 1) E.recentreUnit(u); // a lone model is the unit: its centre sits on it
   gs();
   if (sheetsRaw) applySheets(); else loadSheets().then(() => render());
   losTarget = null;
   render();
+  await ensureMoveRules(); // the board takes moves once the game's rules are in (a failure leaves it read-only, with Retry)
 };
 
 /* ---------- top bar ---------- */
@@ -1237,7 +1282,7 @@ function updateCard() {
   {
     // The move's problems, as the move readout lists them.
     const chk = movedCheck(u);
-    const issues = chk ? E.issueLines(chk) : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0) : [];
+    const issues = chk ? E.issueLines(chk) : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0, "stands on") : [];
     if (issues.length) head.append(el("span", { title: issues.join("; "), style: "color:#ff8a65" }, "⚠"));
     if (issues.length) body.append(el("div", { style: "color:#ff8a65" }, ruleText(issues.join("; "))));
   }
@@ -1644,11 +1689,12 @@ function drawStrats(b, u, s, rebuild) {
 /* Content (army/detachment rules and the core glossary, unit abilities, stratagems) comes from the database for a
    signed-in player. Signed out, or if a read fails, a source is empty and marked provisional; once the player is signed
    in, the 6-second tick reloads just those sources. Each source has one request in flight at a time. */
-const provisional = new Set();
+const provisional = new Set(), contentError = new Map(); // contentError: the sources whose last read failed, and why
 const EMPTY_DOC = { rules: () => ({ factions: {}, detachments: {}, core: [] }), abilities: () => ({ units: {} }) };
 async function contentDoc(key) {
   let body = null;
-  try { if (cloudSession) body = (await cloudRequest("/rest/v1/content_documents?key=eq." + key + "&select=body&limit=1"))?.[0]?.body || null; } catch { body = null; }
+  contentError.delete(key);
+  try { if (cloudSession) body = (await cloudRequest("/rest/v1/content_documents?key=eq." + key + "&select=body&limit=1"))?.[0]?.body || null; } catch (e) { body = null; contentError.set(key, e.message); }
   if (body) provisional.delete(key); else provisional.add(key);
   return body || EMPTY_DOC[key]();
 }
@@ -1804,7 +1850,7 @@ canvas.addEventListener("pointerdown", (e) => {
   const st = { kind: "tap", hit, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, t: performance.now(), pointerId: e.pointerId, pointerType: e.pointerType };
   tapState = st;
   clearTimeout(holdTimer);
-  holdTimer = setTimeout(() => { if (tapState !== st || st.panning) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit); }, 550);
+  holdTimer = setTimeout(() => { if (tapState !== st || st.panning) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit, modelIndexAt(hit, p)); }, 550);
 }, { capture: true });
 
 // While choosing targets, a press on a unit that moves more than 8 px pans the board instead of tapping.
@@ -1830,7 +1876,7 @@ canvas.addEventListener("pointerup", (e) => {
 
 /* ---------- moving follows the phase ---------- */
 // Whether a drag may move this unit now (the engine decides by phase); a drag on any other unit pans the board.
-window.canDrag = (u) => E.canDragUnit(gs(), u);
+window.canDrag = (u) => moveRules.ready && E.canDragUnit(gs(), u);
 const MOVE_LABEL = { move: "Normal", advance: "Advance", fall_back: "Fall Back", charge: "Charge", pile_in: "Pile In", consolidate: "Consolidate", surge: "Surge", reactive: "Reactive", other: "Other" };
 const moveDefault = (u, mode) => (mode === "pile_in" || mode === "consolidate" ? E.PILE_IN : Number(u.move) || 0);
 /** "Move…" in the unit menu: start a move of a chosen type, in any phase, from where the unit stands. */
@@ -1844,6 +1890,7 @@ function openMoveSheet(u) {
       el("div", { class: "flex" }, pick, num, "″",
         btn("Start", () => {
           if (!(inches >= 0)) return toast("Enter the inches the move allows.");
+          if (refuseMove()) return;
           snap(); act({ type: "move_start", unit: u.id, mode, allowance: inches }); d.close();
           selected = u.id; commit("save", u.name + ": " + (MOVE_LABEL[mode] || mode) + " move, " + inches + "″");
         }, { cls: "primary" })));
@@ -2216,10 +2263,13 @@ async function cinemaReplay(e, state) {
 
 /* ---------- rule tips: actions emit events; matching rules pop up as chips at the top of the board ---------- */
 let abilityLib = null, abilityP = null;
-async function loadLib() {
-  const [r, st] = await Promise.all([loadRules(), loadStrats()]);
+async function loadAbilities() {
   if (!abilityLib) abilityLib = await (abilityP ??= contentDoc("abilities").then((d) => { abilityP = null; return d.units || {}; }));
-  return { rules: r, strats: st, abilities: abilityLib };
+  return abilityLib;
+}
+async function loadLib() {
+  const [r, st, abilities] = await Promise.all([loadRules(), loadStrats(), loadAbilities()]);
+  return { rules: r, strats: st, abilities };
 }
 const EVENT_LABEL = { advance: "Advance", fall_back: "Fall back", normal_move: "Move", remain_stationary: "Stationary", ingress: "Arriving", disembark: "Disembark", deploy: "Deploy", select_to_shoot: "Shooting", charge: "Charge", select_to_fight: "Fight", pile_in: "Pile in", consolidate: "Consolidate", nerve_test: "Nerve test", targeted: "Under attack", command_phase: "Command phase", destroyed: "Destroyed" };
 let tipSeq = 0;
@@ -2693,14 +2743,21 @@ $("boardArea").append(banner);
 let bannerHidden = "";
 function updateBanner() {
   let text = "", action = null;
-  if (!cloudSession) { text = "Not signed in — showing the offline sample board. Sign in to load your saved game and its map."; action = ["Sign in", () => { $("barMenu").click(); $("cloudEmail")?.scrollIntoView({ block: "center" }); $("cloudEmail")?.focus(); }]; }
+  const rulesNotice = moveRules.notice();
+  if (rulesNotice) { text = rulesNotice; action = moveRules.status === "failed" ? ["Retry", retryMoveRules] : null; }
+  else if (!cloudSession) { text = "Not signed in — showing the offline sample board. Sign in to load your saved game and its map."; action = ["Sign in", () => { $("barMenu").click(); $("cloudEmail")?.scrollIntoView({ block: "center" }); $("cloudEmail")?.focus(); }]; }
   else if (cloudRevision === null) { text = "Signed in. Load a game to see its map."; action = ["Games", () => $("barGames").click()]; }
   else if (!activeCatalogMap && gameMapId) { text = "This game's map didn't load."; action = ["Retry", async () => { try { activeCatalogMap = await fetchCatalogMap(gameMapId); render(); } catch (e) { toast("Map load failed: " + e.message); } }]; }
-  if (text && text === bannerHidden) text = "";
+  if (text && text === bannerHidden && !rulesNotice) text = "";
   banner.style.display = text ? "block" : "none";
-  if (text) { const t = text; banner.replaceChildren(text, " ", action ? btn(action[0], action[1]) : "", " ", btn("×", () => { bannerHidden = t; updateBanner(); })); }
+  if (text) { const t = text; banner.replaceChildren(text, " ", action ? btn(action[0], action[1]) : "", " ", rulesNotice ? "" : btn("×", () => { bannerHidden = t; updateBanner(); })); }
+  // The move readout sits above the banner while both show.
+  const area = $("boardArea");
+  area.classList.toggle("withBanner", !!text);
+  if (text) area.style.setProperty("--banner-top", area.clientHeight - banner.offsetTop + "px");
 }
 setInterval(updateBanner, 1500);
+ensureMoveRules(); // the offline board (or the game the saved sign-in opens) takes moves once the rules are in
 
 // After sign-in with no game selected, open the most recently played game automatically.
 let autoLoaded = false;

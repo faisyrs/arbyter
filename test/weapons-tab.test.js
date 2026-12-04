@@ -238,7 +238,7 @@ test("drags follow the phase; Move… starts any other move", () => {
   assert.match(html, /data-act="move"/);
   assert.match(html, /u\.visitSpent\|\|0/);
   assert.doesNotMatch(html, /u\.move\+u\.bonus-u\.spent/, "every readout goes through the allowance helper");
-  assert.match(src, /window\.canDrag = \(u\) => E\.canDragUnit\(gs\(\), u\)/);
+  assert.match(src, /window\.canDrag = \(u\) => moveRules\.ready && E\.canDragUnit\(gs\(\), u\)/);
   assert.match(src, /type: "move_start"/);
 });
 
@@ -317,7 +317,8 @@ test("Back to start is in the hold menu and on Backspace", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8"), src = appSource();
   assert.match(html, /data-act="reset"/);
   assert.match(html, /act==='reset'/);
-  assert.match(src, /e\.key !== "Backspace"\) return;[\s\S]{0,600}window\.resetToStart\(/);
+  assert.match(src, /e\.key !== "Backspace" \|\| replay\) return;[\s\S]{0,800}window\.resetToStart\(/);
+  assert.match(src, /document\.addEventListener\("keydown", backspaceReset\)/);
   assert.match(src, /window\.resetToStart = /);
   assert.match(src, /if \(modelMode && !h\) return;/); // Model mode acts on the hovered model only
 });
@@ -326,8 +327,8 @@ test("a drag records its path and is tidied on release", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const move = html.slice(html.indexOf("canvas.addEventListener('pointermove'"), html.indexOf("canvas.addEventListener('pointerup'"));
   assert.match(move, /drag\.raw/, "each move frame records the dragged models' points");
-  const up = html.slice(html.indexOf("canvas.addEventListener('pointerup'"), html.indexOf("canvas.addEventListener('pointercancel'"));
-  assert.match(up, /finishRoute[\s\S]*recordGesture/, "the route is tidied before the move is recorded");
+  const settle = html.slice(html.indexOf("function settleDrag("), html.indexOf("canvas.addEventListener('pointerup'"));
+  assert.match(settle, /finishRoute[\s\S]*recordGesture/, "the route is tidied before the move is recorded");
   const turn = html.slice(html.indexOf("function rotateDuringDrag("), html.indexOf("function rotateUnit("));
   assert.match(turn, /recordRaw\(\)/, "a turn during a drag adds points too");
   assert.match(html, /window\.drawRoutes\?\.\(ctx\)[\s\S]{0,200}drawMarker\(u,/, "routes are drawn under the markers");
@@ -350,8 +351,8 @@ test("a flagged model's red ring is drawn over the models; the info chip and sta
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8"), src = appSource();
   assert.match(html, /drawMarker\(u,[^;]*\)\);window\.drawRouteRings\?\.\(ctx\)/, "rings after the markers");
   assert.match(src, /window\.drawRouteRings = /);
-  const up = html.slice(html.indexOf("canvas.addEventListener('pointerup'"), html.indexOf("canvas.addEventListener('pointercancel'"));
-  assert.match(up, /finishRoute\?\.\(drag\);[^}]*moveStatus\(gu\)/, "the status line is written again once the route is tidied");
+  const settle = html.slice(html.indexOf("function settleDrag("), html.indexOf("canvas.addEventListener('pointerup'"));
+  assert.match(settle, /finishRoute\?\.\(drag\);[^}]*moveStatus\(gu\)/, "the status line is written again once the route is tidied");
   assert.match(html, /'″ left'/);
   assert.match(html, /window\.moveLeft\?\.\(u\)\?\?\(allowOf\(u\)-u\.spent\)\)\)\+'″ left'/, "the info chip shows the move check's left");
   assert.match(src, /E\.issueLines\(chk\)/, "the readout's problem lines are the engine's, as the AI's warnings are");
@@ -389,4 +390,212 @@ test("the Movement paths layer shows each route's centre lines over its shadow; 
   assert.match(hud, /E\.routeShadow\(u, i, r\)/, "the shadow comes from the engine");
   assert.match(draw, /globalAlpha = 0\.3; g\.fillStyle = FILL\[u\.side\]/, "the shadow is in the side's strong colour, not its pale tint");
   assert.match(draw, /strokeStyle = "#1b1b1b"; g\.lineWidth = 4\.5/, "the centre line has a dark edge so it reads on pale ground");
+});
+
+/* ---------- board fixes: handlers evaluated with stubs ---------- */
+const hudText = () => readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+const pageText = () => readFileSync(new URL("../index.html", import.meta.url), "utf8");
+/** The source of one function (or assignment) from `start` to the brace that closes its body. */
+function sourceOf(text, start) {
+  const i = text.indexOf(start);
+  assert.ok(i >= 0, "found " + start);
+  // The body's brace comes after the parameter list, which may hold a default such as `= {}`.
+  let k = text.indexOf("(", i), depth = 0;
+  for (let j = k; j < text.length; j++) {
+    if (text[j] === "(") depth++;
+    else if (text[j] === ")" && --depth === 0) { k = text.indexOf("{", j); break; }
+  }
+  for (let j = k; j < text.length; j++) {
+    if (text[j] === "{") depth++;
+    else if (text[j] === "}" && --depth === 0) return text.slice(i, j + 1);
+  }
+  throw Error("unclosed " + start);
+}
+/** Evaluate a function's source with the named free variables bound; returns what `ret` names. */
+const bind = (src, ret, vars) => new Function(...Object.keys(vars), src + ";\nreturn " + ret + ";")(...Object.values(vars));
+
+test("the move rules lock: loading refuses moves with the notice, a failed load shows its error until a retry succeeds", async () => {
+  const { rulesGate } = await import("../js/ui/rulesGate.js");
+  let calls = 0, fail = true;
+  const g = rulesGate(async () => { calls++; if (fail) throw Error("network down"); return { rules: [1] }; });
+  assert.equal(g.ready, false, "locked before anything loads");
+  assert.equal(g.notice(), "Loading rules…");
+  assert.throws(() => g.refuse(), /^Error: Loading rules…$/);
+  const a = g.ensure(), b = g.ensure();
+  assert.equal(a, b, "one load at a time");
+  await a;
+  assert.equal(calls, 1);
+  assert.equal(g.ready, false, "a failed load keeps the board read-only");
+  assert.equal(g.status, "failed");
+  assert.match(g.notice(), /network down/);
+  assert.throws(() => g.refuse(), /network down/);
+  fail = false;
+  await g.retry();
+  assert.equal(g.ready, true, "a retry that succeeds unlocks the board");
+  assert.equal(g.notice(), null);
+  assert.doesNotThrow(() => g.refuse());
+  assert.deepEqual(g.lib, { rules: [1] });
+  await g.ensure();
+  assert.equal(calls, 2, "a loaded library is not fetched again");
+  let release;
+  fail = false;
+  const slow = rulesGate(() => new Promise((r) => { release = r; }));
+  await Promise.resolve(); slow.ensure();
+  assert.equal(slow.notice(), "Loading rules…");
+  release({ rules: [] }); await slow.ensure();
+  assert.equal(slow.ready, true);
+  const fresh = slow.ensure(true);
+  assert.equal(slow.ready, false, "a fresh load locks the board until it is in");
+  release({ rules: [2] }); await fresh;
+  assert.deepEqual(slow.lib, { rules: [2] });
+});
+
+test("move rules load as part of loading a game; until they are in, no move is taken and no check answers", async () => {
+  const hud = hudText(), html = pageText();
+  assert.doesNotMatch(hud, /primeMoveRules|resetMoveRules/, "no lazy load on first use");
+  assert.match(sourceOf(hud, "window.cloudLoadState = async function"), /await ensureMoveRules\(/, "loading a game waits for its rules");
+  assert.match(hud, /\nensureMoveRules\(\);/, "the offline board loads them as it starts");
+  const { rulesGate } = await import("../js/ui/rulesGate.js");
+  const gate = rulesGate(async () => ({ rules: [], abilities: {} }));
+  // A move action is refused with the notice; anything else goes through.
+  const applied = [];
+  const E = { apply: (st, a) => { applied.push(a.type); return { state: { units: [] } }; } };
+  const act = bind(sourceOf(hud, "function act("), "act", { E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate, MOVE_ACTIONS: new Set(["move", "move_reset"]) });
+  assert.throws(() => act({ type: "move", unit: 1, x: 1, y: 1 }), /Loading rules…/);
+  act({ type: "dice" });
+  assert.deepEqual(applied, ["dice"]);
+  // No check while the rules load: the unit's rules are never answered without them.
+  const unitRules = bind(sourceOf(hud, "function unitRules("), "unitRules", { moveRules: gate, gs: () => ({}), groupOf: () => [], sheetFor: () => null, E: {}, unitRulesCache: new Map() });
+  assert.throws(() => unitRules({ id: 1 }), /not loaded/);
+  const movedCheck = bind(sourceOf(hud, "function movedCheck("), "movedCheck", { moveRules: gate, E: { isOnTable: () => true }, replay: null, routeView: (u) => ({ v: u, raw: null }), window: { awayFromStart: () => true }, checkOf: () => { throw Error("checked without rules"); } });
+  assert.equal(movedCheck({ id: 1, origin: {} }), null);
+  await gate.ensure();
+  assert.doesNotThrow(() => act({ type: "move", unit: 1, x: 1, y: 1 }));
+  // Drags and turns don't start while the board is locked, and the board says why.
+  assert.match(hud, /window\.canDrag = \(u\) => moveRules\.ready && E\.canDragUnit\(/);
+  assert.match(html, /if\(mode==='rotate'&&window\.refuseMove\?\.\(\)\)return;/, "a turn is refused too");
+  assert.match(html, /window\.canDrag\?\.\(u\)===false\)\{window\.refuseMove\?\.\(\);/, "a refused drag shows the notice");
+  assert.match(sourceOf(hud, "function updateBanner("), /moveRules\.notice\(\)[\s\S]*"Retry"[\s\S]*retryMoveRules/, "the banner shows the notice, with Retry after a failure");
+});
+
+test("a touch long-press on a model opens the menu with that model's index", () => {
+  const html = pageText(), hud = hudText();
+  const at = bind(sourceOf(html, "function modelIndexAt("), "modelIndexAt", { modelAt: (p) => (p.x === 1 ? { id: 7, mi: 3 } : p.x === 2 ? { id: 8, mi: 0 } : null) });
+  assert.equal(at({ id: 7 }, { x: 1 }), 3);
+  assert.equal(at({ id: 7 }, { x: 2 }), -1, "a model of another unit is not this unit's");
+  assert.equal(at({ id: 7 }, { x: 3 }), -1);
+  assert.match(html, /showContext\(u,modelIndexAt\(u,p\)\)/, "a long-press on a unit that can't be dragged");
+  assert.match(hud, /showContext\(hit, modelIndexAt\(hit, p\)\)/, "a long-press while choosing targets");
+});
+
+test("Backspace: nothing during replay or on a unit that can't be dragged; Model mode resets the hovered model, Unit mode the unit", () => {
+  const hud = hudText();
+  const run = (o) => {
+    const resets = [], e = { key: "Backspace", target: {}, prevented: false, preventDefault() { this.prevented = true; } };
+    const u1 = { id: 1, locationState: "deployed" }, u2 = { id: 2, locationState: "deployed" };
+    const f = bind(sourceOf(hud, "function backspaceReset("), "backspaceReset", {
+      hover: o.hover ?? null, modelMode: !!o.modelMode, selected: 1, replay: o.replay ?? null, unitById: (id) => [u1, u2].find((u) => u.id === id),
+      window: { canDrag: (u) => o.canDrag?.(u) ?? true, resetToStart: (u, mi) => resets.push([u.id, mi]) }, document: { querySelector: () => null } });
+    f(e);
+    return { resets, prevented: e.prevented };
+  };
+  assert.deepEqual(run({ replay: {} }), { resets: [], prevented: false }, "replay: the key is left alone");
+  assert.deepEqual(run({ canDrag: () => false }), { resets: [], prevented: false }, "a unit the player can't drag");
+  assert.deepEqual(run({ modelMode: true }), { resets: [], prevented: false }, "Model mode with nothing hovered");
+  assert.deepEqual(run({ modelMode: true, hover: { id: 2, mi: 3 } }), { resets: [[2, 3]], prevented: true });
+  assert.deepEqual(run({}), { resets: [[1, -1]], prevented: true }, "Unit mode: the selected unit");
+  // Back to start from the menu (or the readout) refuses a unit the player can't drag.
+  const calls = [];
+  const reset = bind(sourceOf(hud, "window.resetToStart = "), "window.resetToStart", { window: { canDrag: () => false }, replay: null, snap: () => calls.push("snap"), act: () => calls.push("act"), history: [], toast() {}, commit: () => calls.push("commit"), refuseMove: () => false });
+  reset({ id: 1, name: "A" }, -1);
+  assert.deepEqual(calls, []);
+  assert.match(pageText(), /\[data-act="reset"\]'\)\.hidden=!window\.awayFromStart\?\.\(u,contextModel\)\|\|window\.canDrag\?\.\(u\)===false/, "the menu hides it then");
+});
+
+test("a unit's move check is redone when an enemy model moves within its unit, terrain is edited, or a rule's lifts change", () => {
+  const checkKey = bind(sourceOf(hudText(), "function checkKey("), "checkKey", { E: { moveType: () => "move", allowance: () => 6, isOnTable: () => true }, activeCatalogMap: null });
+  const st = () => ({ turn: { round: 1, phase: "movement", active: "p1" }, units: [{ id: 2, side: "p2", x: 20, y: 20, angle: 0, models: [{ x: 0, y: 0 }, { x: 1.4, y: 0 }] }], obstacles: [{ id: "a", kind: "solid", polygon: [[0, 0], [1, 0], [1, 1]] }] });
+  const u = { id: 1, side: "p1", x: 5, y: 5, angle: 0, models: [{ x: 0, y: 0 }] }, rules = [{ name: "R", lifts: ["pass_models"] }];
+  const base = checkKey(st(), u, rules);
+  const s1 = st(); s1.units[0].models[1].x = 3;
+  assert.notEqual(checkKey(s1, u, rules), base, "an enemy model moved within its unit");
+  const s2 = st(); s2.obstacles[0] = { id: "b", kind: "solid", polygon: [[5, 5], [6, 5], [6, 6]] };
+  assert.notEqual(checkKey(s2, u, rules), base, "a piece of terrain replaced by another");
+  assert.notEqual(checkKey(st(), u, [{ name: "R", lifts: ["cross_dense"] }]), base, "a rule's lifts changed");
+  assert.equal(checkKey(st(), u, rules), base);
+});
+
+test("a turn ends the route at the model's present pose, and so does a drag the browser cancels", () => {
+  const html = pageText(), calls = [];
+  const u = { id: 1, x: 5, y: 5, models: [{ x: 0, y: 0 }] };
+  const drag = { type: "rotate", id: 1, modelIndex: -1 };
+  const settle = bind(sourceOf(html, "function settleDrag("), "settleDrag", {
+    drag, units: [u], placement: null, resetOrigin() {}, measureOrigin() {}, moveStatus() {}, $: () => ({}),
+    window: { deploymentActive: () => false, finishRoute: (d) => { calls.push(["route", d.type]); return new Map(); }, recordGesture: (id, t) => calls.push(["record", id, t]) } });
+  settle();
+  assert.deepEqual(calls, [["route", "rotate"], ["record", 1, "move"]]);
+  const cancel = html.slice(html.indexOf("canvas.addEventListener('pointercancel'"));
+  assert.match(cancel.slice(0, 400), /drag\?\.type==='move'[^;]*settleDrag\(\)/, "a cancelled move drag is settled like a released one");
+  const up = html.slice(html.indexOf("canvas.addEventListener('pointerup'"), html.indexOf("canvas.addEventListener('pointercancel'"));
+  assert.match(up, /settleDrag\(\)/);
+});
+
+test("Tidy route first extends the route to where the models are", () => {
+  const calls = [], v = { id: 1, origin: {} };
+  const tidy = bind(sourceOf(hudText(), "function tidyRoute("), "tidyRoute", {
+    unitById: () => v, snap() {}, membersOf: () => [v], gs: () => ({}), terrain: () => ({}), liftsFor: () => new Set(), commit() {}, refuseMove: () => false,
+    E: { isOnTable: () => true, extendRoutes: (u, p) => calls.push(["extend", p.length]), tidyRoutes: () => calls.push(["tidy"]) } });
+  tidy(1);
+  assert.deepEqual(calls, [["extend", 0], ["tidy"]]);
+});
+
+test("while dragging the readout's cost is approximate; released and tidied it is exact", () => {
+  const head = bind(sourceOf(hudText(), "function readoutHead("), "readoutHead", { KIND_LABEL: { move: "Move" }, format: (n) => n.toFixed(1) });
+  const chk = { kind: "move", allowance: 6, cost: 4.24, used: "straight", legs: 1, left: 1.76 };
+  assert.match(head({ name: "A" }, chk, true), /used about 4\.2″/);
+  assert.match(head({ name: "A" }, chk, false), /used 4\.2″/);
+  assert.doesNotMatch(head({ name: "A" }, chk, false), /about/);
+});
+
+test("the move readout sits above the offline banner, and its buttons are big enough to press", () => {
+  const hud = hudText();
+  assert.match(hud, /#moveReadout button,#moveReadout select\{[^}]*min-height:32px/);
+  assert.match(hud, /@media\(pointer:coarse\)\{#moveReadout button,#moveReadout select\{min-height:44px\}\}/);
+  assert.match(hud, /#boardArea\.withBanner #moveReadout\{bottom:calc\(var\(--banner-top\) \+ 8px\)\}/);
+  const upd = sourceOf(hud, "function updateBanner(");
+  assert.match(upd, /classList\.toggle\("withBanner", !!text\)/);
+  assert.match(upd, /setProperty\("--banner-top", /);
+});
+
+test("a unit that hasn't moved but stands on terrain it can't says it stands there", () => {
+  assert.match(hudText(), /E\.endTerrainIssues\(terrain\(\), u, u\.x, u\.y, u\.angle \?\? 0, "stands on"\)/);
+});
+
+test("a board drag's journal entry carries each model's corners, as an AI's move does", async () => {
+  const E = await import("../js/engine.js");
+  const unitOf = () => ({ id: 1, name: "U1", side: "p1", x: 10, y: 10, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models: [{ x: 0, y: 0 }, { x: 1.4, y: 0 }] });
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [unitOf()] });
+  s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(s.units[0]);
+  const before = structuredClone(s);
+  // Around an enemy model: the drag goes up, across and down, so the tidied route keeps its corners.
+  s.units.push({ id: 2, name: "U2", side: "p2", x: 12.7, y: 10, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models: [{ x: 0, y: 0 }] });
+  E.resetOrigin(s.units[1]);
+  const ctx = E.terrainContext([], []);
+  const u = s.units[0];
+  const path = (dx) => [[10, 10], [10, 6], [14, 6], [14, 10]].map(([x, y]) => [x + dx, y, 0]);
+  u.x = 14; u.y = 10;
+  const finish = bind(sourceOf(hudText(), "window.finishRoute = "), "window.finishRoute", { window: {}, replay: null, E, gs: () => s, terrain: () => ctx, unitById: (id) => s.units.find((v) => v.id === id), liftsFor: () => new Set() });
+  const added = finish({ id: 1, raw: [{ id: 1, paths: [path(0), path(1.4)] }] });
+  const corners = added.get(1);
+  assert.equal(corners.length, 2);
+  assert.ok(corners.every((l) => l.length >= 2 && l.every((p) => p.length === 2)), JSON.stringify(corners));
+  const journal = { journal: [] };
+  const record = bind(sourceOf(hudText(), "function recordGesture("), "recordGesture", { unitById: () => u, replay: null, E, loadedMetadata: journal });
+  record(1, "move", { model_routes: corners });
+  const a = journal.journal[0].action;
+  assert.deepEqual(a.model_routes, corners);
+  // Applied to the state before the drag, the journalled action draws the same route.
+  const r = E.apply(before, a, { terrain: ctx }, { allow_overrun: true }).state.units[0];
+  assert.deepEqual(r.routes.map((l) => l.map((p) => [E.round2(p[0]), E.round2(p[1])])), u.routes.map((l) => l.map((p) => [E.round2(p[0]), E.round2(p[1])])));
 });

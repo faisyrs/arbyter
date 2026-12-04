@@ -259,7 +259,8 @@ player goes back to fix the board, nothing is rewound, and `turn.visit` remember
 The journal: each state carries `journal`, the actions applied since the last save (`{ action, by, at }`), so a saved
 revision's state's `journal` lists the actions that produced it. The server starts a fresh journal for each proposal
 (`by: "ai"`); the app starts one after each save and load. Gestures on the board (dragging, rotating, placing units)
-change the units directly and are recorded with `E.recordAction`.
+change the units directly and are recorded with `E.recordAction`. A drag is recorded as a `move` whose `model_routes`
+are the corners it added to each model's route, as a `move` with corners is given.
 
 ## State model (v2)
 Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}` (plus `visit

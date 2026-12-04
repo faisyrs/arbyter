@@ -492,23 +492,23 @@ function onPiece(pc, poly) {
   if (outlinePoints(poly, 0.2).some((p) => insidePoly(p, pc.poly) && edgeDist(p, pc.poly) > EPS && !onFloor(p))) return true;
   return outlinePoints(pc.poly, 0.2).some((p) => insidePoly(p, poly) && edgeDist(p, poly) > EPS && !onFloor(p));
 }
-function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0, verb = "would end on") {
   const issues = [];
   const after = modelPolygons(u, x, y, angle);
   for (const poly of after) {
     for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) {
-      issues.push("Model would end on solid terrain");
+      issues.push("Model " + verb + " solid terrain");
       break;
     }
     for (const s of ctx.low) if (polyDistance(poly, s) < EPS) {
-      issues.push("Model would end on low terrain");
+      issues.push("Model " + verb + " low terrain");
       break;
     }
     const b = polyBounds(poly);
     for (const pc of pieceList(ctx)) {
       if (pc.b.x1 < b.x0 || pc.b.x0 > b.x1 || pc.b.y1 < b.y0 || pc.b.y0 > b.y1) continue;
       if (onPiece(pc, poly)) {
-        issues.push("Model would end on a terrain piece");
+        issues.push("Model " + verb + " a terrain piece");
         break;
       }
     }

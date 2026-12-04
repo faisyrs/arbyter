@@ -539,17 +539,18 @@ function onPiece(pc, poly) {
   return outlinePoints(pc.poly, 0.2).some((p) => insidePoly(p, poly) && edgeDist(p, poly) > EPS && !onFloor(p));
 }
 
-/** Where a unit would end at (x, y, angle): the terrain its models would stand on. */
-export function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+/** Where a unit would end at (x, y, angle): the terrain its models would stand on. `verb` says how: "would end on" a move's
+    end, "stands on" where a unit that hasn't moved is. */
+export function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0, verb = "would end on") {
   const issues = [];
   const after = modelPolygons(u, x, y, angle);
   for (const poly of after) {
-    for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) { issues.push("Model would end on solid terrain"); break; }
-    for (const s of ctx.low) if (polyDistance(poly, s) < EPS) { issues.push("Model would end on low terrain"); break; }
+    for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) { issues.push("Model " + verb + " solid terrain"); break; }
+    for (const s of ctx.low) if (polyDistance(poly, s) < EPS) { issues.push("Model " + verb + " low terrain"); break; }
     const b = polyBounds(poly);
     for (const pc of pieceList(ctx)) {
       if (pc.b.x1 < b.x0 || pc.b.x0 > b.x1 || pc.b.y1 < b.y0 || pc.b.y0 > b.y1) continue;
-      if (onPiece(pc, poly)) { issues.push("Model would end on a terrain piece"); break; }
+      if (onPiece(pc, poly)) { issues.push("Model " + verb + " a terrain piece"); break; }
     }
   }
   return [...new Set(issues)];
