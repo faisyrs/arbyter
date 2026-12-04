@@ -2098,6 +2098,45 @@ function correctSheets(sheets, fixes) {
   });
 }
 
+// js/engine/history.js
+var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
+function applyList(list, c, key) {
+  const gone = new Set((c?.removed || []).map(String)), set = new Map((c?.set || []).map((x) => [String(x[key]), x]));
+  const out = (list || []).filter((x) => !gone.has(String(x[key]))).map((x) => {
+    const k = String(x[key]), v = set.get(k);
+    if (!v) return x;
+    set.delete(k);
+    return json(v);
+  });
+  return [...out, ...[...set.values()].map(json)];
+}
+function applyChange(state2, change) {
+  const s = json(state2) || {};
+  if (change?.units?.set?.length || change?.units?.removed?.length) s.units = applyList(s.units, change.units, "id");
+  if (change?.log?.set?.length || change?.log?.removed?.length) s.log = applyList(s.log, change.log, "seq");
+  for (const [k, v] of Object.entries(change?.keys?.set || {})) s[k] = json(v);
+  for (const k of change?.keys?.removed || []) delete s[k];
+  return s;
+}
+var isKeyRow = (r) => r?.next_state != null;
+function rebuildStates(rows, start) {
+  let s = start === void 0 ? void 0 : json(start);
+  const out = [];
+  for (const r of rows || []) {
+    if (isKeyRow(r)) s = json(r.next_state);
+    else if (s === void 0) throw Error("History starts without a keyframe at revision " + r.revision);
+    else if (r.change) s = applyChange(s, r.change);
+    else throw Error("Revision " + r.revision + " has neither a state nor a change");
+    out.push({ revision: Number(r.revision), state: s });
+  }
+  return out;
+}
+function stateAt(rows) {
+  const all = rebuildStates(rows);
+  if (!all.length) throw Error("No history rows given");
+  return all.at(-1).state;
+}
+
 // js/engine/rules.js
 function applyWounds(state2, u, amount, opts = {}) {
   upgradeUnit(u);
@@ -3893,6 +3932,15 @@ Deno.serve(async (req) => {
     }
     return g;
   };
+  const savedState = async (gid, rev) => {
+    if (rev <= 0) {
+      const first = (await api("tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1"))[0];
+      return first ? first.prior_state : (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
+    }
+    const key = (await api("tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1"))[0];
+    if (!key) throw Error("No saved state at or before revision " + rev);
+    return stateAt(await api("tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + Number(key.revision) + ",revision.lte." + rev + ")&select=revision,keyframe,change,next_state&order=revision.asc"));
+  };
   const loadNotes = async (gid) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
   const finish = async (v) => {
     let readme = [];
@@ -4066,9 +4114,13 @@ Deno.serve(async (req) => {
           await sleep(2e3);
         }
         if (Number(head.revision) > since) {
-          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,prior_state,next_state&order=revision.asc&limit=20");
+          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,keyframe,change,next_state&order=revision.asc&limit=20");
+          const base = await savedState(gid, since), built = rebuildStates(rows, base);
           const took = (r) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : void 0;
-          events = rows.map((r) => ({ revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: revisionEntries(r.prior_state, r.next_state).slice(-20).map((e) => entryText(e, r.next_state)), changes: describeChanges(r.prior_state, r.next_state).slice(0, 40) }));
+          events = rows.map((r, i) => {
+            const prior = i ? built[i - 1].state : base, next = built[i].state;
+            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: revisionEntries(prior, next).slice(-20).map((e) => entryText(e, next)), changes: describeChanges(prior, next).slice(0, 40) };
+          });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);
         }
         return reply(result({ revision: Number(head.revision), changed: Number(head.revision) > since, events, proposals: resolved, messages: messages.map((x) => ({ from: x.author + (x.side ? ":" + x.side : ""), text: x.body, at: x.created_at })) }));

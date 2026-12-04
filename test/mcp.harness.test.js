@@ -23,6 +23,19 @@ const STRATS = stratRows(loadFixture("stratagems"));
 db.contentDocuments = ["rules", "abilities"].map((key) => ({ key, body: loadFixture(key) }));
 db.game.state.setup.players.p1.detachment = "Test Horde";
 db.datasheets[0].faction_keywords = ["MARAUDERS"];
+// tabletop_commit, as the migration defines it: the game row takes the whole state; the history row keeps it only at a
+// keyframe (E.isKeyframe is the same rule), otherwise the change the caller sent.
+function commitStub(state, action, change) {
+  const prior = db.game.state, rev = db.game.revision + 1;
+  const keys = db.events.filter((r) => r.keyframe ?? true).map((r) => r.revision), last = keys.length ? Math.max(...keys) : null;
+  const since = last == null ? null : db.events.filter((r) => r.revision > last).length;
+  const key = !change || E.isKeyframe(prior, state, since);
+  db.events.push({ revision: rev, action, created_at: new Date().toISOString(), prior_state: db.game.revision === 0 ? structuredClone(prior) : null,
+    next_state: key ? structuredClone(state) : null, change: key ? null : structuredClone(change), keyframe: key,
+    turn: state.turn ?? null, log_seq: typeof state.logSeq === "number" ? Math.floor(state.logSeq) : null, setup: state.setup ?? null });
+  db.game.state = structuredClone(state); db.game.revision = rev;
+  return rev;
+}
 let handler;
 globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: "https://x.supabase.co", SUPABASE_ANON_KEY: "anon" })[k] }, serve: (h) => { handler = h; } };
 globalThis.fetch = async (url, init = {}) => {
@@ -49,8 +62,14 @@ globalThis.fetch = async (url, init = {}) => {
       if (expected != null && pr.based_on_revision !== db.game.revision) return fail("Stale proposal: made at revision " + pr.based_on_revision + ", the game is now at revision " + db.game.revision + ". Propose again");
       if (pr.based_on_revision !== db.game.revision) return fail("Revision conflict: expected " + pr.based_on_revision + ", actual " + db.game.revision);
       const seq0 = Number(db.game.state.logSeq) || 0, st = structuredClone(pr.proposed_state);
-      for (const e of st.log || []) if (e.kind === "proposal" && Number(e.seq) > seq0) e.via = via;
-      db.game.state = st; db.game.revision += 1;
+      const mark = (log) => { for (const e of log || []) if (e.kind === "proposal" && Number(e.seq) > seq0) e.via = via; };
+      mark(st.log);
+      let change = body.p_change ? structuredClone(body.p_change) : null;
+      if (change) {
+        mark(change.log?.set); mark(change.keys?.set?.log);
+        if (!change.keys?.set?.log && (st.log || []).some((e) => e.kind === "proposal" && Number(e.seq) > seq0 && !(change.log?.set || []).some((c) => c.seq === e.seq))) change = null;
+      }
+      commitStub(st, "proposal_accept", change);
     }
     Object.assign(pr, { status: want, resolved_via: via, resolved_revision: db.game.revision });
     return out(false);
@@ -63,7 +82,26 @@ globalThis.fetch = async (url, init = {}) => {
   if (p === "tabletop_proposals") return ok(db.proposals.filter((x) => (q.get("status") === "eq.pending" ? x.status === "pending" : x.status !== "pending")));
   if (p === "tabletop_messages" && init.method === "POST") { db.messages.push(body); return ok([body], 201); }
   if (p === "tabletop_messages") return ok(db.messages);
-  if (p === "tabletop_events") return ok(db.events);
+  if (p === "rpc/tabletop_commit") {
+    db.rpc.push(body);
+    if (body.p_expected_revision !== db.game.revision) return ok({ message: "Revision conflict: expected " + body.p_expected_revision + ", actual " + db.game.revision }, 400);
+    return ok(commitStub(body.p_state, body.p_action ?? "save", body.p_change ?? null));
+  }
+  if (p === "tabletop_events") {
+    // PostgREST filters as the server and app use them; rows without a keyframe column are old rows, read as keyframes.
+    const num = (f) => Number(f.split(".")[1]);
+    const conds = [];
+    for (const [k, v] of q) {
+      if (k === "revision") conds.push(v.startsWith("in.") ? (r) => v.slice(4, -1).split(",").map(Number).includes(r.revision) : ((op, n) => (r) => ({ gt: r.revision > n, gte: r.revision >= n, lt: r.revision < n, lte: r.revision <= n, eq: r.revision === n })[op])(v.split(".")[0], num(v)));
+      if (k === "keyframe") conds.push((r) => (r.keyframe ?? true) === (v === "is.true"));
+      if (k === "and") for (const part of v.slice(1, -1).split(",")) { const [, op, n] = part.split("."); conds.push((r) => ({ gt: r.revision > +n, gte: r.revision >= +n, lt: r.revision < +n, lte: r.revision <= +n })[op]); }
+    }
+    let rows = db.events.filter((r) => conds.every((c) => c(r))).sort((a, b) => a.revision - b.revision);
+    if (q.get("order") === "revision.desc") rows.reverse();
+    if (q.get("limit")) rows = rows.slice(0, Number(q.get("limit")));
+    const cols = (q.get("select") || "").split(",").filter(Boolean);
+    return ok(rows.map((r) => (cols.length ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : r)));
+  }
   if (p === "stratagems") return ok(STRATS);
   if (p === "content_documents") { const k = (q.get("key") || "").replace("eq.", ""); return ok(db.contentDocuments.filter((d) => d.key === k)); }
   if (p === "mission_secondary_catalog") return ok([{ mission_name: "Overwhelming Force", fixed_available: false }, { mission_name: "Centre Ground", fixed_available: true }]);
@@ -523,7 +561,7 @@ test("get_events_since gives an attack's dice and steps, also when it did no dam
   const prior = structuredClone(db.game.state), next = structuredClone(db.game.state);
   next.log = [...(next.log || []), { kind: "attack", seq: 999, attacker: 2, target: 1, weapon: "Service rifle", attacks: 2, hitNeed: 3, hits: [1, 2], hitRe: [[0, 1]], hitCount: 0, damage: [], mortal: 0, slain: 0 }];
   db.game.revision = 6;
-  db.events = [{ revision: 6, action: "damage", created_at: "2026-11-30T00:00:00Z", prior_state: prior, next_state: next }];
+  db.events = [{ revision: 5, action: "save", next_state: prior }, { revision: 6, action: "damage", created_at: "2026-11-30T00:00:00Z", prior_state: prior, next_state: next }];
   try {
     const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
     const line = e.events[0].log.find((l) => l.includes("Service rifle"));
@@ -549,7 +587,7 @@ test("propose_move with route returns the route's issues, and the event feed rep
     const entry = next.log.find((e) => e.kind === "move");
     assert.deepEqual([entry.distance, entry.routed, entry.moveKind], [12.81, true, "move"], JSON.stringify(entry));
     db.game.revision = 6;
-    db.events = [{ revision: 6, action: "propose", created_at: "2026-12-01T00:00:00Z", prior_state: saved.state, next_state: next }];
+    db.events = [{ revision: 5, action: "save", next_state: saved.state }, { revision: 6, action: "propose", created_at: "2026-12-01T00:00:00Z", prior_state: saved.state, next_state: next }];
     const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
     assert.ok(e.events[0].log.some((l) => /Truck moves 12\.81″ \(route\)/.test(l)), JSON.stringify(e.events[0].log));
     next.units.find((u) => u.name === "Truck").moveKind = "advance";
@@ -648,4 +686,54 @@ test("get_map places catalogue pieces over the traced outlines, and falls back t
   } finally {
     db.features.pop(); db.catalogue = []; db.placements = []; db.placementsDown = false;
   }
+});
+
+// A game saved through tabletop_commit as the app saves it: each save sends its change, so only keyframes hold states.
+async function savedGame(steps) {
+  const start = E.upgradeState(structuredClone(db.game.state));
+  start.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  start.logSeq = 0;
+  Object.assign(db.game, { revision: 0, state: structuredClone(start) });
+  db.events = [];
+  let cur = start;
+  for (const step of steps) {
+    const next = structuredClone(cur); step(next);
+    const r = await fetch("https://x.supabase.co/rest/v1/rpc/tabletop_commit", { method: "POST", body: JSON.stringify({ p_game: "g1", p_expected_revision: db.game.revision, p_state: next, p_action: "save", p_change: E.stateChange(cur, next) }) });
+    assert.equal(r.status, 200, await r.clone().text());
+    cur = next;
+  }
+  return cur;
+}
+const dice = (n) => (s) => { s.logSeq += 1; s.log = [...(s.log || []), { kind: "dice", seq: s.logSeq, dice: [n] }]; };
+
+test("get_events_since lists each revision's log entries from its change", async () => {
+  const saved = structuredClone(db.game), events = db.events;
+  try {
+    await savedGame([dice(1), dice(2), (s) => { s.units[0].x = 11; }, dice(4), dice(5)]);
+    assert.deepEqual(db.events.map((r) => r.keyframe), [true, false, false, false, false], "only the first save holds the state");
+    assert.equal(db.events[3].next_state, null);
+    const e = await call("get_events_since", { game_id: "g1", since_revision: 3, wait_seconds: 0 });
+    assert.deepEqual(e.events.map((x) => [x.revision, x.log]), [[4, ["Dice: D6 = 4"]], [5, ["Dice: D6 = 5"]]], JSON.stringify(e));
+    const all = await call("get_events_since", { game_id: "g1", since_revision: 0, wait_seconds: 0 });
+    assert.deepEqual(all.events.map((x) => x.log.length), [1, 1, 0, 1, 1]);
+    assert.ok(all.events[2].changes.some((c) => c.type === "moved"), JSON.stringify(all.events[2]));
+  } finally { db.game = saved; db.events = events; }
+});
+
+test("an approved proposal saved as a change rebuilds to the game's state, its entry marked where it was approved", async () => {
+  const saved = structuredClone(db.game), events = db.events;
+  try {
+    await savedGame([dice(1)]);
+    const r = await call("propose_changes", { game_id: "g1", note: "Edge", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }] });
+    assert.equal(r.status, "pending", JSON.stringify(r));
+    const p = db.proposals.at(-1);
+    const change = E.stateChange(db.game.state, p.proposed_state);
+    const res = await fetch("https://x.supabase.co/rest/v1/rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: p.id, p_approved: true, p_via: "app", p_change: change }) });
+    assert.equal(res.status, 200);
+    const last = db.events.at(-1);
+    assert.equal(last.keyframe, false, "stored as a change");
+    const rebuilt = E.stateAt(db.events.filter((x) => x.revision >= 1));
+    assert.deepEqual(rebuilt, db.game.state);
+    assert.equal(rebuilt.log.find((x) => x.kind === "proposal").via, "app");
+  } finally { db.game = saved; db.events = events; db.proposals.length = 0; }
 });
