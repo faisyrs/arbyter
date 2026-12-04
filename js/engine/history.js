@@ -110,16 +110,17 @@ export function changeEntries(change, since = 0) {
 }
 
 const isKeyRow = (r) => r?.next_state != null;
-/** Each row's state, from the first keyframe in rows (or from start, the state before the first row). */
-export function rebuildStates(rows, start) {
+/** Each row's state, from the first keyframe in rows (or from start, the state before the first row). keep: the
+    revisions to return (an iterable); without it, every row's. Only those are copied out. */
+export function rebuildStates(rows, start, keep) {
   let s = start === undefined ? undefined : json(start);
-  const out = [];
+  const out = [], wanted = keep == null ? null : new Set([...keep].map(Number));
   for (const r of rows || []) {
     if (isKeyRow(r)) s = json(r.next_state);
     else if (s === undefined) throw Error("History starts without a keyframe at revision " + r.revision);
     else if (r.change) applyObject(s, r.change);
     else throw Error("Revision " + r.revision + " has neither a state nor a change");
-    out.push({ revision: Number(r.revision), state: json(s) });
+    if (!wanted || wanted.has(Number(r.revision))) out.push({ revision: Number(r.revision), state: json(s) });
   }
   return out;
 }

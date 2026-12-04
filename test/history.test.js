@@ -227,3 +227,14 @@ test("describeChanges reports a unit removed, named from the state before", () =
   assert.deepEqual(E.describeChanges(a, b), [{ type: "removed", unit: "U2", id: 2 }]);
   assert.deepEqual(E.stepCaption(a, b), ["U2 removed"]);
 });
+
+test("rebuildStates copies out only the revisions asked for, rebuilding the rest in passing", () => {
+  const s0 = { a: 1, log: [] }, rows = [{ revision: 1, next_state: s0 }];
+  let s = s0;
+  for (let r = 2; r <= 6; r++) { const n = { ...s, a: r }; rows.push({ revision: r, change: E.stateChange(s, n) }); s = n; }
+  assert.deepEqual(E.rebuildStates(rows).map((x) => x.revision), [1, 2, 3, 4, 5, 6], "every revision when none is named");
+  const some = E.rebuildStates(rows, undefined, [2, 5]);
+  assert.deepEqual(some.map((x) => [x.revision, x.state.a]), [[2, 2], [5, 5]]);
+  some[0].state.a = 99;
+  assert.equal(some[1].state.a, 5, "each is its own copy");
+});

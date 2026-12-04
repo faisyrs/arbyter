@@ -2852,13 +2852,13 @@ async function replaySteps(game, upTo, onProgress) {
   const eff = E.savedHistory(rows).effective;
   const start = await firstSavedState(gid); // the state before the first save, even when the steps stop at revision 0
   // A replay steps through the whole game, so every revision up to the last step is read in order: keyframes hold
-  // whole states, the rows between them their changes (E.rebuildStates).
+  // whole states, the rows between them their changes (E.rebuildStates); only the steps shown are kept as states.
   const got = [], last = eff.at(-1) ?? 0, first = Number(all[0]?.revision ?? 1);
   for (let k = first; k <= last; k += 100) {
     got.push(...await historyRows(gid, k, Math.min(last, k + 99), "revision,action,created_at,keyframe,change,next_state"));
     onProgress?.(Math.min(last, k + 99) - first + 1, last - first + 1);
   }
-  const states = new Map(E.rebuildStates(got, start).map((x) => [x.revision, x.state])), meta = new Map(got.map((r) => [Number(r.revision), r]));
+  const states = new Map(E.rebuildStates(got, start, eff).map((x) => [x.revision, x.state])), meta = new Map(got.map((r) => [Number(r.revision), r]));
   return [{ game, revision: 0, action: "start", state: start }, ...eff.map((r) => ({ game, revision: r, action: meta.get(r)?.action, at: meta.get(r)?.created_at, state: states.get(r) })).filter((x) => x.state)];
 }
 
