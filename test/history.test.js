@@ -1,5 +1,5 @@
-// Saved history as keyframes plus per-save changes: E.stateChange, E.applyChange, E.stateAt, E.isKeyframe and the
-// app's cache of recent revisions (E.historyCache).
+// Saved history as keyframes plus per-save changes: E.stateChange, E.applyChange, E.stateAt, what a change says
+// (E.changeEntries, E.changeSummary) and the app's memory of a game's history (E.historyCache).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
@@ -18,16 +18,17 @@ test("stateChange then applyChange rebuilds the next state exactly", () => {
   const next = structuredClone(prior);
   next.units[0].x = 16; E.recordMoves(next);                                   // a move, its log entry updated in place
   next.units[1].models[0].wounds = 0; next.units[1].models[0].slain = true;    // damage
-  E.addEffect(next, next.units[1], { label: "Pinned" });                             // an effect
+  next.units[1].models.splice(2, 1);                                           // a model removed
+  E.addEffect(next, next.units[1], { label: "Pinned" });                       // an effect
   next.log.push({ kind: "dice", seq: 99, dice: [3] });                         // a new entry
   next.units = next.units.filter((u) => u.id !== 3);                           // a unit removed
-  next.score.p1.cp = 4; delete next.obstacles;                                 // a key changed, a key removed
-  next.log = next.log.filter((e) => e.kind !== "dice" || e.seq === 99);
+  next.score.p1.cp = 4; delete next.obstacles;                                 // a field changed, a key removed
   const c = E.stateChange(prior, next);
   assert.ok(c, "a change");
   assert.deepEqual(roundTrip(prior, c), JSON.parse(JSON.stringify(next)));
-  assert.deepEqual(c.units.removed, [3]);
-  assert.deepEqual(c.keys.removed, ["obstacles"]);
+  assert.deepEqual(c.p.units.d, [3]);
+  assert.deepEqual(c.d, ["obstacles"]);
+  assert.deepEqual(c.p.units.p["2"].p.models.d, [3], "the removed model, by mid");
   // Units reordered, a log entry removed, an entry without seq: still exact.
   const odd = structuredClone(next); odd.units.reverse(); odd.log.splice(0, 1); odd.log.push({ kind: "note" });
   assert.deepEqual(roundTrip(next, E.stateChange(next, odd)), JSON.parse(JSON.stringify(odd)));
@@ -38,32 +39,30 @@ test("stateChange then applyChange rebuilds the next state exactly", () => {
   const dup = structuredClone(next); dup.units.push(structuredClone(dup.units[0]));
   assert.deepEqual(roundTrip(next, E.stateChange(next, dup)), JSON.parse(JSON.stringify(dup)));
   assert.deepEqual(roundTrip(dup, E.stateChange(dup, next)), JSON.parse(JSON.stringify(next)));
-  // An undefined key is not part of the saved state.
-  const und = { ...next, asOf: undefined };
-  assert.deepEqual(E.stateChange(next, und).keys, { set: {}, removed: [] });
+  // Undefined keys are not part of the saved state, and an unchanged state's change is empty.
+  assert.deepEqual(E.stateChange(next, { ...next, asOf: undefined }), {});
+  // applyChange leaves its input alone.
+  const before = JSON.stringify(prior); E.applyChange(prior, c); assert.equal(JSON.stringify(prior), before);
 });
 
-test("a save that moves one unit stores that unit only", () => {
-  const prior = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30), inf(3, "p2", 20, 30)]);
+test("a save that moves a unit stores only the fields that changed", () => {
+  const prior = started([inf(1, "p1", 10, 10, 10, { keywords: ["INFANTRY", "BATTLELINE"], loadout: [{ name: "Rifle", count: 10 }] }), inf(2, "p2", 10, 30), inf(3, "p2", 20, 30)]);
+  for (const m of prior.units[0].models) m.gear = ["Rifle", "Knife"];
   const next = structuredClone(prior);
-  next.units[2].x = 22;
+  const u = next.units[0];
+  u.x = 14; u.y = 12; for (const m of u.models) { m.x += 4; m.y += 2; }
   const c = E.stateChange(prior, next);
-  assert.deepEqual(c.units.set.map((u) => u.id), [3]);
-  assert.deepEqual([c.units.removed, c.keys, c.log], [[], { set: {}, removed: [] }, { set: [], removed: [] }]);
-  assert.ok(JSON.stringify(c).length < JSON.stringify(next).length / 2);
+  assert.deepEqual(Object.keys(c.p.units.p), ["1"], "only the moved unit");
+  assert.deepEqual(c.p.units.p["1"].s, { x: 14, y: 12 });
+  assert.deepEqual(c.p.units.p["1"].p.models.p["1"], { s: { x: 4, y: 2 } }, "each model's new position only");
+  assert.ok(JSON.stringify(c).length < 400, JSON.stringify(c).length + " bytes: " + JSON.stringify(c));
 });
 
-// Rows as the database holds them: a keyframe carries the whole state in next_state, other rows only their change.
-function saves(states, every = 20) {
-  const rows = [];
-  let since = null;
-  states.forEach((s, i) => {
-    if (i === 0) return;
-    const key = E.isKeyframe(states[i - 1], s, since);
-    rows.push(key ? { revision: i, keyframe: true, next_state: JSON.parse(JSON.stringify(s)) } : { revision: i, keyframe: false, change: JSON.parse(JSON.stringify(E.stateChange(states[i - 1], s))) });
-    since = key ? 0 : since + 1;
-  });
-  return rows;
+// Rows as the database holds them: the first save is a keyframe with the whole state; others hold only their change.
+function saves(states) {
+  return states.slice(1).map((s, i) => (i === 0
+    ? { revision: 1, keyframe: true, prior_state: JSON.parse(JSON.stringify(states[0])), next_state: JSON.parse(JSON.stringify(s)) }
+    : { revision: i + 1, keyframe: false, change: JSON.parse(JSON.stringify(E.stateChange(states[i], s))) }));
 }
 const fromKeyframe = (rows, r) => { const k = rows.filter((x) => x.revision <= r && x.keyframe).at(-1).revision; return rows.filter((x) => x.revision >= k && x.revision <= r); };
 
@@ -71,27 +70,15 @@ test("stateAt rebuilds a revision from its keyframe and the changes after it", (
   const states = [started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30)])];
   for (let i = 1; i < 30; i++) { const s = structuredClone(states.at(-1)); s.units[i % 2].x += 1; if (i === 12) s.turn.phase = "shooting"; states.push(s); }
   const rows = saves(states);
-  assert.deepEqual(rows.filter((r) => r.keyframe).map((r) => r.revision), [1, 12], "the first save, then a phase change");
+  assert.deepEqual(rows.filter((r) => r.keyframe).map((r) => r.revision), [1], "only the first save holds a whole state");
   for (const r of [1, 5, 11, 12, 29]) assert.deepEqual(E.stateAt(fromKeyframe(rows, r)), JSON.parse(JSON.stringify(states[r])), "revision " + r);
-  assert.equal(fromKeyframe(rows, 11).length, 11);
+  // A later keyframe (a save sent without a change) starts a new run.
+  rows[19] = { revision: 20, keyframe: true, next_state: JSON.parse(JSON.stringify(states[20])) };
+  assert.deepEqual(E.stateAt(fromKeyframe(rows, 25)), JSON.parse(JSON.stringify(states[25])));
+  assert.equal(fromKeyframe(rows, 25).length, 6);
   // Old rows (whole prior and next, no change) read as keyframes.
   assert.deepEqual(E.stateAt([{ revision: 7, prior_state: states[6], next_state: states[7] }]), states[7]);
   assert.throws(() => E.stateAt([{ revision: 3, change: rows[2].change }]), /keyframe/);
-});
-
-test("a save is a keyframe at a new phase or round, and every 20th save", () => {
-  const a = started([inf(1, "p1", 10, 10)]), b = structuredClone(a);
-  b.units[0].x = 11;
-  assert.equal(E.isKeyframe(a, b, 0), false);
-  assert.equal(E.isKeyframe(a, b, 18), false, "19 changes in a row");
-  assert.equal(E.isKeyframe(a, b, 19), true, "the 20th is a keyframe");
-  assert.equal(E.isKeyframe(a, b, null), true, "no keyframe yet");
-  assert.equal(E.isKeyframe(null, b, 0), true);
-  for (const [k, v] of [["phase", "shooting"], ["round", 2], ["active", "p2"], ["started", false]]) {
-    const c = structuredClone(b); c.turn[k] = v;
-    assert.equal(E.isKeyframe(a, c, 0), true, k);
-  }
-  assert.deepEqual(saves([a, ...Array.from({ length: 41 }, (_, i) => { const s = structuredClone(a); s.units[0].x = i; return s; })]).filter((r) => r.keyframe).map((r) => r.revision), [1, 21, 41]);
 });
 
 test("undo three saves back restores that save's log, though a move entry was updated in place since", () => {
@@ -106,6 +93,8 @@ test("undo three saves back restores that save's log, though a move entry was up
   assert.deepEqual(back, JSON.parse(JSON.stringify(states[2])));
   assert.equal(move(back).distance, 2);
   assert.equal(move(E.stateAt(fromKeyframe(rows, 5))).distance, 5);
+  // The updated entry is stored whole in each change, so the change alone gives the revision's entries.
+  assert.deepEqual(E.changeEntries(rows[3].change).map((e) => [e.kind, e.distance]), [["move", 4]]);
 });
 
 test("an undo that removed entries is undone by redo", () => {
@@ -114,63 +103,61 @@ test("an undo that removed entries is undone by redo", () => {
   // Revision 3 undoes revision 2 (saves s1 again); revision 4 redoes it (saves s2 again).
   const states = [s1, s1, s2, structuredClone(s1), structuredClone(s2)];
   const rows = saves(states);
-  assert.equal(rows[2].change.log.removed.length, 2, "the undo removes both entries");
+  assert.equal(rows[2].change.p.log.d.length, 2, "the undo removes both entries");
   assert.deepEqual(E.stateAt(fromKeyframe(rows, 3)), JSON.parse(JSON.stringify(s1)));
   assert.deepEqual(E.stateAt(fromKeyframe(rows, 4)), JSON.parse(JSON.stringify(s2)));
+  assert.deepEqual(E.changeEntries(rows[3].change).map((e) => e.kind), ["stratagem", "dice"]);
 });
 
-test("the cache keeps revisions back to the start of the 8th phase before the current one", () => {
-  const pts = [];
-  const phases = ["command", "movement", "shooting", "charge", "fight"];
-  let rev = 0;
-  for (let p = 0; p < 12; p++) for (let k = 0; k < 3; k++) pts.push({ revision: ++rev, turn: { round: 1 + Math.floor(p / 10), active: p % 10 < 5 ? "p1" : "p2", phase: phases[p % 5], started: true } });
-  // 12 phases of 3 saves: the current phase is the 12th (revisions 34-36); the 8th before it is the 4th (10-12).
-  assert.equal(E.keepFrom(pts, 8), 10);
-  assert.equal(E.keepFrom(pts.slice(0, 6), 8), 1, "fewer phases than that: keep all");
+test("changeSummary says what a change did to units and score, with the new values", () => {
+  const a = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30), inf(3, "p2", 30, 30)]);
+  const b = structuredClone(a);
+  b.units[0].x = 14; b.units[1].locationState = "reserves"; b.units[1].models[0].slain = true; b.score.p1.primary = 5;
+  b.units = b.units.filter((u) => u.id !== 3); b.units.push(inf(4, "p1", 1, 1));
+  const out = E.changeSummary(E.stateChange(a, b), b);
+  assert.deepEqual(out.map((c) => [c.type, c.unit ?? c.side]), [["score", "p1"], ["removed", "a unit"], ["added", "U4"], ["moved", "U1"], ["location", "U2"], ["models", "U2"]]);
+  assert.deepEqual(out.find((c) => c.type === "moved").to, [14]);
 });
 
-test("undo within the last 8 phases makes no network request", async () => {
+test("the app's memory rebuilds recent revisions without a network request", async () => {
   const loads = [];
-  const h = E.historyCache({ load: async (r) => { loads.push(r); throw Error("no network in this test"); } });
+  const h = E.historyCache({ load: async (r, upTo) => { loads.push([r, upTo]); throw Error("no network in this test"); } });
   h.reset("g1");
-  const s = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30)]);
-  h.put(0, s);
+  let cur = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30)]);
+  h.put(0, cur);
   h.setRows([]);
-  const phases = ["command", "movement", "shooting", "charge", "fight"];
-  let rev = 0, cur = s;
-  for (let p = 0; p < 10; p++) for (let k = 0; k < 4; k++) {
-    cur = structuredClone(cur); cur.turn.phase = phases[p % 5]; cur.turn.active = p % 10 < 5 ? "p1" : "p2"; cur.units[0].x += 0.5;
-    h.put(++rev, cur, "save");
+  const all = [cur];
+  for (let rev = 1; rev <= 60; rev++) {
+    const next = structuredClone(cur); next.turn.phase = ["command", "movement", "shooting", "charge", "fight"][Math.floor(rev / 4) % 5]; next.units[rev % 2].x += 0.5;
+    h.put(rev, next, "save", E.stateChange(h.peek(rev - 1), next));
+    all.push(next); cur = next;
   }
-  assert.deepEqual(h.rowsAt(rev).map((r) => r.action), Array(40).fill("save"), "the revision list is known without fetching it");
-  // Undo the latest save: the state before it, and redo's state, come from memory.
-  assert.equal((await h.state(rev - 1)).units[0].x, cur.units[0].x - 0.5);
-  assert.equal((await h.state(rev)).units[0].x, cur.units[0].x);
-  // 10 phases of 4 saves: the current one is the 10th, the 8th before it the 2nd (revisions 5-8). Revision 4 is
-  // further back, so it is fetched.
-  assert.ok(h.has(5) && !h.has(4));
-  await assert.rejects(h.state(4), /no network/);
-  assert.deepEqual(loads, [4]);
-  // A state from the cache is a copy: changing it leaves the cache alone.
-  (await h.state(rev)).units[0].x = -1;
-  assert.equal(h.peek(rev).units[0].x, cur.units[0].x);
+  assert.deepEqual(h.rowsAt(60).map((r) => r.action), Array(60).fill("save"), "the revision list is known without fetching it");
+  // Every revision saved in this session, however far back, is rebuilt from memory.
+  for (const r of [59, 30, 1, 0, 60]) assert.deepEqual(await h.state(r), JSON.parse(JSON.stringify(all[r])), "revision " + r);
+  assert.deepEqual(loads, []);
+  // A state from memory is a copy.
+  (await h.state(60)).units[0].x = -1;
+  assert.equal(h.peek(60).units[0].x, cur.units[0].x);
   // A save by someone else (a revision missing from the list) makes the list unknown, so it is fetched again.
-  h.put(rev + 2, cur);
-  assert.equal(h.rowsAt(rev + 2), null);
+  h.put(62, cur);
+  assert.equal(h.rowsAt(62), null);
   h.reset("g2");
-  assert.equal(h.peek(rev), null);
+  assert.equal(h.peek(60), null);
 });
 
-test("states fetched from a keyframe are cached, so a second undo there needs no request", async () => {
+test("reaching back before the game was opened fetches the rows once, then rebuilds from memory", async () => {
   const states = [started([inf(1, "p1", 10, 10)])];
-  for (let i = 1; i < 8; i++) { const s = structuredClone(states.at(-1)); s.units[0].x += 1; states.push(s); }
+  for (let i = 1; i < 12; i++) { const s = structuredClone(states.at(-1)); s.units[0].x += 1; states.push(s); }
   const rows = saves(states);
   const loads = [];
-  const h = E.historyCache({ load: async (r) => { loads.push(r); return fromKeyframe(rows, r); } });
+  const h = E.historyCache({ load: async (r, upTo) => { loads.push([r, upTo]); return fromKeyframe(rows, upTo).filter((x) => x.revision >= 1); } });
   h.reset("g1");
+  h.put(11, states[11]); // the game as loaded
   assert.deepEqual(await h.state(6), JSON.parse(JSON.stringify(states[6])));
-  assert.deepEqual(await h.state(4), JSON.parse(JSON.stringify(states[4])));
-  assert.deepEqual(loads, [6]);
+  assert.deepEqual(loads, [[6, 10]], "from the keyframe up to the loaded revision");
+  for (const r of [1, 3, 9, 10, 11]) assert.deepEqual(await h.state(r), JSON.parse(JSON.stringify(states[r])), "revision " + r);
+  assert.equal(loads.length, 1);
 });
 
 test("historyPoint reads turn, log number and setup from new rows and from old ones", () => {
@@ -192,8 +179,9 @@ test("saves made through actions store units and log entries one by one, never w
     E.recordSave(saved, next);
     const c = E.stateChange(saved, next);
     assert.ok(c, a.type);
-    assert.ok(!("units" in c.keys.set) && !("log" in c.keys.set), a.type + ": " + Object.keys(c.keys.set));
-    if (!E.isKeyframe(saved, next, 0)) assert.ok(c.units.set.length <= 2, a.type + " stores " + c.units.set.length + " units"); // a new phase is a keyframe anyway
+    assert.ok(!("units" in (c.s || {})) && !("log" in (c.s || {})), a.type + ": " + Object.keys(c.s || {}));
+    assert.ok((c.p.units?.s || []).length === 0, a.type + " stores whole units");
+    if (a.type === "move") assert.ok(JSON.stringify(c).length < 1500, a.type + " " + JSON.stringify(c).length + " bytes");
     saved = JSON.parse(JSON.stringify(next));
   }
 });

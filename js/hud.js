@@ -251,32 +251,36 @@ sightBtn.onclick = () => { setLayer("sight", !show("sight")); syncSight(); if (s
 
 /* ---------- persistence ---------- */
 let saving = false;
-/* Saved history keeps a whole state only at keyframes; other saves store what they changed (js/engine/history.js).
-   The app remembers the exact state saved at the open game's recent revisions (E.historyCache): a save sends its change
-   from the state saved at the revision it builds on, and undo or redo there needs no download. Further back, a state
-   is rebuilt from its nearest keyframe. */
+/* Saved history keeps a whole state only at keyframes (a game's first save, or a save sent without a change); other
+   saves store what they changed (js/engine/history.js). The app holds the open game's history in memory
+   (E.historyCache): each save sends its change from the state saved at the revision it builds on, and undo, redo and
+   rollback rebuild states from memory. Reaching back before the game was opened fetches the rows once. */
 const firstSavedState = async (gid) => {
   const [first] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1");
   return first ? first.prior_state : (await cloudRequest("/rest/v1/tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
 };
-const historyRows = async (gid, from, to, select = "revision,keyframe,change,next_state") =>
-  cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + from + ",revision.lte." + to + ")&select=" + select + "&order=revision.asc");
-const savedStates = E.historyCache({ load: async (rev) => {
+// Rows from revision from to to, a page at a time (PostgREST returns at most 1000 rows per request).
+const historyRows = async (gid, from, to, select = "revision,keyframe,change,next_state") => {
+  const rows = [];
+  for (let k = from; k <= to; k += 1000) rows.push(...await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + k + ",revision.lte." + Math.min(to, k + 999) + ")&select=" + select + "&order=revision.asc"));
+  return rows;
+};
+const savedStates = E.historyCache({ load: async (rev, upTo) => {
   const gid = encodeURIComponent(cloudGameId);
   if (rev <= 0) return [{ revision: 0, next_state: await firstSavedState(gid) }];
   const [key] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1");
   if (!key) throw Error("No saved state at or before revision " + rev);
-  return historyRows(gid, Number(key.revision), rev);
+  return historyRows(gid, Number(key.revision), Math.max(rev, upTo));
 } });
 const savedHist = () => { if (savedStates.game !== cloudGameId) savedStates.reset(cloudGameId); return savedStates; };
-/** Remember the state saved at revision rev of game gid (action: the save made here that produced it). Call it before
-    the state is loaded onto the table, which changes it. */
-window.noteSaved = (gid, rev, state, action) => { if (!gid) return; if (savedStates.game !== gid) savedStates.reset(gid); savedStates.put(rev, state, action); };
+/** Remember the state saved at revision rev of game gid. action and change: the save made here that produced it and
+    the change it sent. Call it before the state is loaded onto the table, which changes it. */
+window.noteSaved = (gid, rev, state, action, change) => { if (!gid) return; if (savedStates.game !== gid) savedStates.reset(gid); savedStates.put(rev, state, action, change); };
 /** What state changes from the state saved at the table's revision, for tabletop_commit's p_change; null (save a
-    keyframe) when that state isn't known here or the save starts a new phase. */
+    keyframe) when that state isn't known here. */
 window.saveChange = (state) => {
   const base = cloudGameId && cloudRevision != null ? savedHist().peek(cloudRevision) : null;
-  return base && !E.isKeyframe(base, state, 0) ? E.stateChange(base, state) : null;
+  return base ? E.stateChange(base, state) : null;
 };
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */
@@ -291,8 +295,9 @@ async function commit(action = "turn", why = "") {
   try {
     window.beforeSave();
     const gid = cloudGameId, state = JSON.parse(JSON.stringify(cloudState())), journalled = (state.journal || []).length;
-    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: window.saveChange(state) } });
-    window.noteSaved(gid, Number(rev), state, action);
+    const change = window.saveChange(state);
+    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: change } });
+    window.noteSaved(gid, Number(rev), state, action, change);
     cloudRevision = Number(rev);
     savedRedo = { at: cloudRevision, n: 0 }; // a new save ends the chance to redo
     // The next save records only the actions taken after this one (including any taken while this save was in flight);
@@ -322,7 +327,7 @@ async function reloadLatest() {
    Undo first undoes unsaved local edits (index.html's whole-state snapshots, cleared at every save). With none left,
    it goes back one saved revision by saving the state before that revision again (action "undo"), so the undo itself
    is saved and survives a reload. Redo mirrors it. E.savedHistory decides which revision each one applies to; the
-   states and the list of revisions come from memory when it has them (savedHist). */
+   states and the list of revisions come from the game's history in memory (savedHist). */
 let undoing = false;
 // How many saved revisions Redo could re-apply, as of revision `at`. Worked out again whenever the revision changes.
 let savedRedo = { at: null, n: 0 }, redoFetch = null;
@@ -369,13 +374,14 @@ async function savedStep(kind) {
     const what = String(rows.find((r) => r.revision === t.revision)?.action || kind).replace(/_/g, " ") + ": " + (E.stepCaption(before, after).slice(0, 2).join("; ") || "no visible change");
     // Save first, against the revision the step was worked out from; the table shows the state only once it is saved.
     let rev;
-    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: game, p_expected_revision: base, p_state: state, p_action: kind, p_change: window.saveChange(state) } }); }
+    const change = window.saveChange(state);
+    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: game, p_expected_revision: base, p_state: state, p_action: kind, p_change: change } }); }
     catch (e) {
       if (!/Revision conflict/.test(e.message)) throw e;
       toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest();
     }
     const sel = selected;
-    window.noteSaved(game, Number(rev), state, kind);
+    window.noteSaved(game, Number(rev), state, kind, change);
     await cloudLoadState(state);
     if (units.some((u) => u.id === sel)) selected = sel;
     cloudRevision = Number(rev);
@@ -2753,9 +2759,9 @@ async function replaySteps(game, upTo, onProgress) {
   // A replay steps through the whole game, so every revision up to the last step is read in order: keyframes hold
   // whole states, the rows between them their changes (E.rebuildStates).
   const got = [], last = eff.at(-1) ?? 0, first = Number(all[0]?.revision ?? 1);
-  for (let k = first; k <= last; k += 20) {
-    got.push(...await historyRows(gid, k, Math.min(last, k + 19), "revision,action,created_at,keyframe,change,next_state"));
-    onProgress?.(Math.min(last, k + 19) - first + 1, last - first + 1);
+  for (let k = first; k <= last; k += 100) {
+    got.push(...await historyRows(gid, k, Math.min(last, k + 99), "revision,action,created_at,keyframe,change,next_state"));
+    onProgress?.(Math.min(last, k + 99) - first + 1, last - first + 1);
   }
   const states = new Map(E.rebuildStates(got, start).map((x) => [x.revision, x.state])), meta = new Map(got.map((r) => [Number(r.revision), r]));
   return [{ game, revision: 0, action: "start", state: start }, ...eff.map((r) => ({ game, revision: r, action: meta.get(r)?.action, at: meta.get(r)?.created_at, state: states.get(r) })).filter((x) => x.state)];

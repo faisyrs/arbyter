@@ -12,7 +12,7 @@ const db = {
     { feature_id: "r1", feature_type: "terrain_area", geometry: { type: "Polygon", coordinates: [[[18, 20], [22, 20], [22, 26], [18, 26], [18, 20]]] } },
     { feature_id: "z1", feature_type: "attacker_deployment", geometry: { type: "Polygon", coordinates: [[[0, 0], [14, 0], [14, 60], [0, 60], [0, 0]]] } },
   ],
-  proposals: [], messages: [], events: [], notes: [], rpc: [],
+  proposals: [], messages: [], events: [], eventReads: [], notes: [], rpc: [],
   datasheets: [{ edition: 11, faction: "marauders", slug: "Grunts", name: "Grunts", ranged: [{ name: "Sidearm", range: '12"' }], melee: [{ name: "Cleaver" }], abilities: [{ name: "Battle Cry", summary: "x" }], keywords: ["INFANTRY"] }],
 };
 import { readFileSync } from "node:fs";
@@ -24,12 +24,10 @@ db.contentDocuments = ["rules", "abilities"].map((key) => ({ key, body: loadFixt
 db.game.state.setup.players.p1.detachment = "Test Horde";
 db.datasheets[0].faction_keywords = ["MARAUDERS"];
 // tabletop_commit, as the migration defines it: the game row takes the whole state; the history row keeps it only at a
-// keyframe (E.isKeyframe is the same rule), otherwise the change the caller sent.
+// keyframe (the game's first save, or a save sent without a change), otherwise the change the caller sent.
 function commitStub(state, action, change) {
   const prior = db.game.state, rev = db.game.revision + 1;
-  const keys = db.events.filter((r) => r.keyframe ?? true).map((r) => r.revision), last = keys.length ? Math.max(...keys) : null;
-  const since = last == null ? null : db.events.filter((r) => r.revision > last).length;
-  const key = !change || E.isKeyframe(prior, state, since);
+  const key = !change || db.game.revision === 0;
   db.events.push({ revision: rev, action, created_at: new Date().toISOString(), prior_state: db.game.revision === 0 ? structuredClone(prior) : null,
     next_state: key ? structuredClone(state) : null, change: key ? null : structuredClone(change), keyframe: key,
     turn: state.turn ?? null, log_seq: typeof state.logSeq === "number" ? Math.floor(state.logSeq) : null, setup: state.setup ?? null });
@@ -66,8 +64,8 @@ globalThis.fetch = async (url, init = {}) => {
       mark(st.log);
       let change = body.p_change ? structuredClone(body.p_change) : null;
       if (change) {
-        mark(change.log?.set); mark(change.keys?.set?.log);
-        if (!change.keys?.set?.log && (st.log || []).some((e) => e.kind === "proposal" && Number(e.seq) > seq0 && !(change.log?.set || []).some((c) => c.seq === e.seq))) change = null;
+        mark(change.p?.log?.s); mark(change.s?.log);
+        if (!change.s?.log && (st.log || []).some((e) => e.kind === "proposal" && Number(e.seq) > seq0 && !(change.p?.log?.s || []).some((c) => c.seq === e.seq))) change = null;
       }
       commitStub(st, "proposal_accept", change);
     }
@@ -88,6 +86,7 @@ globalThis.fetch = async (url, init = {}) => {
     return ok(commitStub(body.p_state, body.p_action ?? "save", body.p_change ?? null));
   }
   if (p === "tabletop_events") {
+    db.eventReads.push(q.toString());
     // PostgREST filters as the server and app use them; rows without a keyframe column are old rows, read as keyframes.
     const num = (f) => Number(f.split(".")[1]);
     const conds = [];
@@ -100,7 +99,8 @@ globalThis.fetch = async (url, init = {}) => {
     if (q.get("order") === "revision.desc") rows.reverse();
     if (q.get("limit")) rows = rows.slice(0, Number(q.get("limit")));
     const cols = (q.get("select") || "").split(",").filter(Boolean);
-    return ok(rows.map((r) => (cols.length ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : r)));
+    const pick = (r, c) => { const [as, path] = c.includes(":") ? c.split(":") : [c, c]; const [col, ...keys] = path.split("->"); return [as, keys.reduce((v, k) => v?.[k], r[col]) ?? null]; };
+    return ok(rows.map((r) => (cols.length ? Object.fromEntries(cols.map((c) => pick(r, c))) : r)));
   }
   if (p === "stratagems") return ok(STRATS);
   if (p === "content_documents") { const k = (q.get("key") || "").replace("eq.", ""); return ok(db.contentDocuments.filter((d) => d.key === k)); }
@@ -712,11 +712,13 @@ test("get_events_since lists each revision's log entries from its change", async
     await savedGame([dice(1), dice(2), (s) => { s.units[0].x = 11; }, dice(4), dice(5)]);
     assert.deepEqual(db.events.map((r) => r.keyframe), [true, false, false, false, false], "only the first save holds the state");
     assert.equal(db.events[3].next_state, null);
+    db.eventReads.length = 0;
     const e = await call("get_events_since", { game_id: "g1", since_revision: 3, wait_seconds: 0 });
     assert.deepEqual(e.events.map((x) => [x.revision, x.log]), [[4, ["Dice: D6 = 4"]], [5, ["Dice: D6 = 5"]]], JSON.stringify(e));
+    assert.ok(!db.eventReads.some((r) => /keyframe|next_state%2C|prior_state%2C/.test(r) && !/revision=gt/.test(r)), "no keyframe read: " + db.eventReads.join(" | "));
     const all = await call("get_events_since", { game_id: "g1", since_revision: 0, wait_seconds: 0 });
     assert.deepEqual(all.events.map((x) => x.log.length), [1, 1, 0, 1, 1]);
-    assert.ok(all.events[2].changes.some((c) => c.type === "moved"), JSON.stringify(all.events[2]));
+    assert.ok(all.events[2].changes.some((c) => c.type === "moved" && c.unit === "Grunts"), JSON.stringify(all.events[2]));
   } finally { db.game = saved; db.events = events; }
 });
 

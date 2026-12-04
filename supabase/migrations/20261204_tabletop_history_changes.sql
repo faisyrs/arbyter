@@ -1,9 +1,8 @@
 -- Saved history keeps a whole state only at keyframes and otherwise what each save changed.
---  * A keyframe row holds the whole state in next_state; any other row holds only its change (see js/engine/history.js:
---    whole units that differ, top-level keys that differ, log entries added, changed or removed), with next_state null.
---  * A save is a keyframe when the caller sends no change, when the game has no keyframe yet, when the turn's round,
---    active side, phase or started flag changed, or when 19 saves since the last keyframe were stored as changes
---    (E.isKeyframe is the same rule).
+--  * A keyframe row holds the whole state in next_state; any other row holds only its change, with next_state null.
+--    A change is a field-by-field patch from the previous revision's state (js/engine/history.js describes it).
+--  * A save is a keyframe only when there is no exact base for a change: the game's first save, and any save sent
+--    without a change.
 --  * prior_state is kept only on a game's first save, as the state before it (revision 0).
 --  * Every row records the saved state's turn, highest log number (logSeq) and setup, so lists of revisions need no state.
 -- Rows saved before this hold whole prior_state and next_state; they read as keyframes (keyframe defaults to true) and
@@ -30,7 +29,7 @@ drop function if exists public.tabletop_commit(uuid, bigint, jsonb, text);
 create or replace function public.tabletop_commit(p_game uuid, p_expected_revision bigint, p_state jsonb,
   p_action text default 'save', p_change jsonb default null)
 returns bigint language plpgsql security definer set search_path = '' as $$
-declare old_game public.tabletop_games%rowtype; new_revision bigint; last_key bigint; since_key bigint; key boolean;
+declare old_game public.tabletop_games%rowtype; new_revision bigint; key boolean;
 begin
  if auth.uid() is null then raise exception 'Authentication required' using errcode='28000'; end if;
  if p_action not in ('save','move','undo','redo','reset','import','turn','proposal_accept','damage','score','effect','batch','stratagem') then raise exception 'Invalid action'; end if;
@@ -40,13 +39,7 @@ begin
  if not found then raise exception 'Game not found or not authorized'; end if;
  if old_game.revision <> p_expected_revision then raise exception 'Revision conflict: expected %, actual %',p_expected_revision,old_game.revision using errcode='40001'; end if;
  new_revision:=old_game.revision+1;
- select max(e.revision) into last_key from public.tabletop_events e where e.game_id=p_game and e.keyframe;
- if last_key is not null then
-   select count(*) into since_key from public.tabletop_events e where e.game_id=p_game and e.revision > last_key;
- end if;
- key := p_change is null or last_key is null or since_key >= 19
-   or (old_game.state->'turn'->>'round', old_game.state->'turn'->>'active', old_game.state->'turn'->>'phase', old_game.state->'turn'->>'started')
-      is distinct from (p_state->'turn'->>'round', p_state->'turn'->>'active', p_state->'turn'->>'phase', p_state->'turn'->>'started');
+ key := p_change is null or old_game.revision = 0;
  update public.tabletop_games set state=p_state,revision=new_revision,updated_at=now(),
    turn_number=coalesce((p_state->'turn'->>'round')::int, turn_number),
    active_side=coalesce(p_state->'turn'->>'active', active_side),
@@ -135,11 +128,12 @@ begin
        (select max((e->>'seq')::bigint) from jsonb_array_elements(case when jsonb_typeof(g_state->'log') = 'array' then g_state->'log' else '[]'::jsonb end) e), 0);
      st := jsonb_set(st, '{log}', public.tabletop_mark_via(st->'log', seq0, p_via));
      if ch is not null then
-       if jsonb_typeof(ch->'log'->'set') = 'array' then ch := jsonb_set(ch, '{log,set}', public.tabletop_mark_via(ch->'log'->'set', seq0, p_via)); end if;
-       if jsonb_typeof(ch->'keys'->'set'->'log') = 'array' then ch := jsonb_set(ch, '{keys,set,log}', public.tabletop_mark_via(ch->'keys'->'set'->'log', seq0, p_via));
+       -- A change holds new log entries whole: in its log patch (p.log.s), or in a log set whole (s.log).
+       if jsonb_typeof(ch->'p'->'log'->'s') = 'array' then ch := jsonb_set(ch, '{p,log,s}', public.tabletop_mark_via(ch->'p'->'log'->'s', seq0, p_via)); end if;
+       if jsonb_typeof(ch->'s'->'log') = 'array' then ch := jsonb_set(ch, '{s,log}', public.tabletop_mark_via(ch->'s'->'log', seq0, p_via));
        elsif exists (select 1 from jsonb_array_elements(st->'log') e
            where e->>'kind' = 'proposal' and coalesce((e->>'seq')::bigint, 0) > seq0
-             and not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(ch->'log'->'set') = 'array' then ch->'log'->'set' else '[]'::jsonb end) c where c->'seq' = e->'seq')) then
+             and not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(ch->'p'->'log'->'s') = 'array' then ch->'p'->'log'->'s' else '[]'::jsonb end) c where c->'seq' = e->'seq')) then
          ch := null;
        end if;
      end if;

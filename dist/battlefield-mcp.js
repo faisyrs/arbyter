@@ -2100,41 +2100,55 @@ function correctSheets(sheets, fixes) {
 
 // js/engine/history.js
 var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
-function applyList(list, c, key) {
-  const gone = new Set((c?.removed || []).map(String)), set = new Map((c?.set || []).map((x) => [String(x[key]), x]));
-  const out = (list || []).filter((x) => !gone.has(String(x[key]))).map((x) => {
-    const k = String(x[key]), v = set.get(k);
-    if (!v) return x;
-    set.delete(k);
-    return json(v);
+var isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+function applyObject(o, p) {
+  for (const k of p.d || []) delete o[k];
+  for (const [k, v] of Object.entries(p.s || {})) o[k] = json(v);
+  for (const [k, sub] of Object.entries(p.p || {})) {
+    if (sub.k) o[k] = applyList(Array.isArray(o[k]) ? o[k] : [], sub);
+    else {
+      if (!isObj(o[k])) o[k] = {};
+      applyObject(o[k], sub);
+    }
+  }
+  return o;
+}
+function applyList(list, p) {
+  const k = p.k, gone = new Set((p.d || []).map(String)), set = new Map((p.s || []).map((x) => [String(x[k]), x]));
+  const out = list.filter((x) => !gone.has(String(x?.[k]))).map((x) => {
+    const id = String(x[k]);
+    if (set.has(id)) {
+      const v = set.get(id);
+      set.delete(id);
+      return json(v);
+    }
+    return p.p?.[id] ? applyObject(x, p.p[id]) : x;
   });
   return [...out, ...[...set.values()].map(json)];
 }
-function applyChange(state2, change) {
-  const s = json(state2) || {};
-  if (change?.units?.set?.length || change?.units?.removed?.length) s.units = applyList(s.units, change.units, "id");
-  if (change?.log?.set?.length || change?.log?.removed?.length) s.log = applyList(s.log, change.log, "seq");
-  for (const [k, v] of Object.entries(change?.keys?.set || {})) s[k] = json(v);
-  for (const k of change?.keys?.removed || []) delete s[k];
-  return s;
+function changeEntries(change, since = 0) {
+  if (change?.p?.log) return change.p.log.s || [];
+  if (Array.isArray(change?.s?.log)) return change.s.log.filter((e) => !(Number(e?.seq) <= Number(since)));
+  return [];
 }
-var isKeyRow = (r) => r?.next_state != null;
-function rebuildStates(rows, start) {
-  let s = start === void 0 ? void 0 : json(start);
-  const out = [];
-  for (const r of rows || []) {
-    if (isKeyRow(r)) s = json(r.next_state);
-    else if (s === void 0) throw Error("History starts without a keyframe at revision " + r.revision);
-    else if (r.change) s = applyChange(s, r.change);
-    else throw Error("Revision " + r.revision + " has neither a state nor a change");
-    out.push({ revision: Number(r.revision), state: s });
+function changeSummary(change, state2) {
+  const out = [], name = (id) => (state2?.units || []).find((u) => String(u.id) === String(id))?.name ?? "a unit";
+  const turn = change?.s?.turn ?? (change?.p?.turn ? applyObject(json(state2?.turn) || {}, change.p.turn) : null);
+  if (turn && (change.s?.turn || ["round", "active", "phase"].some((k) => change.p.turn.s?.[k] != null))) out.push({ type: "phase", turn: { round: turn.round, active: turn.active, phase: turn.phase } });
+  for (const [side, sp] of Object.entries(change?.p?.score?.p || {})) for (const k of ["primary", "secondary", "cp"]) if (sp.s?.[k] != null) out.push({ type: "score", side, kind: k, to: sp.s[k] });
+  const units = change?.p?.units;
+  if (units) {
+    for (const id of units.d || []) out.push({ type: "removed", unit: name(id), id });
+    for (const u of units.s || []) out.push({ type: "added", unit: u.name, id: u.id });
+    for (const [id, up] of Object.entries(units.p || {})) {
+      const s = up.s || {};
+      if (s.locationState) out.push({ type: "location", unit: name(id), id, to: s.locationState });
+      else if (s.x != null || s.y != null || s.angle != null) out.push({ type: "moved", unit: name(id), id, to: [s.x, s.y].filter((v) => v != null) });
+      if (up.p?.models || s.models) out.push({ type: "models", unit: name(id), id });
+      if (s.effects) out.push({ type: "effects", unit: name(id), id, effects: s.effects.map((e) => e.label) });
+    }
   }
   return out;
-}
-function stateAt(rows) {
-  const all = rebuildStates(rows);
-  if (!all.length) throw Error("No history rows given");
-  return all.at(-1).state;
 }
 
 // js/engine/rules.js
@@ -3932,15 +3946,6 @@ Deno.serve(async (req) => {
     }
     return g;
   };
-  const savedState = async (gid, rev) => {
-    if (rev <= 0) {
-      const first = (await api("tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1"))[0];
-      return first ? first.prior_state : (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
-    }
-    const key = (await api("tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1"))[0];
-    if (!key) throw Error("No saved state at or before revision " + rev);
-    return stateAt(await api("tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + Number(key.revision) + ",revision.lte." + rev + ")&select=revision,keyframe,change,next_state&order=revision.asc"));
-  };
   const loadNotes = async (gid) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
   const finish = async (v) => {
     let readme = [];
@@ -4104,7 +4109,8 @@ Deno.serve(async (req) => {
         const since = Math.floor(Number(a.since_revision) || 0), deadline = Date.now() + Math.min(25, Math.max(0, Number(a.wait_seconds) || 0)) * 1e3;
         const gid = encodeURIComponent(String(a.game_id));
         let events = [], messages = [], resolved = [], head;
-        const since_ts = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at").then((r) => r[0]?.created_at).catch(() => null);
+        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq").then((r) => r[0]).catch(() => null);
+        const since_ts = sinceRow?.created_at;
         while (true) {
           head = (await api("tabletop_games?id=eq." + gid + "&select=revision,updated_at"))[0];
           if (!head) throw Error("Game not found or access denied");
@@ -4114,12 +4120,27 @@ Deno.serve(async (req) => {
           await sleep(2e3);
         }
         if (Number(head.revision) > since) {
-          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,keyframe,change,next_state&order=revision.asc&limit=20");
-          const base = await savedState(gid, since), built = rebuildStates(rows, base);
+          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq&order=revision.asc&limit=20");
+          const now = rows.some((r) => !r.next_state) ? (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state : null;
+          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0;
           const took = (r) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : void 0;
-          events = rows.map((r, i) => {
-            const prior = i ? built[i - 1].state : base, next = built[i].state;
-            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: revisionEntries(prior, next).slice(-20).map((e) => entryText(e, next)), changes: describeChanges(prior, next).slice(0, 40) };
+          events = rows.map((r) => {
+            let entries, changes, names;
+            if (r.prior_state && r.next_state) {
+              entries = revisionEntries(r.prior_state, r.next_state);
+              changes = describeChanges(r.prior_state, r.next_state);
+              names = r.next_state;
+            } else if (r.next_state) {
+              entries = (r.next_state.log || []).filter((e) => !(Number(e.seq) <= seq));
+              changes = [];
+              names = r.next_state;
+            } else {
+              entries = changeEntries(r.change, seq);
+              changes = changeSummary(r.change, now);
+              names = now;
+            }
+            seq = Number(r.log_seq ?? r.klog) || seq;
+            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e) => entryText(e, names)), changes: changes.slice(0, 40) };
           });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);
         }

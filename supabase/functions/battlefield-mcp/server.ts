@@ -167,17 +167,6 @@ Deno.serve(async (req) => {
     }
     return g;
   };
-  /* The state saved at a revision of a game: rebuilt from the nearest keyframe at or before it and the changes after it
-     (see js/engine/history.js). Revision 0 is the state before the first save, kept with that save. */
-  const savedState = async (gid: string, rev: number) => {
-    if (rev <= 0) {
-      const first = (await api("tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1"))[0];
-      return first ? first.prior_state : (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
-    }
-    const key = (await api("tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1"))[0];
-    if (!key) throw Error("No saved state at or before revision " + rev);
-    return E.stateAt(await api("tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + Number(key.revision) + ",revision.lte." + rev + ")&select=revision,keyframe,change,next_state&order=revision.asc"));
-  };
   const loadNotes = async (gid: string) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
   const finish = async (v: any) => {
     let readme: string[] = [];
@@ -308,7 +297,8 @@ Deno.serve(async (req) => {
         const since = Math.floor(Number(a.since_revision) || 0), deadline = Date.now() + Math.min(25, Math.max(0, Number(a.wait_seconds) || 0)) * 1000;
         const gid = encodeURIComponent(String(a.game_id));
         let events: any[] = [], messages: any[] = [], resolved: any[] = [], head: any;
-        const since_ts = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at").then((r: any) => r[0]?.created_at).catch(() => null);
+        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq").then((r: any) => r[0]).catch(() => null);
+        const since_ts = sinceRow?.created_at;
         while (true) {
           head = (await api("tabletop_games?id=eq." + gid + "&select=revision,updated_at"))[0];
           if (!head) throw Error("Game not found or access denied");
@@ -318,14 +308,20 @@ Deno.serve(async (req) => {
           await sleep(2000);
         }
         if (Number(head.revision) > since) {
-          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,keyframe,change,next_state&order=revision.asc&limit=20");
-          // Each revision's state, rebuilt from the state at since_revision: rows hold a whole state only at keyframes.
-          const base = await savedState(gid, since), built = E.rebuildStates(rows, base);
+          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq&order=revision.asc&limit=20");
+          // Most rows hold only their change: its log part gives the entries the revision added or changed, and the game
+          // as it is now names the units. Rows with whole states (old rows, keyframes) are compared as before.
+          const now = rows.some((r: any) => !r.next_state) ? (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state : null;
+          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0;
           // An undo saves an earlier state again; a redo re-applies one. Say so, so the AI knows a change was taken back.
           const took = (r: any) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : undefined;
-          events = rows.map((r: any, i: number) => {
-            const prior = i ? built[i - 1].state : base, next = built[i].state;
-            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: E.revisionEntries(prior, next).slice(-20).map((e: any) => E.entryText(e, next)), changes: E.describeChanges(prior, next).slice(0, 40) };
+          events = rows.map((r: any) => {
+            let entries: any[], changes: any[], names: any;
+            if (r.prior_state && r.next_state) { entries = E.revisionEntries(r.prior_state, r.next_state); changes = E.describeChanges(r.prior_state, r.next_state); names = r.next_state; }
+            else if (r.next_state) { entries = (r.next_state.log || []).filter((e: any) => !(Number(e.seq) <= seq)); changes = []; names = r.next_state; }
+            else { entries = E.changeEntries(r.change, seq); changes = E.changeSummary(r.change, now); names = now; }
+            seq = Number(r.log_seq ?? r.klog) || seq;
+            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e: any) => E.entryText(e, names)), changes: changes.slice(0, 40) };
           });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);
         }

@@ -261,16 +261,17 @@ Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, 
 `log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),
 `locationState: destroyed`, `datasheet`, `keywords`, `oc`, `loadout`.
 
-Every save is a revision in `tabletop_events` (`action`, plus the saved state's `turn`, `log_seq` and `setup`). A
-keyframe row holds the whole state in `next_state`; any other row holds only `change`, what that save changed
-(`E.stateChange`: whole units that differ, top-level keys that differ, log entries added, changed or removed). A save is
-a keyframe when it starts a new phase or round, every 20th save, and whenever the saver sends no change
-(`E.isKeyframe`; `tabletop_commit(game, expected_revision, state, action, change)` applies the rule). `prior_state` is
-kept only on a game's first save, as revision 0. The state at a revision is rebuilt from the nearest keyframe at or
-before it and the changes after it (`E.stateAt`), never from the start of the game; rows saved before changes were
-stored hold whole states and read as keyframes. The app keeps the exact states of the open game's recent revisions in
-memory (`E.historyCache`, back to the start of the 8th phase before the current one), so a save can send its change and
-undo or redo there reads nothing. Nothing is deleted: undo saves
+Every save is a revision in `tabletop_events` (`action`, plus the saved state's `turn`, `log_seq` and `setup`). Most
+rows hold only `change`: what that save changed from the previous revision, field by field (`E.stateChange`; units
+matched by id, models by `mid`, log entries by `seq` and stored whole, so a revision's log entries come from its change
+alone: `E.changeEntries`). A keyframe row holds the whole state in `next_state` instead: a game's first save, and any
+save sent without a change (`tabletop_commit(game, expected_revision, state, action, change)`). `prior_state` is kept
+only on a game's first save, as revision 0. The state at a revision is rebuilt from the nearest keyframe at or before
+it by applying the changes after it (`E.stateAt`); rows saved before changes were stored hold whole states and read
+as keyframes. The app holds the open game's history in memory (`E.historyCache`): saves send their change, and undo,
+redo and roll back rebuild states there, fetching the rows once when they reach back before the game was opened.
+`get_events_since` reads each revision's entries from its change and names units from the game as it is now; its
+`changes` for such rows give new values only (`E.changeSummary`). Nothing is deleted: undo saves
 an earlier state again as a revision with action `undo`, and redo re-applies an undone one with action `redo`.
 `E.savedHistory` works out which revisions are still in effect. `get_events_since` reports undo and redo revisions
 with their action and changes like any other revision, plus a `note` saying a change was taken back or re-applied, and

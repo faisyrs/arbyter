@@ -1,12 +1,23 @@
-/* Saved history as keyframes and changes. Each save is a row in tabletop_events: a keyframe holds the whole state
-   (next_state); any other row holds only what that save changed (change), as stateChange describes it. A revision's
-   state is rebuilt from the nearest keyframe at or before it and the changes after it (stateAt), never from the start
-   of the game. Rows saved before changes were stored hold whole states, so they read as keyframes.
-   A change is { units: { set, removed }, keys: { set, removed }, log: { set, removed } }: whole units that differ
-   (matched by id), top-level keys that differ, and log entries added, changed or removed (matched by seq). */
+/* Saved history as keyframes and changes. Each save is a row in tabletop_events. A keyframe holds the whole state
+   (next_state): a game's first save, and any save sent without a change. Every other row holds only what that save
+   changed (change), as stateChange describes it. A revision's state is rebuilt from the nearest keyframe at or before
+   it by applying the changes after it in order (stateAt). Rows saved before changes were stored hold whole states, so
+   they read as keyframes.
+
+   A change is a patch, field by field:
+   - An object patch is { s: {key: value}, d: [key], p: {key: patch} }: keys set to a whole value, keys deleted, and
+     keys whose value is patched in turn. Empty parts are left out; an unchanged state's change is {}.
+   - A list patch is { k, s: [item], d: [key], p: {key: patch} } for a list whose items are matched by the field k:
+     the game's units by id, its log by seq, and any list of models by mid. s holds items added (appended in order) or
+     replaced whole, d the keys of items removed, p patches to items kept (by String(key)). A unit kept is always
+     patched, so units' s holds only units added. Log entries are never patched: a changed entry is stored whole, so a
+     revision's entries can be read from its change alone. The game's units and log are always list patches when
+     they can be matched; elsewhere a patch is used only when it is shorter than the whole value.
+   - Any other list, and any list whose order changed, is set whole. */
 
 const json = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+const size = (x) => JSON.stringify(x).length;
 
 /** Deep equality of JSON values, ignoring the order of object keys. */
 export function sameJson(a, b) {
@@ -17,19 +28,61 @@ export function sameJson(a, b) {
   return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k]));
 }
 
-// A list matched by a key (units by id, log entries by seq) when every item has one and no two share it.
-const keyed = (list, key) => Array.isArray(list) && list.every((x) => isObj(x) && x[key] != null) && new Set(list.map((x) => String(x[key]))).size === list.length;
-function listChange(a, b, key) {
-  const was = new Map(a.map((x) => [String(x[key]), x])), now = new Set(b.map((x) => String(x[key])));
-  return { set: b.filter((x) => !sameJson(was.get(String(x[key])), x)), removed: a.filter((x) => !now.has(String(x[key]))).map((x) => x[key]) };
+// The field a list's items are matched by: units and log at the top of the state, mid for any list of models.
+const TOP_KEYS = { units: "id", log: "seq" };
+function listKey(top, k, a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return null;
+  if (top && TOP_KEYS[k]) return TOP_KEYS[k];
+  return [...a, ...b].length && [...a, ...b].every((x) => isObj(x) && x.mid != null) ? "mid" : null;
 }
-function applyList(list, c, key) {
-  const gone = new Set((c?.removed || []).map(String)), set = new Map((c?.set || []).map((x) => [String(x[key]), x]));
-  const out = (list || []).filter((x) => !gone.has(String(x[key]))).map((x) => {
-    const k = String(x[key]), v = set.get(k);
-    if (!v) return x;
-    set.delete(k);
-    return json(v);
+const keyed = (list, k) => list.every((x) => isObj(x) && x[k] != null) && new Set(list.map((x) => String(x[k]))).size === list.length;
+const prune = (p) => { for (const [k, v] of Object.entries(p)) if (k !== "k" && (Array.isArray(v) ? !v.length : !Object.keys(v).length)) delete p[k]; return p; };
+
+function diffObject(a, b, top) {
+  const p = { s: {}, d: [], p: {} };
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (!Object.hasOwn(b, k)) { p.d.push(k); continue; }
+    if (!Object.hasOwn(a, k)) { p.s[k] = b[k]; continue; }
+    if (sameJson(a[k], b[k])) continue;
+    const lk = listKey(top, k, a[k], b[k]);
+    const sub = isObj(a[k]) && isObj(b[k]) ? diffObject(a[k], b[k], false) : lk ? diffList(a[k], b[k], lk) : null;
+    // The game's units and log are always patched when they can be, so a change names the units and entries it touches.
+    if (sub && ((top && TOP_KEYS[k]) || size(sub) < size(b[k]))) p.p[k] = sub; else p.s[k] = b[k];
+  }
+  return prune(p);
+}
+// A list patch, or null when the lists can't be matched item by item or their order changed.
+function diffList(a, b, k) {
+  if (!keyed(a, k) || !keyed(b, k)) return null;
+  const was = new Map(a.map((x) => [String(x[k]), x])), now = new Set(b.map((x) => String(x[k])));
+  const p = { k, s: [], d: a.filter((x) => !now.has(String(x[k]))).map((x) => x[k]), p: {} };
+  for (const x of b) {
+    const o = was.get(String(x[k]));
+    if (!o || k === "seq") { if (!sameJson(o, x)) p.s.push(x); continue; }
+    if (sameJson(o, x)) continue;
+    const sub = diffObject(o, x, false);
+    // A unit kept is always patched (so s holds only units added); a model may be stored whole when that is shorter.
+    if (k === "id" || size(sub) < size(x)) p.p[String(x[k])] = sub; else p.s.push(x);
+  }
+  prune(p);
+  return sameJson(applyList(json(a), p), b) ? p : null;
+}
+
+function applyObject(o, p) {
+  for (const k of p.d || []) delete o[k];
+  for (const [k, v] of Object.entries(p.s || {})) o[k] = json(v);
+  for (const [k, sub] of Object.entries(p.p || {})) {
+    if (sub.k) o[k] = applyList(Array.isArray(o[k]) ? o[k] : [], sub);
+    else { if (!isObj(o[k])) o[k] = {}; applyObject(o[k], sub); }
+  }
+  return o;
+}
+function applyList(list, p) {
+  const k = p.k, gone = new Set((p.d || []).map(String)), set = new Map((p.s || []).map((x) => [String(x[k]), x]));
+  const out = list.filter((x) => !gone.has(String(x?.[k]))).map((x) => {
+    const id = String(x[k]);
+    if (set.has(id)) { const v = set.get(id); set.delete(id); return json(v); }
+    return p.p?.[id] ? applyObject(x, p.p[id]) : x;
   });
   return [...out, ...[...set.values()].map(json)];
 }
@@ -38,27 +91,43 @@ function applyList(list, c, key) {
 export function stateChange(prior, next) {
   const a = json(prior), b = json(next);
   if (!isObj(a) || !isObj(b)) return null;
-  const c = { units: { set: [], removed: [] }, keys: { set: {}, removed: [] }, log: { set: [], removed: [] } };
-  const lists = { units: "id", log: "seq" }, byKey = new Set();
-  for (const [k, id] of Object.entries(lists)) if (keyed(a[k], id) && keyed(b[k], id)) { c[k] = listChange(a[k], b[k], id); byKey.add(k); }
-  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (byKey.has(k)) continue;
-    if (!Object.hasOwn(b, k)) c.keys.removed.push(k);
-    else if (!sameJson(a[k], b[k])) c.keys.set[k] = b[k];
-  }
-  // A list whose order changed (or that can't be matched by key) is stored whole instead.
-  for (const k of byKey) if (!sameJson(applyList(a[k], c[k], lists[k]), b[k])) { c.keys.set[k] = b[k]; c[k] = { set: [], removed: [] }; }
-  return sameJson(applyChange(a, c), b) ? c : null;
+  const c = diffObject(a, b, true);
+  return sameJson(applyObject(json(a), c), b) ? c : null;
 }
 
-/** The state after a change: stateChange(a, b) applied to a gives b. */
+/** The state after a change: stateChange(a, b) applied to a gives b. state is not changed. */
 export function applyChange(state, change) {
-  const s = json(state) || {};
-  if (change?.units?.set?.length || change?.units?.removed?.length) s.units = applyList(s.units, change.units, "id");
-  if (change?.log?.set?.length || change?.log?.removed?.length) s.log = applyList(s.log, change.log, "seq");
-  for (const [k, v] of Object.entries(change?.keys?.set || {})) s[k] = json(v);
-  for (const k of change?.keys?.removed || []) delete s[k];
-  return s;
+  return applyObject(json(state) || {}, change || {});
+}
+
+/** The log entries a change adds or changes (whole entries). since: the highest log number before it, for a log that
+    was set whole. */
+export function changeEntries(change, since = 0) {
+  if (change?.p?.log) return change.p.log.s || [];
+  if (Array.isArray(change?.s?.log)) return change.s.log.filter((e) => !(Number(e?.seq) <= Number(since)));
+  return [];
+}
+
+/** What a change did to units, score and the turn, in the terms of E.describeChanges but without the values before
+    (a change holds only the new ones). state: a state that names the units (the latest one will do). */
+export function changeSummary(change, state) {
+  const out = [], name = (id) => (state?.units || []).find((u) => String(u.id) === String(id))?.name ?? "a unit";
+  const turn = change?.s?.turn ?? (change?.p?.turn ? applyObject(json(state?.turn) || {}, change.p.turn) : null);
+  if (turn && (change.s?.turn || ["round", "active", "phase"].some((k) => change.p.turn.s?.[k] != null))) out.push({ type: "phase", turn: { round: turn.round, active: turn.active, phase: turn.phase } });
+  for (const [side, sp] of Object.entries(change?.p?.score?.p || {})) for (const k of ["primary", "secondary", "cp"]) if (sp.s?.[k] != null) out.push({ type: "score", side, kind: k, to: sp.s[k] });
+  const units = change?.p?.units;
+  if (units) {
+    for (const id of units.d || []) out.push({ type: "removed", unit: name(id), id });
+    for (const u of units.s || []) out.push({ type: "added", unit: u.name, id: u.id });
+    for (const [id, up] of Object.entries(units.p || {})) {
+      const s = up.s || {};
+      if (s.locationState) out.push({ type: "location", unit: name(id), id, to: s.locationState });
+      else if (s.x != null || s.y != null || s.angle != null) out.push({ type: "moved", unit: name(id), id, to: [s.x, s.y].filter((v) => v != null) });
+      if (up.p?.models || s.models) out.push({ type: "models", unit: name(id), id });
+      if (s.effects) out.push({ type: "effects", unit: name(id), id, effects: s.effects.map((e) => e.label) });
+    }
+  }
+  return out;
 }
 
 const isKeyRow = (r) => r?.next_state != null;
@@ -69,39 +138,23 @@ export function rebuildStates(rows, start) {
   for (const r of rows || []) {
     if (isKeyRow(r)) s = json(r.next_state);
     else if (s === undefined) throw Error("History starts without a keyframe at revision " + r.revision);
-    else if (r.change) s = applyChange(s, r.change);
+    else if (r.change) applyObject(s, r.change);
     else throw Error("Revision " + r.revision + " has neither a state nor a change");
-    out.push({ revision: Number(r.revision), state: s });
+    out.push({ revision: Number(r.revision), state: json(s) });
   }
   return out;
 }
 /** The state at the last of rows: rows run from a keyframe to the wanted revision, in order. */
 export function stateAt(rows) {
-  const all = rebuildStates(rows);
-  if (!all.length) throw Error("No history rows given");
-  return all.at(-1).state;
-}
-
-/* When a save is a keyframe. tabletop_commit applies the same rule in the database (and the test harness's stub). */
-export const KEYFRAME_EVERY = 20;
-const turnKey = (s) => ["round", "active", "phase", "started"].map((k) => (s?.turn?.[k] == null ? null : String(s.turn[k]))).join("|");
-/** True when next starts a new phase or round, or when it is the KEYFRAME_EVERY-th save since the last keyframe.
-    sinceKey: the saves stored as changes since the last keyframe (null when there is no keyframe yet). */
-export function isKeyframe(prior, next, sinceKey) {
-  return !prior || sinceKey == null || turnKey(prior) !== turnKey(next) || sinceKey >= KEYFRAME_EVERY - 1;
-}
-
-/** The earliest revision to keep in memory: the start of the phases-th phase before the latest one. points:
-    { revision, turn }. */
-export function keepFrom(points, phases = 8) {
-  const list = [...(points || [])].sort((x, y) => y.revision - x.revision);
-  if (!list.length) return 0;
-  let n = 0, floor = list[0].revision;
-  for (let i = 1; i < list.length; i++) {
-    if (turnKey(list[i]) !== turnKey(list[i - 1]) && ++n > phases) break;
-    floor = list[i].revision;
+  let s;
+  for (const r of rows || []) {
+    if (isKeyRow(r)) s = json(r.next_state);
+    else if (s === undefined) throw Error("History starts without a keyframe at revision " + r.revision);
+    else if (r.change) applyObject(s, r.change);
+    else throw Error("Revision " + r.revision + " has neither a state nor a change");
   }
-  return floor;
+  if (s === undefined) throw Error("No history rows given");
+  return s;
 }
 
 /** A history row's turn, highest log number and setup: from its own columns, else from its saved state (old rows,
@@ -111,41 +164,60 @@ export function historyPoint(r) {
   return { revision: Number(r.revision), action: r.action, turn: pick(r.turn, r.kturn), logSeq: pick(r.log_seq, r.klogSeq), setup: pick(r.setup, r.ksetup) };
 }
 
-/* The app's memory of one game's saved history: the exact state saved at each recent revision, back to the start of
-   the phases-th phase before the latest save, and the list of revisions and their actions while it is known to be
-   complete. load(revision) fetches the rows from the nearest keyframe at or before revision up to it. */
-export function historyCache({ load, phases = 8 }) {
-  let states = new Map(), rows = null, rowsRev = null;
+/* The app's memory of one game's saved history: each known revision as a whole state (a keyframe) or as its change,
+   the last few states it rebuilt, and the list of revisions and their actions while it is known to be complete.
+   A state is rebuilt from memory when its revision and every one back to a keyframe are known; otherwise
+   load(revision, upTo) fetches the rows from the nearest keyframe at or before revision up to upTo, once. */
+export function historyCache({ load, recent = 4 }) {
+  let rows = new Map(), memo = new Map(), list = null, listRev = null;
+  const remember = (rev, s) => { memo.delete(rev); memo.set(rev, s); while (memo.size > recent) memo.delete(memo.keys().next().value); };
+  const build = (rev) => {
+    const changes = [];
+    let base = null;
+    for (let r = rev; ; r--) {
+      if (memo.has(r)) { base = memo.get(r); break; }
+      const row = rows.get(r);
+      if (!row) return null;
+      if (row.state) { base = row.state; break; }
+      changes.push(row.change);
+    }
+    const s = json(base);
+    for (const c of changes.reverse()) applyObject(s, c);
+    remember(rev, s);
+    return s;
+  };
   const h = {
     game: null,
-    reset(game) { h.game = game; states = new Map(); rows = null; rowsRev = null; },
-    has: (rev) => states.has(Number(rev)),
-    peek: (rev) => (states.has(Number(rev)) ? json(states.get(Number(rev))) : null),
-    /** Record the state saved at rev (action: the save that made it, when it was just made here). */
-    put(rev, state, action) {
+    reset(game) { h.game = game; rows = new Map(); memo = new Map(); list = null; listRev = null; },
+    /** Whether rev's row is held (as a state or a change). */
+    has: (rev) => rows.has(Number(rev)),
+    /** The state saved at rev if memory can rebuild it, else null. Never fetches. */
+    peek(rev) { const s = build(Number(rev)); return s ? json(s) : null; },
+    /** Record the state saved at rev. change: what it changed from rev - 1, when this app saved it; without one the
+        state is kept whole. action: the save that made it, when it was just made here. */
+    put(rev, state, action, change) {
       rev = Number(rev);
-      states.set(rev, json(state));
-      if (rows && action && rowsRev === rev - 1) { rows.push({ revision: rev, action }); rowsRev = rev; }
-      else if (rowsRev !== rev) { rows = null; rowsRev = null; }
-      if (action) h.trim();
+      rows.set(rev, change && rows.has(rev - 1) ? { change: json(change) } : { state: json(state) });
+      remember(rev, json(state));
+      if (list && action && listRev === rev - 1) { list.push({ revision: rev, action }); listRev = rev; }
+      else if (listRev !== rev) { list = null; listRev = null; }
     },
-    setRows(list, atRevision) { rows = list.map((r) => ({ revision: Number(r.revision), action: r.action })); rowsRev = atRevision ?? rows.at(-1)?.revision ?? 0; return h.rowsAt(rowsRev); },
+    setRows(all, atRevision) { list = all.map((r) => ({ revision: Number(r.revision), action: r.action })); listRev = atRevision ?? list.at(-1)?.revision ?? 0; return h.rowsAt(listRev); },
     /** The revision list, when it is known to end at rev. */
-    rowsAt: (rev) => (rows && rowsRev === Number(rev) ? rows.map((r) => ({ ...r })) : null),
-    trim() {
-      const from = keepFrom([...states].map(([revision, s]) => ({ revision, turn: s?.turn })), phases);
-      for (const rev of states.keys()) if (rev < from) states.delete(rev);
-    },
-    /** The state saved at rev: from memory, else rebuilt from its keyframe (the rebuilt states are kept). */
+    rowsAt: (rev) => (list && listRev === Number(rev) ? list.map((r) => ({ ...r })) : null),
+    /** The state saved at rev: rebuilt from memory, else after one fetch of the rows back to its keyframe. */
     async state(rev) {
       rev = Number(rev);
-      if (!states.has(rev)) {
-        const game = h.game, built = rebuildStates(await load(rev));
+      let s = build(rev);
+      if (!s) {
+        const game = h.game, above = [...rows.keys()].filter((r) => r > rev);
+        const got = await load(rev, above.length ? Math.min(...above) - 1 : rev);
         if (h.game !== game) throw Error("The game changed while its history was loading");
-        for (const x of built) if (!states.has(x.revision)) states.set(x.revision, x.state);
-        if (!states.has(rev)) throw Error("Revision " + rev + " is missing from the saved history");
+        for (const r of got || []) if (!rows.has(Number(r.revision))) rows.set(Number(r.revision), isKeyRow(r) ? { state: json(r.next_state) } : { change: json(r.change) });
+        s = build(rev);
+        if (!s) throw Error("Revision " + rev + " is missing from the saved history");
       }
-      return h.peek(rev);
+      return json(s);
     },
   };
   return h;

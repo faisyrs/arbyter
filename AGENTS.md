@@ -39,7 +39,7 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
     and rule lifts.
   - `attack.js`: weapon keywords and the attack steps from dice.
   - `scoring.js`: scoring and secondaries. `agent.js`: guidance for AI players.
-  - `history.js`: saved history as keyframes and changes, and the app's cache of recent revisions.
+  - `history.js`: saved history as keyframes and field-level changes, and the app's memory of a game's history.
   Engine files import each other in one direction only (`test/engine-layers.test.js`): from the bottom,
   `vocabulary`, `terrain`, `corrections` and `history`; `geometry`; `datasheets`; `state`; `attack`, `rules`, `allocation`
   and `steps`; `routes`; `log`, `firing`, `board`, `scoring` and `agent`; `turns`; `actions`. A function that
@@ -57,9 +57,10 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
   private repo, is deployed from a local copy straight to the database, and the app and MCP server read it from the
   `content_documents`, `stratagems`, `datasheets` and mission tables. Never add content files here; tests use the
   original made-up pack in `test/fixtures/content/`, and `test/no-content.test.js` guards the repo and the bundle.
-- Saved history (`tabletop_events`) is keyframes plus changes: a keyframe row holds a whole state, other rows only
-  what that save changed. `js/engine/history.js` computes and applies changes and rebuilds any revision from its
-  nearest keyframe; readers never take a state from a row directly. MCP.md describes the model.
+- Saved history (`tabletop_events`) is changes from a keyframe: a game's first save (or a save sent without a
+  change) holds a whole state, every other row only what that save changed, field by field. `js/engine/history.js`
+  computes and applies changes and rebuilds any revision from its nearest keyframe; readers never take a state from a
+  row directly. MCP.md describes the model.
 - `supabase/migrations/` holds the schema changes. App tables are `tabletop_*`. Row-level
   security restricts every row to its owner, and all MCP writes run as the signed-in player.
 - `netlify.toml` publishes the repo root as-is, with no build step. It also routes
