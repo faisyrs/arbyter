@@ -91,10 +91,13 @@ test("End of turn rules are those tied to the end of the turn, not to the end of
     { name: "Parting Volley", summary: "At the end of your opponent's Shooting phase, one unit may shoot." },
     { name: "Hold Fast", summary: "At the end of the Fight phase, each engaged unit gains 1 OC until the end of the turn." },
     { name: "Regroup", summary: "At the end of your Movement phase, a unit may embark." },
+    { name: "Reprisal", summary: "At the end of the opponent's Fight phase, one unit may pile in." },
+    { name: "Aftershock", summary: "At the end of that unit's Charge phase, it may regroup." },
   ];
   const hits = E.queryRules(rules, { event: "end_of_turn" });
   assert.deepEqual(hits.map((r) => r.name), ["Last Word", "Parting Volley", "Hold Fast", "Regroup"], "the tag matches all four");
   assert.deepEqual(hits.filter(E.endOfTurnRule).map((r) => r.name), ["Last Word"]);
+  assert.deepEqual(rules.filter(E.endOfTurnRule).map((r) => r.name), ["Last Word"], "any possessive before the phase name counts");
 });
 
 test("the app's End of turn tips leave out end-of-phase rules", () => {

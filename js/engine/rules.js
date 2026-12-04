@@ -519,7 +519,7 @@ export function rosterRuleWarnings(plan, lib, opts = {}) {
     or at least not the end of one particular phase ("at the end of your Shooting phase" has passed by End of turn). */
 const WHOSE = "(?:the |your |your opponent's |each |either player's |a |that )?";
 const TURN_END = new RegExp("end of " + WHOSE + "turn", "i");
-const PHASE_END = new RegExp("end of " + WHOSE + "(?:command|movement|shooting|charge|fight) phase", "i");
+const PHASE_END = new RegExp("end of (?:[^\\s.,;]+ ){0,2}(?:command|movement|shooting|charge|fight) phase", "i");
 export function endOfTurnRule(rule) {
   // "until the end of the turn" is how long an effect lasts, not when the rule happens.
   const txt = [rule.name, rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ").replace(/until (?:the )?end of [^.,;]*/gi, "");

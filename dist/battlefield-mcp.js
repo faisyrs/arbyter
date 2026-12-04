@@ -19,6 +19,8 @@ var RULESET = Object.freeze({
   // every model within range of another model of its unit; no two models more than maxSpread apart
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),
   // arrival round and keep-out (inches)
+  cpPerRoundCap: 3,
+  // Command points a side may gain in one battle round (the turn's own +1 included)
   chargeRange: 12,
   // targets a charge can be declared against (inches)
   // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.
@@ -1499,6 +1501,7 @@ function upgradeState(state2) {
     sc.secondaries ??= [];
     sc.history ??= [];
     sc.cpByRound ??= {};
+    sc.cpLog ??= [];
     sc.sheet ??= {};
   }
   s.log ??= [];
@@ -2627,7 +2630,7 @@ function rulesForUnit(lib, sheets, opts = {}) {
 }
 var WHOSE = "(?:the |your |your opponent's |each |either player's |a |that )?";
 var TURN_END = new RegExp("end of " + WHOSE + "turn", "i");
-var PHASE_END = new RegExp("end of " + WHOSE + "(?:command|movement|shooting|charge|fight) phase", "i");
+var PHASE_END = new RegExp("end of (?:[^\\s.,;]+ ){0,2}(?:command|movement|shooting|charge|fight) phase", "i");
 function queryRules(rules, q = {}) {
   const list = (v) => v == null ? null : [].concat(v).filter(Boolean);
   const list2 = (v) => list(v)?.map(canonicalTag) ?? null;
@@ -3251,6 +3254,138 @@ function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
   return [...new Set(issues)];
 }
 
+// js/engine/scoring.js
+var CAPS = { primary: 45, secondary: 45, painted: 10 };
+function conditionKey(kind, mission, index) {
+  return (kind === "primary" ? "P|" : "S|") + mission + "|" + index;
+}
+function setCondition(state2, side, round, { kind, mission, index, vp, label: label2, n, eob }) {
+  upgradeState(state2);
+  const sc = state2.score[side], r = String(round || state2.turn.round);
+  sc.sheet[r] ??= {};
+  const key = conditionKey(kind, mission, index);
+  const v = Math.max(0, Math.floor(Number(n) || 0));
+  if (!v) delete sc.sheet[r][key];
+  else sc.sheet[r][key] = { n: v, vp: Number(vp) || 0, kind, mission, label: label2 ? String(label2).slice(0, 140) : void 0, eob: eob || void 0 };
+  recomputeScore(state2, side);
+  log(state2, { kind: "score", side, score: kind, mission, n: v, round: Number(r) });
+  return sc;
+}
+function recomputeScore(state2, side) {
+  const sc = state2.score[side];
+  let p = 0, s2 = 0;
+  for (const r of Object.keys(sc.sheet || {})) for (const e of Object.values(sc.sheet[r])) {
+    const v = e.n * e.vp;
+    if (e.kind === "primary") p += v;
+    else s2 += v;
+  }
+  sc.primary = Math.max(0, Math.min(CAPS.primary, p));
+  sc.secondary = Math.max(0, Math.min(CAPS.secondary, s2));
+  return sc;
+}
+var CP_SOURCES = ["command", "rule", "discard", "stratagem", "manual"];
+function cpGained(state2, side, round) {
+  upgradeState(state2);
+  const r = Number(round ?? moment(state2).round);
+  return (state2.score[side].cpLog || []).reduce((n, e) => e.gain && Number(e.round) === r ? n + e.delta : n, 0);
+}
+function cpStatus(state2, side) {
+  const cap = RULESET.cpPerRoundCap, gained = cpGained(state2, side);
+  return { cp: Number(state2.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained) };
+}
+function cpChange(state2, side, delta, { reason, source = "manual", rule, gain } = {}) {
+  upgradeState(state2);
+  if (!SIDES.includes(side)) throw Error("Unknown side");
+  if (!CP_SOURCES.includes(source)) throw Error("Unknown CP source " + source);
+  const sc = state2.score[side], d = Number(delta) || 0, m = moment(state2);
+  sc.cp = Math.max(0, Number(sc.cp || 0) + d);
+  sc.cpByRound[state2.turn.round] = sc.cp;
+  const row = { round: m.round, phase: m.phase, delta: d, reason: reason ? String(reason).slice(0, 120) : void 0, source, ...rule ? { rule: String(rule).slice(0, 120) } : {}, gain: gain ?? d > 0 };
+  sc.cpLog.push(row);
+  if (sc.cpLog.length > 200) sc.cpLog.splice(0, sc.cpLog.length - 200);
+  if (source !== "command" && source !== "stratagem") log(state2, { kind: "score", side, score: "cp", delta: d, reason });
+  const { cp, gained, cap } = cpStatus(state2, side);
+  return { cp, gained, cap, over: gained > cap };
+}
+function addVP(state2, side, kind, delta, reason) {
+  upgradeState(state2);
+  if (!SIDES.includes(side)) throw Error("Unknown side");
+  if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
+  const sc = state2.score[side];
+  if (kind === "cp") {
+    cpChange(state2, side, Number(delta || 0), { reason, source: "manual" });
+    sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
+    if (sc.history.length > 200) sc.history.shift();
+    return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+  } else {
+    const r = String(moment(state2).round);
+    sc.sheet[r] ??= {};
+    const key = (kind === "primary" ? "P|" : "S|") + "Adjustment|0";
+    const cur = sc.sheet[r][key]?.n || 0;
+    const n = cur + Number(delta || 0);
+    if (!n) delete sc.sheet[r][key];
+    else sc.sheet[r][key] = { n, vp: 1, kind, mission: "Adjustment" };
+    recomputeScore(state2, side);
+  }
+  sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
+  if (sc.history.length > 200) sc.history.shift();
+  log(state2, { kind: "score", side, score: kind, delta: Number(delta), reason });
+  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+}
+function setSecondary(state2, side, c) {
+  upgradeState(state2);
+  if (!SIDES.includes(side)) throw Error("Unknown side");
+  const list = state2.score[side].secondaries, name = String(c?.name || "").trim();
+  if (!name) throw Error("Secondary name required");
+  const i = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+  const entry = (action, card2) => log(state2, { kind: "secondary", side, name: card2.name, mode: card2.mode, action });
+  if (c.remove) {
+    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
+    const [gone] = list.splice(i, 1);
+    return entry("remove", gone);
+  }
+  if (c.discard != null) {
+    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
+    if (!!c.discard === !!list[i].discarded) return null;
+    const card2 = list[i];
+    let cp = 0, capped = false;
+    if (c.discard) {
+      card2.discarded = true;
+      if (cpStatus(state2, side).room >= 1) {
+        cpChange(state2, side, 1, { reason: card2.name, source: "discard" });
+        cp = 1;
+      } else capped = true;
+      card2.cpGained = cp;
+    } else {
+      delete card2.discarded;
+      if (card2.cpGained) cpChange(state2, side, -card2.cpGained, { reason: card2.name, source: "discard", gain: true });
+      delete card2.cpGained;
+    }
+    const e = entry(c.discard ? "discard" : "undiscard", card2);
+    if (c.discard) {
+      e.cp = cp;
+      if (capped) e.capped = true;
+    }
+    return e;
+  }
+  if (i >= 0) {
+    if (c.done == null || !!c.done === !!list[i].done) return null;
+    list[i].done = !!c.done;
+    if (c.done) {
+      const t = moment(state2);
+      list[i].doneRound = Number(c.round ?? t.round) || null;
+      list[i].doneSide = c.round != null ? side : t.active ?? side;
+    } else {
+      delete list[i].doneRound;
+      delete list[i].doneSide;
+    }
+    return entry(c.done ? "complete" : "reopen", list[i]);
+  }
+  const card = { name, mode: c.mode === "fixed" ? "fixed" : "tactical", vp: Number(c.vp || 0), done: !!c.done };
+  list.push(card);
+  return entry(card.mode === "fixed" ? "choose" : "draw", card);
+}
+
 // js/engine/log.js
 var MOVE_VERB = { move: "moves", advance: "advances", fall_back: "falls back", charge: "charges", pile_in: "piles in", consolidate: "consolidates", surge: "surges", reactive: "makes a reactive move", other: "moves" };
 var at = (u) => ({ x: round2(u.x), y: round2(u.y), angle: round2(u.angle ?? 0) });
@@ -3340,8 +3475,7 @@ function useStratagem(state2, side, strat, u) {
   const sc = state2.score[side], cpFrom = Number(sc.cp || 0);
   const cp = Math.max(0, Number(strat.cp || 0) + Math.min(RULESET.limits.cpRise, Number(strat.cpChange) || 0));
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state2, side) + " has " + cpFrom);
-  sc.cp = cpFrom - cp;
-  sc.cpByRound[state2.turn.round] = sc.cp;
+  cpChange(state2, side, -cp, { reason: strat.name, source: "stratagem" });
   return log(state2, { kind: "stratagem", side, turnSide: state2.turn?.active ?? side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
 }
 var PLACE_ACTION = (from, to, u) => to === "reserves" ? "reserves" : to === "embarked" ? "embark" : to === "undeployed" ? "undeploy" : from === "embarked" ? "disembark" : from === "undeployed" ? "deploy" : ["drop in", "quick arrival", "deploy reserves"].includes(canonicalArrival(u.arrivalMethod)) ? canonicalArrival(u.arrivalMethod) : "deploy reserves";
@@ -3687,95 +3821,6 @@ function resolveSaves(r) {
   };
 }
 
-// js/engine/scoring.js
-var CAPS = { primary: 45, secondary: 45, painted: 10 };
-function conditionKey(kind, mission, index) {
-  return (kind === "primary" ? "P|" : "S|") + mission + "|" + index;
-}
-function setCondition(state2, side, round, { kind, mission, index, vp, label: label2, n, eob }) {
-  upgradeState(state2);
-  const sc = state2.score[side], r = String(round || state2.turn.round);
-  sc.sheet[r] ??= {};
-  const key = conditionKey(kind, mission, index);
-  const v = Math.max(0, Math.floor(Number(n) || 0));
-  if (!v) delete sc.sheet[r][key];
-  else sc.sheet[r][key] = { n: v, vp: Number(vp) || 0, kind, mission, label: label2 ? String(label2).slice(0, 140) : void 0, eob: eob || void 0 };
-  recomputeScore(state2, side);
-  log(state2, { kind: "score", side, score: kind, mission, n: v, round: Number(r) });
-  return sc;
-}
-function recomputeScore(state2, side) {
-  const sc = state2.score[side];
-  let p = 0, s2 = 0;
-  for (const r of Object.keys(sc.sheet || {})) for (const e of Object.values(sc.sheet[r])) {
-    const v = e.n * e.vp;
-    if (e.kind === "primary") p += v;
-    else s2 += v;
-  }
-  sc.primary = Math.max(0, Math.min(CAPS.primary, p));
-  sc.secondary = Math.max(0, Math.min(CAPS.secondary, s2));
-  return sc;
-}
-function addVP(state2, side, kind, delta, reason) {
-  upgradeState(state2);
-  if (!SIDES.includes(side)) throw Error("Unknown side");
-  if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
-  const sc = state2.score[side];
-  if (kind === "cp") {
-    sc.cp = Math.max(0, Number(sc.cp || 0) + Number(delta || 0));
-    sc.cpByRound[state2.turn.round] = sc.cp;
-  } else {
-    const r = String(moment(state2).round);
-    sc.sheet[r] ??= {};
-    const key = (kind === "primary" ? "P|" : "S|") + "Adjustment|0";
-    const cur = sc.sheet[r][key]?.n || 0;
-    const n = cur + Number(delta || 0);
-    if (!n) delete sc.sheet[r][key];
-    else sc.sheet[r][key] = { n, vp: 1, kind, mission: "Adjustment" };
-    recomputeScore(state2, side);
-  }
-  sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
-  if (sc.history.length > 200) sc.history.shift();
-  log(state2, { kind: "score", side, score: kind, delta: Number(delta), reason });
-  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
-}
-function setSecondary(state2, side, c) {
-  upgradeState(state2);
-  if (!SIDES.includes(side)) throw Error("Unknown side");
-  const list = state2.score[side].secondaries, name = String(c?.name || "").trim();
-  if (!name) throw Error("Secondary name required");
-  const i = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
-  const entry = (action, card2) => log(state2, { kind: "secondary", side, name: card2.name, mode: card2.mode, action });
-  if (c.remove) {
-    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
-    const [gone] = list.splice(i, 1);
-    return entry("remove", gone);
-  }
-  if (c.discard != null) {
-    if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state2, side));
-    if (!!c.discard === !!list[i].discarded) return null;
-    if (c.discard) list[i].discarded = true;
-    else delete list[i].discarded;
-    return entry(c.discard ? "discard" : "undiscard", list[i]);
-  }
-  if (i >= 0) {
-    if (c.done == null || !!c.done === !!list[i].done) return null;
-    list[i].done = !!c.done;
-    if (c.done) {
-      const t = moment(state2);
-      list[i].doneRound = Number(c.round ?? t.round) || null;
-      list[i].doneSide = c.round != null ? side : t.active ?? side;
-    } else {
-      delete list[i].doneRound;
-      delete list[i].doneSide;
-    }
-    return entry(c.done ? "complete" : "reopen", list[i]);
-  }
-  const card = { name, mode: c.mode === "fixed" ? "fixed" : "tactical", vp: Number(c.vp || 0), done: !!c.done };
-  list.push(card);
-  return entry(card.mode === "fixed" ? "choose" : "draw", card);
-}
-
 // js/engine/turns.js
 function advancePhase(state2, opts = {}) {
   upgradeState(state2);
@@ -3816,7 +3861,7 @@ function advancePhase(state2, opts = {}) {
   }
   if (t.phase === "command" && !gameOver) {
     expired.push(...expireEffects(state2, { type: "command_start", side: t.active, round: t.round }));
-    if (opts.autoCP !== false) for (const s of SIDES) state2.score[s].cp = Number(state2.score[s].cp || 0) + 1;
+    if (opts.autoCP !== false) for (const s of SIDES) cpChange(state2, s, 1, { reason: "command phase", source: "command" });
   }
   for (const s of SIDES) state2.score[s].cpByRound[t.round] = state2.score[s].cp;
   for (const u of state2.units) {

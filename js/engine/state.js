@@ -119,6 +119,7 @@ export function upgradeState(state) {
     sc.secondaries ??= []; // [{name, mode:'fixed'|'tactical', vp, done}]
     sc.history ??= []; // [{round, phase, kind, delta, reason}]
     sc.cpByRound ??= {};
+    sc.cpLog ??= []; // [{round, phase, delta, reason, source, rule?, gain}]: every change to CP, newest last
     sc.sheet ??= {};
   }
   s.log ??= [];

@@ -5,6 +5,7 @@ import { catalog, findUnit, maxWounds, upgradeUnit } from "./datasheets.js";
 import { EPS, modelCenter, round2, unitDistance } from "./geometry.js";
 import { currentMoveCost, moveType } from "./routes.js";
 import { PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
+import { cpChange } from "./scoring.js";
 import { ARRIVAL, canonicalArrival, label } from "./vocabulary.js";
 
 /* ---------- the action log: moves, rolls, placements, stratagems ---------- */
@@ -129,7 +130,7 @@ export function useStratagem(state, side, strat, u) {
   const sc = state.score[side], cpFrom = Number(sc.cp || 0);
   const cp = Math.max(0, Number(strat.cp || 0) + Math.min(RULESET.limits.cpRise, Number(strat.cpChange) || 0));
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state, side) + " has " + cpFrom);
-  sc.cp = cpFrom - cp; sc.cpByRound[state.turn.round] = sc.cp;
+  cpChange(state, side, -cp, { reason: strat.name, source: "stratagem" });
   return log(state, { kind: "stratagem", side, turnSide: state.turn?.active ?? side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
 }
 

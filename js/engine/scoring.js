@@ -1,4 +1,5 @@
 // Engine module: scoring. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
+import { RULESET } from "../ruleset.js";
 import { catalog, normName, vpTotal } from "./datasheets.js";
 import { SIDES, log, moment, sideName, upgradeState } from "./state.js";
 import { label } from "./vocabulary.js";
@@ -36,6 +37,36 @@ export function recomputeScore(state, side) {
   return sc;
 }
 
+/* ---------- command points ---------- */
+const CP_SOURCES = ["command", "rule", "discard", "stratagem", "manual"];
+
+/** Command points a side has gained in a battle round (the current one by default), from the ledger. */
+export function cpGained(state, side, round) {
+  upgradeState(state);
+  const r = Number(round ?? moment(state).round);
+  return (state.score[side].cpLog || []).reduce((n, e) => (e.gain && Number(e.round) === r ? n + e.delta : n), 0);
+}
+/** Where a side stands against the per-round gain cap. */
+export function cpStatus(state, side) {
+  const cap = RULESET.cpPerRoundCap, gained = cpGained(state, side);
+  return { cp: Number(state.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained) };
+}
+/** The one way CP changes. Appends a ledger row; a gain past the cap is allowed and reported as `over`. */
+export function cpChange(state, side, delta, { reason, source = "manual", rule, gain } = {}) {
+  upgradeState(state);
+  if (!SIDES.includes(side)) throw Error("Unknown side");
+  if (!CP_SOURCES.includes(source)) throw Error("Unknown CP source " + source);
+  const sc = state.score[side], d = Number(delta) || 0, m = moment(state);
+  sc.cp = Math.max(0, Number(sc.cp || 0) + d);
+  sc.cpByRound[state.turn.round] = sc.cp;
+  const row = { round: m.round, phase: m.phase, delta: d, reason: reason ? String(reason).slice(0, 120) : undefined, source, ...(rule ? { rule: String(rule).slice(0, 120) } : {}), gain: gain ?? d > 0 };
+  sc.cpLog.push(row);
+  if (sc.cpLog.length > 200) sc.cpLog.splice(0, sc.cpLog.length - 200);
+  if (source !== "command" && source !== "stratagem") log(state, { kind: "score", side, score: "cp", delta: d, reason }); // those two have their own log lines
+  const { cp, gained, cap } = cpStatus(state, side);
+  return { cp, gained, cap, over: gained > cap };
+}
+
 /** Manual adjustment (also used by the MCP 'score' op without a mission). */
 export function addVP(state, side, kind, delta, reason) {
   upgradeState(state);
@@ -43,8 +74,10 @@ export function addVP(state, side, kind, delta, reason) {
   if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
   const sc = state.score[side];
   if (kind === "cp") {
-    sc.cp = Math.max(0, Number(sc.cp || 0) + Number(delta || 0));
-    sc.cpByRound[state.turn.round] = sc.cp;
+    cpChange(state, side, Number(delta || 0), { reason, source: "manual" });
+    sc.history.push({ round: moment(state).round, phase: moment(state).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : undefined });
+    if (sc.history.length > 200) sc.history.shift();
+    return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
   } else {
     const r = String(moment(state).round);
     sc.sheet[r] ??= {};
@@ -80,8 +113,20 @@ export function setSecondary(state, side, c) {
   if (c.discard != null) { // discarded cards stay listed (they can't be drawn again)
     if (i < 0) throw Error(name + " isn't an active secondary for " + sideName(state, side));
     if (!!c.discard === !!list[i].discarded) return null;
-    if (c.discard) list[i].discarded = true; else delete list[i].discarded;
-    return entry(c.discard ? "discard" : "undiscard", list[i]);
+    const card = list[i];
+    let cp = 0, capped = false;
+    if (c.discard) {
+      card.discarded = true;
+      if (cpStatus(state, side).room >= 1) { cpChange(state, side, 1, { reason: card.name, source: "discard" }); cp = 1; } else capped = true;
+      card.cpGained = cp;
+    } else {
+      delete card.discarded;
+      if (card.cpGained) cpChange(state, side, -card.cpGained, { reason: card.name, source: "discard", gain: true });
+      delete card.cpGained;
+    }
+    const e = entry(c.discard ? "discard" : "undiscard", card);
+    if (c.discard) { e.cp = cp; if (capped) e.capped = true; }
+    return e;
   }
   if (i >= 0) {
     if (c.done == null || !!c.done === !!list[i].done) return null;

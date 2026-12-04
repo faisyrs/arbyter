@@ -14,6 +14,7 @@ export const RULESET = Object.freeze({
   critOn: 6,                       // unmodified roll that is a critical hit or wound
   coherency: Object.freeze({ range: 2, maxSpread: 8 }), // every model within range of another model of its unit; no two models more than maxSpread apart
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),               // arrival round and keep-out (inches)
+  cpPerRoundCap: 3,                // Command points a side may gain in one battle round (the turn's own +1 included)
   chargeRange: 12,                 // targets a charge can be declared against (inches)
   // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.
   limits: Object.freeze({

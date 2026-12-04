@@ -3,6 +3,7 @@ import { RULESET } from "../ruleset.js";
 import { centresOf, clamp, modelCenter } from "./geometry.js";
 import { PHASES, PILE_IN, ROUTE_KEYS, SIDES, expireEffects, log, measureOrigin, otherSide as other, phasePrompts, resetOrigin, upgradeState } from "./state.js";
 import { removeSlain } from "./rules.js";
+import { cpChange } from "./scoring.js";
 import { recordMoves } from "./log.js";
 
 /* ---------- turn structure ---------- */
@@ -41,7 +42,7 @@ export function advancePhase(state, opts = {}) {
   if (gameOver) { t.over = true; t.phase = PHASES.at(-1); } // a finished game stays in the last End of turn
   if (t.phase === "command" && !gameOver) {
     expired.push(...expireEffects(state, { type: "command_start", side: t.active, round: t.round }));
-    if (opts.autoCP !== false) for (const s of SIDES) state.score[s].cp = Number(state.score[s].cp || 0) + 1;
+    if (opts.autoCP !== false) for (const s of SIDES) cpChange(state, s, 1, { reason: "command phase", source: "command" });
   }
   for (const s of SIDES) state.score[s].cpByRound[t.round] = state.score[s].cp;
   // Each phase starts with fresh movement origins; modifiers (advance, charge) clear.
