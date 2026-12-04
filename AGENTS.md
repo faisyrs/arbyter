@@ -27,15 +27,22 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
   exporting it from its module and naming it in `js/engine.js` (and in
   `test/fixtures/engine-exports.json`).
   - `vocabulary.js`: the content's names (keywords, labels, factions, aliases, phrases).
-  - `state.js`: state version, players, turn structure, effects, wounds, deployment.
-  - `geometry.js`: footprints, distances, sight, coherency, terrain movement.
-  - `board.js`: deployment zones, placement checks, objectives.
-  - `datasheets.js`: datasheet look-ups and matching, army-list import.
+  - `state.js`: state version, players, the log entry, effects, models and rosters in a game, deployment.
+  - `turns.js`: advancing and setting the phase, and correction visits to an earlier phase.
+  - `geometry.js`: footprints, distances, sight lines, terrain under a model.
+  - `board.js`: deployment zones, placement checks, objectives, coherency.
+  - `firing.js`: who can shoot and fight a target, and the weapons each model brings.
+  - `datasheets.js`: datasheet look-ups and matching, army-list parsing.
   - `log.js`: the action log, entry text, the events feed, compact summaries.
-  - `rules.js`: rule look-up and tags, stratagems, rules that change an attack.
-  - `routes.js`: routed moves: the swept leg test, route tidying, cost, move type, the move check and rule lifts.
+  - `rules.js`: rule look-up and tags, stratagems, wounds and casualties, rules that change an attack.
+  - `routes.js`: routed moves: the swept leg test, route tidying, cost, move type, terrain crossing, the move check
+    and rule lifts.
   - `attack.js`: weapon keywords and the attack steps from dice.
   - `scoring.js`: scoring and secondaries. `agent.js`: guidance for AI players.
+  Engine files import each other in one direction only (`test/engine-layers.test.js`): from the bottom,
+  `vocabulary`, `terrain` and `corrections`; `geometry`; `datasheets`; `state`; `attack`, `rules`, `allocation`
+  and `steps`; `routes`; `log`, `firing`, `board`, `scoring` and `agent`; `turns`; `actions`. A function that
+  needs a higher file moves up, or takes what it needs as an argument.
   - `actions.js`: `apply`/`applyAll`, the action vocabulary and the journal. Change a game only through an action
     (`E.apply` in the engine, `act()` in the HUD); board gestures record theirs with `E.recordAction`.
 - `supabase/functions/battlefield-mcp/server.ts` is the MCP tool server.

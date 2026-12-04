@@ -1,0 +1,149 @@
+// Engine module: turns. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
+import { RULESET } from "../ruleset.js";
+import { centresOf, clamp, modelCenter } from "./geometry.js";
+import { PHASES, PILE_IN, ROUTE_KEYS, SIDES, expireEffects, log, measureOrigin, otherSide as other, phasePrompts, resetOrigin, upgradeState } from "./state.js";
+import { removeSlain } from "./rules.js";
+import { recordMoves } from "./log.js";
+
+/* ---------- turn structure ---------- */
+
+/** Advance to the next phase. Ends turns and rounds automatically. Returns a summary. */
+export function advancePhase(state, opts = {}) {
+  upgradeState(state);
+  if (state.turn?.visit) { // Next during a correction visit goes straight back: nothing expires, no CP, no prompts
+    const t0 = state.turn, from = { round: t0.round, active: t0.active, phase: t0.phase };
+    returnFromVisit(state);
+    return { from, to: { ...state.turn }, turnEnded: false, roundEnded: false, gameOver: false, expired: [], prompts: [], returned: true };
+  }
+  recordMoves(state); // moves not yet saved are logged before this phase's origins go
+  for (const u of state.units) if (u.models?.some((m) => m.slain)) removeSlain(state, u); // casualties still marked go now
+  const t = state.turn;
+  const from = { round: t.round, active: t.active, phase: t.phase };
+  const expired = [];
+  const i = PHASES.indexOf(t.phase);
+  expired.push(...expireEffects(state, { type: "phase_end", side: t.active, round: t.round, phase: t.phase }));
+  let turnEnded = false, roundEnded = false, gameOver = false;
+  if (i < PHASES.length - 1) {
+    t.phase = PHASES[i + 1];
+  } else {
+    turnEnded = true;
+    expired.push(...expireEffects(state, { type: "turn_end", side: t.active, round: t.round, phase: t.phase }));
+    if (t.active === t.first) {
+      t.active = other(t.active);
+    } else {
+      roundEnded = true;
+      expired.push(...expireEffects(state, { type: "round_end", side: t.active, round: t.round }));
+      if (t.round >= (opts.maxRounds || RULESET.rounds)) gameOver = true;
+      else { t.round += 1; t.active = t.first; }
+    }
+    t.phase = "command";
+  }
+  if (gameOver) { t.over = true; t.phase = "fight"; }
+  if (t.phase === "command" && !gameOver) {
+    expired.push(...expireEffects(state, { type: "command_start", side: t.active, round: t.round }));
+    if (opts.autoCP !== false) for (const s of SIDES) state.score[s].cp = Number(state.score[s].cp || 0) + 1;
+  }
+  for (const s of SIDES) state.score[s].cpByRound[t.round] = state.score[s].cp;
+  // Each phase starts with fresh movement origins; modifiers (advance, charge) clear.
+  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; if (u.locationState === "deployed") resetOrigin(u); }
+  t.started = true;
+  log(state, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
+  return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state) };
+}
+
+export function setPhase(state, { round, active, phase }) {
+  upgradeState(state);
+  recordMoves(state);
+  if (round != null) state.turn.round = clamp(Math.floor(round), 1, 5);
+  if (active && SIDES.includes(active)) state.turn.active = active;
+  if (phase && PHASES.includes(phase)) state.turn.phase = phase;
+  delete state.turn.visit; // setting the turn outright ends any correction visit
+  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; delete u.visitSpent; if (u.locationState === "deployed") resetOrigin(u); }
+  log(state, { kind: "phase_set", to: { ...state.turn } });
+  return state.turn;
+}
+
+/* ---------- correction visits ---------- */
+
+const centres = (u) => (u.models || []).map((m) => { const p = modelCenter(u, m); return [p.x, p.y]; });
+
+/** Go back to an earlier phase to correct the board. Nothing is rewound: units stay where they are, and the game is
+    really in that phase (anything it allows works). turn.visit remembers the phase it came from (the first one, when
+    going back again) and each unit's origin there. Each unit's move in the visited phase continues: u.visitSpent is
+    the distance logged for it, and its allowance (advance, charge roll, pile in) is restored, so a nudge shares it. */
+export function visitPhase(state, { round, active, phase }) {
+  upgradeState(state);
+  recordMoves(state);
+  const t = state.turn;
+  if (!t.visit) {
+    const saved = {};
+    for (const u of state.units) if (u.locationState === "deployed") {
+      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, routes: u.routes ? structuredClone(u.routes) : null, moveCost: u.moveCost ?? null, moveCostAt: u.moveCostAt ?? null, moveKind: u.moveKind ?? null, moveTicks: u.moveTicks ? [...u.moveTicks] : null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
+    }
+    t.visit = { from: { round: t.round, active: t.active, phase: t.phase, ...(t.over ? { over: true } : {}) }, saved };
+  }
+  delete t.over;
+  if (round != null) t.round = clamp(Math.floor(round), 1, 5);
+  if (active && SIDES.includes(active)) t.active = active;
+  if (phase && PHASES.includes(phase)) t.phase = phase;
+  const here = (e) => e.round === t.round && e.side === t.active && e.phase === t.phase;
+  for (const u of state.units) {
+    delete u.extraMove; delete u.visitSpent; u.bonus = 0; delete u.moveMode;
+    if (u.locationState !== "deployed") continue;
+    const mine = (e) => String(e.unit) === String(u.id) && here(e);
+    const e = (state.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
+    resetOrigin(u, e?.mode);
+    if (e?.moveKind) u.moveKind = e.moveKind;
+    // The move made in that phase: its routes were stored on the log entry, and are shown (u.priorRoutes, display only) while the models are where they ended.
+    if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
+      const now = centresOf(u);
+      if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
+        u.priorRoutes = structuredClone(e.routes);
+      }
+    }
+    u.visitSpent = Number(e?.distance) || 0;
+    if (t.phase === "movement") { const a = (state.log || []).findLast((x) => x.kind === "advance" && mine(x)); if (a) u.bonus = Number(a.dice?.[0]) || 0; }
+    else if (t.phase === "charge") { const c = (state.log || []).findLast((x) => x.kind === "charge" && mine(x)); if (c) u.bonus = Number(c.roll) - Number(u.move || 0); }
+    else if (t.phase === "fight") u.bonus = PILE_IN - Number(u.move || 0);
+  }
+  log(state, { kind: "visit", to: { round: t.round, active: t.active, phase: t.phase } });
+  return t;
+}
+
+/** End a correction visit: back to the phase it came from, with no start-of-phase steps (nothing expires, no CP, no
+    prompts). Each unit's origin there is restored, shifted by however far a correction moved it, so a nudge never
+    counts as a move in the later phase. Without a visit, nothing changes. */
+export function returnFromVisit(state) {
+  const t = state.turn, v = t?.visit;
+  if (!v) return t;
+  recordMoves(state);
+  t.round = v.from.round; t.active = v.from.active; t.phase = v.from.phase;
+  if (v.from.over) t.over = true;
+  for (const u of state.units) {
+    delete u.visitSpent; delete u.extraMove; u.bonus = 0; delete u.moveMode;
+    if (u.locationState !== "deployed") continue;
+    const sv = v.saved?.[u.id];
+    if (!sv?.origin) { resetOrigin(u); continue; }
+    const o = structuredClone(sv.origin), now = centres(u);
+    if (now.length === sv.at.length && o.models?.length === now.length) {
+      o.models = o.models.map((p, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return dx || dy ? { ...p, x: p.x + dx, y: p.y + dy } : p; });
+      if (u.x !== sv.x || u.y !== sv.y) { o.x += u.x - sv.x; o.y += u.y - sv.y; }
+    }
+    u.origin = o;
+    for (const k of ROUTE_KEYS) delete u[k];
+    if (sv.routes?.length === now.length && sv.at.length === now.length) {
+      u.routes = sv.routes.map((r, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return r.map((p) => [p[0] + dx, p[1] + dy, ...p.slice(2)]); });
+      if (sv.moveCost != null) u.moveCost = sv.moveCost;
+      if (sv.moveCost != null && sv.moveCostAt) u.moveCostAt = sv.moveCostAt.map((p, k) => [p[0] + now[k][0] - sv.at[k][0], p[1] + now[k][1] - sv.at[k][1]]);
+    }
+    if (sv.moveKind) u.moveKind = sv.moveKind;
+    if (sv.moveTicks) u.moveTicks = [...sv.moveTicks];
+    if (sv.moveMode) u.moveMode = sv.moveMode;
+    u.bonus = sv.bonus;
+    if (sv.extraMove) u.extraMove = true;
+    measureOrigin(u);
+  }
+  delete t.visit;
+  log(state, { kind: "visit_end", to: { round: t.round, active: t.active, phase: t.phase } });
+  return t;
+}

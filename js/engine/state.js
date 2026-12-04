@@ -1,10 +1,7 @@
 // Engine module: state. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
-import { maxWounds, upgradeUnit } from "./datasheets.js";
-import { attachedUnits, modelCenter } from "./geometry.js";
-import { centresOf } from "./routes.js";
-import { recordMoves } from "./log.js";
-import { removeSlain } from "./rules.js";
+import { attachedGroup, maxWounds, modelCarries, modelProfile, sheetOf, statNum, upgradeUnit } from "./datasheets.js";
+import { applyFootprints, attachedUnits, modelCenter } from "./geometry.js";
 import { label } from "./vocabulary.js";
 
 // Grim Dark Battles shared engine. Pure functions, no DOM, no network.
@@ -43,13 +40,11 @@ export const OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;
 export const PILE_IN = RULESET.pileIn;
 /** The kinds of move "Move…" can start; each keys the unit's move entry in the log. */
 export const MOVE_MODES = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
-export const EPS = 0.005;
 // Keywords that may move through solid terrain geometry.
 export const CROSS_SOLID = ["INFANTRY", "SWARM", "BEAST", "BEASTS", "MONSTER", "MOBILE"];
 /** Keywords that move through a dense terrain piece's walls (11th core rules). */
 export const CROSS_DENSE = ["INFANTRY", "BEAST", "BEASTS", "SWARM", "MOBILE"];
 
-export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const other = (side) => (side === "p1" ? "p2" : "p1");
 export { other as otherSide };
 
@@ -106,7 +101,7 @@ export function upgradeState(state) {
 /* ---------- movement origins ---------- */
 
 // mode names the kind of move measured from here (move, charge, pile_in, consolidate); it keys the unit's log entry.
-const ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"];
+export const ROUTE_KEYS = ["routes", "moveCost", "moveCostAt", "moveKind", "moveTicks", "priorRoutes"];
 export function resetOrigin(u, mode) {
   if (mode) u.moveMode = mode;
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => ({ ...modelCenter(u, m), angle: m.angle ?? 0 })) };
@@ -152,6 +147,12 @@ export function logEntry(state, entry) {
   return e;
 }
 export const log = logEntry;
+/** Stratagems used on any of the units `ids` in the current phase, with their text from `catalog` (by name). */
+export function stratagemsUsedOn(state, ids, catalog = []) {
+  const t = state?.turn || {}, want = new Set((ids || []).map(String));
+  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && (e.turnSide ?? e.side) === t.active)
+    .map((e) => { const c = (catalog || []).find((x) => x.name === e.name); return { name: e.name, summary: c?.summary || c?.text || "" }; });
+}
 
 /* ---------- effects ---------- */
 // Effect: {id, label, kind:'buff'|'debuff'|'status', mods:{oc?, move?, hit?, wound?, save?, ...},
@@ -205,7 +206,7 @@ export const hasEffect = (u, name) => {
   return (u.effects || []).some((e) => e.key === name || names.includes(String(e.label).toLowerCase()));
 };
 
-function expireEffects(state, moment) {
+export function expireEffects(state, moment) {
   // moment: {type:'phase_end'|'turn_end'|'round_end'|'command_start', side, round, phase}
   const expired = [];
   for (const u of state.units) {
@@ -222,149 +223,6 @@ function expireEffects(state, moment) {
     });
   }
   return expired;
-}
-
-/* ---------- turn structure ---------- */
-
-/** Advance to the next phase. Ends turns and rounds automatically. Returns a summary. */
-export function advancePhase(state, opts = {}) {
-  upgradeState(state);
-  if (state.turn?.visit) { // Next during a correction visit goes straight back: nothing expires, no CP, no prompts
-    const t0 = state.turn, from = { round: t0.round, active: t0.active, phase: t0.phase };
-    returnFromVisit(state);
-    return { from, to: { ...state.turn }, turnEnded: false, roundEnded: false, gameOver: false, expired: [], prompts: [], returned: true };
-  }
-  recordMoves(state); // moves not yet saved are logged before this phase's origins go
-  for (const u of state.units) if (u.models?.some((m) => m.slain)) removeSlain(state, u); // casualties still marked go now
-  const t = state.turn;
-  const from = { round: t.round, active: t.active, phase: t.phase };
-  const expired = [];
-  const i = PHASES.indexOf(t.phase);
-  expired.push(...expireEffects(state, { type: "phase_end", side: t.active, round: t.round, phase: t.phase }));
-  let turnEnded = false, roundEnded = false, gameOver = false;
-  if (i < PHASES.length - 1) {
-    t.phase = PHASES[i + 1];
-  } else {
-    turnEnded = true;
-    expired.push(...expireEffects(state, { type: "turn_end", side: t.active, round: t.round, phase: t.phase }));
-    if (t.active === t.first) {
-      t.active = other(t.active);
-    } else {
-      roundEnded = true;
-      expired.push(...expireEffects(state, { type: "round_end", side: t.active, round: t.round }));
-      if (t.round >= (opts.maxRounds || RULESET.rounds)) gameOver = true;
-      else { t.round += 1; t.active = t.first; }
-    }
-    t.phase = "command";
-  }
-  if (gameOver) { t.over = true; t.phase = "fight"; }
-  if (t.phase === "command" && !gameOver) {
-    expired.push(...expireEffects(state, { type: "command_start", side: t.active, round: t.round }));
-    if (opts.autoCP !== false) for (const s of SIDES) state.score[s].cp = Number(state.score[s].cp || 0) + 1;
-  }
-  for (const s of SIDES) state.score[s].cpByRound[t.round] = state.score[s].cp;
-  // Each phase starts with fresh movement origins; modifiers (advance, charge) clear.
-  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; if (u.locationState === "deployed") resetOrigin(u); }
-  t.started = true;
-  log(state, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
-  return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state) };
-}
-
-export function setPhase(state, { round, active, phase }) {
-  upgradeState(state);
-  recordMoves(state);
-  if (round != null) state.turn.round = clamp(Math.floor(round), 1, 5);
-  if (active && SIDES.includes(active)) state.turn.active = active;
-  if (phase && PHASES.includes(phase)) state.turn.phase = phase;
-  delete state.turn.visit; // setting the turn outright ends any correction visit
-  for (const u of state.units) { u.bonus = 0; delete u.moveMode; delete u.extraMove; delete u.visitSpent; if (u.locationState === "deployed") resetOrigin(u); }
-  log(state, { kind: "phase_set", to: { ...state.turn } });
-  return state.turn;
-}
-
-/* ---------- correction visits ---------- */
-
-const centres = (u) => (u.models || []).map((m) => { const p = modelCenter(u, m); return [p.x, p.y]; });
-
-/** Go back to an earlier phase to correct the board. Nothing is rewound: units stay where they are, and the game is
-    really in that phase (anything it allows works). turn.visit remembers the phase it came from (the first one, when
-    going back again) and each unit's origin there. Each unit's move in the visited phase continues: u.visitSpent is
-    the distance logged for it, and its allowance (advance, charge roll, pile in) is restored, so a nudge shares it. */
-export function visitPhase(state, { round, active, phase }) {
-  upgradeState(state);
-  recordMoves(state);
-  const t = state.turn;
-  if (!t.visit) {
-    const saved = {};
-    for (const u of state.units) if (u.locationState === "deployed") {
-      saved[u.id] = { origin: u.origin ? structuredClone(u.origin) : null, moveMode: u.moveMode ?? null, routes: u.routes ? structuredClone(u.routes) : null, moveCost: u.moveCost ?? null, moveCostAt: u.moveCostAt ?? null, moveKind: u.moveKind ?? null, moveTicks: u.moveTicks ? [...u.moveTicks] : null, bonus: u.bonus ?? 0, extraMove: !!u.extraMove, at: centres(u), x: u.x, y: u.y };
-    }
-    t.visit = { from: { round: t.round, active: t.active, phase: t.phase, ...(t.over ? { over: true } : {}) }, saved };
-  }
-  delete t.over;
-  if (round != null) t.round = clamp(Math.floor(round), 1, 5);
-  if (active && SIDES.includes(active)) t.active = active;
-  if (phase && PHASES.includes(phase)) t.phase = phase;
-  const here = (e) => e.round === t.round && e.side === t.active && e.phase === t.phase;
-  for (const u of state.units) {
-    delete u.extraMove; delete u.visitSpent; u.bonus = 0; delete u.moveMode;
-    if (u.locationState !== "deployed") continue;
-    const mine = (e) => String(e.unit) === String(u.id) && here(e);
-    const e = (state.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
-    resetOrigin(u, e?.mode);
-    if (e?.moveKind) u.moveKind = e.moveKind;
-    // The move made in that phase: its routes were stored on the log entry, and are shown (u.priorRoutes, display only) while the models are where they ended.
-    if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
-      const now = centresOf(u);
-      if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
-        u.priorRoutes = structuredClone(e.routes);
-      }
-    }
-    u.visitSpent = Number(e?.distance) || 0;
-    if (t.phase === "movement") { const a = (state.log || []).findLast((x) => x.kind === "advance" && mine(x)); if (a) u.bonus = Number(a.dice?.[0]) || 0; }
-    else if (t.phase === "charge") { const c = (state.log || []).findLast((x) => x.kind === "charge" && mine(x)); if (c) u.bonus = Number(c.roll) - Number(u.move || 0); }
-    else if (t.phase === "fight") u.bonus = PILE_IN - Number(u.move || 0);
-  }
-  log(state, { kind: "visit", to: { round: t.round, active: t.active, phase: t.phase } });
-  return t;
-}
-
-/** End a correction visit: back to the phase it came from, with no start-of-phase steps (nothing expires, no CP, no
-    prompts). Each unit's origin there is restored, shifted by however far a correction moved it, so a nudge never
-    counts as a move in the later phase. Without a visit, nothing changes. */
-export function returnFromVisit(state) {
-  const t = state.turn, v = t?.visit;
-  if (!v) return t;
-  recordMoves(state);
-  t.round = v.from.round; t.active = v.from.active; t.phase = v.from.phase;
-  if (v.from.over) t.over = true;
-  for (const u of state.units) {
-    delete u.visitSpent; delete u.extraMove; u.bonus = 0; delete u.moveMode;
-    if (u.locationState !== "deployed") continue;
-    const sv = v.saved?.[u.id];
-    if (!sv?.origin) { resetOrigin(u); continue; }
-    const o = structuredClone(sv.origin), now = centres(u);
-    if (now.length === sv.at.length && o.models?.length === now.length) {
-      o.models = o.models.map((p, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return dx || dy ? { ...p, x: p.x + dx, y: p.y + dy } : p; });
-      if (u.x !== sv.x || u.y !== sv.y) { o.x += u.x - sv.x; o.y += u.y - sv.y; }
-    }
-    u.origin = o;
-    for (const k of ROUTE_KEYS) delete u[k];
-    if (sv.routes?.length === now.length && sv.at.length === now.length) {
-      u.routes = sv.routes.map((r, k) => { const dx = now[k][0] - sv.at[k][0], dy = now[k][1] - sv.at[k][1]; return r.map((p) => [p[0] + dx, p[1] + dy, ...p.slice(2)]); });
-      if (sv.moveCost != null) u.moveCost = sv.moveCost;
-      if (sv.moveCost != null && sv.moveCostAt) u.moveCostAt = sv.moveCostAt.map((p, k) => [p[0] + now[k][0] - sv.at[k][0], p[1] + now[k][1] - sv.at[k][1]]);
-    }
-    if (sv.moveKind) u.moveKind = sv.moveKind;
-    if (sv.moveTicks) u.moveTicks = [...sv.moveTicks];
-    if (sv.moveMode) u.moveMode = sv.moveMode;
-    u.bonus = sv.bonus;
-    if (sv.extraMove) u.extraMove = true;
-    measureOrigin(u);
-  }
-  delete t.visit;
-  log(state, { kind: "visit_end", to: { round: t.round, active: t.active, phase: t.phase } });
-  return t;
 }
 
 /** Whether a drag on the board may move this unit now. Before the battle anything goes; a move started with
@@ -544,4 +402,91 @@ export function finishDeployment(state, { firstSide, rolloff } = {}) {
   state.turn = defaultTurn(setup);
   log(state, { kind: "deployment_end", first: firstSide, rolloff: rolloff || null });
   return state.turn;
+}
+
+/* ---------- models and rosters in a game ---------- */
+
+/** Everything about one model: datasheet line, keywords and equipped weapons, plus its current state. */
+export function modelView(u, m, sheet = sheetOf(u)) {
+  const p = modelProfile(sheet, m) || {}, ov = u.override || {};
+  const stat = (k) => statNum(ov[k] ?? p[k]);
+  const weapons = [...(sheet?.ranged || []), ...(sheet?.melee || [])].filter((w) => modelCarries(m, w.name));
+  return {
+    unit: u.id, unitName: u.name, side: u.side, mid: m.mid, kind: m.kind || u.name, datasheet: sheet?.slug ?? u.datasheet ?? null,
+    M: stat("M"), T: stat("T"), Sv: stat("Sv"), W: maxWounds(u, m, sheet), Ld: stat("Ld"), OC: stat("OC"), invuln: stat("invuln"),
+    keywords: (ov.keywords || sheet?.keywords || u.keywords || []).map((k) => String(k).toUpperCase()),
+    factionKeywords: sheet?.faction_keywords || [],
+    weapons, gear: m.gear || null,
+    wounds: m.wounds ?? maxWounds(u, m, sheet), effects: (u.effects || []).map((e) => e.label),
+    shaken: hasEffect(u, "shaken"), status: u.locationState ?? "deployed",
+    at: (u.locationState ?? "deployed") === "deployed" ? modelCenter(u, m) : null,
+  };
+}
+/** The models of a unit with the units attached to it (a leader with its bodyguard), each with its own datasheet. */
+export function groupModels(state, u) {
+  return attachedGroup(state, u).flatMap((v) => (v.models || []).map((m) => modelView(v, m)));
+}
+/** Give the models with these numbers this gear (replacing what they had); logged. Fixes an import by hand. */
+export function setModelGear(state, u, mids, gear) {
+  upgradeUnit(u);
+  const list = [...new Set((gear || []).map((g) => String(g).trim()).filter(Boolean))];
+  const ms = [...new Set((mids || []).map(Number))].map((id) => u.models.find((m) => m.mid === id) || (() => { throw Error("No model #" + id + " in " + u.name); })());
+  for (const m of ms) m.gear = [...list];
+  log(state, { kind: "gear", unit: u.id, name: u.name, models: ms.map((m) => m.mid), gear: list });
+  return ms;
+}
+
+/**
+ * Apply a plan: write loadouts onto linked units (and optionally create the unmatched ones, undeployed), set attachments
+ * for new units, record enhancement/warlord, store the list (raw text verbatim + parsed) in state.rosters[side] and the
+ * detachments in setup. Returns { linked, created, skipped }.
+ */
+export function applyRoster(state, side, parsed, plan, opts = {}) {
+  const res = { linked: [], created: [], skipped: [] };
+  let nextId = Math.max(0, ...(state.units || []).map((u) => Number(u.id) || 0)) + 1;
+  const nameCount = {};
+  const byIndex = {};
+  for (const p of plan) {
+    const ru = p.roster;
+    let u = p.unit;
+    if (p.skip) { res.skipped.push(ru.name); continue; }
+    if (!u && opts.create && p.sheet) {
+      const same = plan.filter((q) => q.roster.name === ru.name).length;
+      const used = new Set(state.units.map((x) => x.name));
+      do nameCount[ru.name] = (nameCount[ru.name] || 0) + 1; while (same > 1 && used.has(ru.name + " " + nameCount[ru.name]));
+      const prof = p.sheet.profiles?.[0] || {};
+      let nm = same > 1 ? ru.name + " " + nameCount[ru.name] : ru.name;
+      for (let k = 2; used.has(nm); k++) nm = ru.name + " " + k;
+      u = { id: nextId++, name: nm, side, x: 22, y: 30, angle: 0, move: Number.isFinite(parseFloat(prof.M)) ? parseFloat(prof.M) : null, bonus: 0, spent: 0,
+        vehicle: /VEHICLE|MONSTER/.test((p.sheet.keywords || []).join(" ")), locationState: "undeployed", datasheet: p.sheet.slug,
+        models: p.loadout.map(() => ({ x: 0, y: 0, spent: 0 })), trail: [] };
+      state.units.push(u); res.created.push(u);
+    } else if (!u) { res.skipped.push(ru.name); continue; }
+    else res.linked.push(u);
+    if (p.sheet) u.datasheet = p.sheet.slug;
+    const models = [...(u.models || []), ...(u.casualties || [])];
+    p.loadout.forEach((lo, i) => { if (models[i]) { models[i].gear = [...lo.gear]; models[i].kind = lo.kind; } });
+    if (p.sheet) applyFootprints(u, p.sheet);
+    if (ru.enhancement) u.enhancement = ru.enhancement; else delete u.enhancement;
+    if (ru.warlord) u.warlord = true; else delete u.warlord;
+    u.rosterIndex = p.index;
+    byIndex[p.index] = u;
+  }
+  // Attached units: leader/support → bodyguard, for units created here (existing attachments are left alone).
+  for (const p of plan) {
+    const ru = p.roster, u = byIndex[p.index];
+    if (!u || ru.group == null || !["support", "leader"].includes(ru.role) || !res.created.includes(u)) continue;
+    const bg = plan.find((q) => q.roster.group === ru.group && q.roster.role === "bodyguard");
+    if (bg && byIndex[bg.index]) u.attachedTo = byIndex[bg.index].id;
+  }
+  state.rosters ??= {};
+  state.rosters[side] = {
+    raw: parsed.raw, name: parsed.name, points: parsed.points, faction: parsed.faction, subfaction: parsed.subfaction, detachments: parsed.detachments, mission: parsed.mission,
+    size: parsed.size, meta: parsed.meta, importedAt: new Date().toISOString(),
+    units: parsed.units.map((ru, i) => ({ ...ru, unitId: byIndex[i]?.id ?? null })),
+  };
+  if (parsed.detachments.length) setPlayerSetup(state, side, { detachment: parsed.detachments.join(", ") });
+  const disposition = dispositionName(parsed.mission);
+  if (disposition) setPlayerSetup(state, side, { disposition });
+  return res;
 }

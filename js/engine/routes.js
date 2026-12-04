@@ -1,7 +1,7 @@
 // Engine module: routes. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
-import { ENGAGEMENT_RANGE, EPS, allowance, hasEffect, isOnTable } from "./state.js";
+import { CROSS_DENSE, CROSS_SOLID, ENGAGEMENT_RANGE, allowance, hasEffect, isOnTable, unitKeywords } from "./state.js";
 import { ruleCondition } from "./rules.js";
-import { bboxHit, canCrossDense, canCrossSolid, convexHull, modelCenter, endTerrainIssues, modelDims, modelPolygon, outlinePoints, pieceList, polyDistance, round2, wallRuns } from "./geometry.js";
+import { EPS, bboxHit, centresOf, convexHull, modelCenter, endTerrainIssues, modelDims, modelPolygon, outlinePoints, pieceList, polyDistance, round2, segmentPolyIntersects, wallRuns } from "./geometry.js";
 
 /* A leg is one straight stretch of a model's route. It is legal when the model's base, shrunk by SWEEP_INSET inches and
    swept from one end to the other, meets nothing the model may not cross. Every check is a warning, never a block. */
@@ -102,8 +102,6 @@ export function routesOf(u) {
   });
 }
 
-/** The model centres, rounded: what a stored move cost was computed for. */
-export const centresOf = (u) => (u.models || []).map((m) => { const c = modelCenter(u, m); return [round2(c.x), round2(c.y)]; });
 /** u.moveCost when it is still about where the models are now (it is stored with the centres it was computed for), else null. */
 export function currentMoveCost(u) {
   if (!Number.isFinite(u.moveCost) || !Array.isArray(u.moveCostAt)) return null;
@@ -240,4 +238,44 @@ export function moveCheck(state, u, ctx, { rules = [] } = {}) {
   if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}″ is over the ${al}″ allowance` });
   return { kind, allowance: al, cost: mc.cost, left: al == null ? null : round2(al - mc.cost), used: mc.models.some((m) => m.used === "route") ? "route" : "straight",
     legs: Math.max(1, ...mc.models.map((m) => m.legs)), models: mc.models, issues, applied, reminders };
+}
+
+/* ---------- terrain movement validation ---------- */
+
+/** Can the unit move through a dense piece's walls (11th: INFANTRY, BEASTS, SWARM and MOBILE)? */
+export function canCrossDense(u) {
+  const k = unitKeywords(u);
+  if (k.some((x) => CROSS_DENSE.includes(x))) return true;
+  // Without datasheet keywords, assume non-vehicles are infantry-like.
+  if (!k.length) return !u.vehicle;
+  return false;
+}
+
+export function canCrossSolid(u) {
+  const k = unitKeywords(u);
+  if (k.some((x) => CROSS_SOLID.includes(x))) return true;
+  if (k.includes("FLY")) return true;
+  // Without datasheet keywords, assume non-vehicles are infantry-like.
+  if (!k.length) return !u.vehicle;
+  return false;
+}
+
+/** Validate a straight move of unit u to (x,y,angle) against terrain obstacles. */
+export function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
+  const issues = endTerrainIssues(ctx, u, x, y, angle);
+  if (!canCrossDense(u)) {
+    const from = (u.models || []).map((m) => modelCenter(u, m)), to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
+    outer: for (let i = 0; i < from.length; i++) {
+      const p = [from[i].x, from[i].y], q = [to[i].x, to[i].y];
+      for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) { issues.push("Path crosses a dense terrain piece"); break outer; }
+    }
+  }
+  if (!canCrossSolid(u)) {
+    const from = (u.models || []).map((m) => modelCenter(u, m));
+    const to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
+    for (let i = 0; i < from.length; i++)
+      for (const s of ctx.solid)
+        if (segmentPolyIntersects([from[i].x, from[i].y], [to[i].x, to[i].y], s)) { issues.push("Path crosses solid terrain (unit cannot move through)"); i = from.length; break; }
+  }
+  return [...new Set(issues)];
 }

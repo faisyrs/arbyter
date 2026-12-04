@@ -1,7 +1,7 @@
 // Engine module: geometry. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
-import { RULESET } from "../ruleset.js";
-import { attachedGroup, modelCarries, modelView, rootOf } from "./datasheets.js";
-import { CROSS_DENSE, CROSS_SOLID, ENGAGEMENT_RANGE, EPS, clamp, isOnTable, unitKeywords } from "./state.js";
+/** Distance tolerance in inches: closer than this counts as touching. */
+export const EPS = 0.005;
+export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
 /* ---------- geometry ---------- */
 
@@ -195,6 +195,8 @@ export function modelsInRange(attacker, target, range) {
 }
 
 export const round2 = (n) => Math.round(n * 100) / 100;
+/** The model centres, rounded: what a stored move cost was computed for. */
+export const centresOf = (u) => (u.models || []).map((m) => { const c = modelCenter(u, m); return [round2(c.x), round2(c.y)]; });
 const edgeDist = (p, poly) => Math.min(...poly.map((a, i) => pointSegment(p, a, poly[(i + 1) % poly.length])));
 
 /**
@@ -494,76 +496,10 @@ export function modelVisibility(ctx, a, b) {
 }
 
 /**
- * Per-model visibility of attacker unit vs target unit.
- * Each attacking model checks every target model. A model can fire at the unit if it sees at least one target model
- * (and, per weapon, the target unit is within range of it). The target has cover against that model's attacks only if
- * every target model it can see is in cover (INFANTRY/SWARM only). Damage is allocated to the unit as a whole.
- * opts.weapons: [{name, range}] → per-weapon count of models that can fire it.
- */
-export function unitVisibility(ctx, attacker, target, opts = {}) {
-  const pa = modelPolygons(attacker), pt = modelPolygons(target);
-  // Cover is per target model, from its own keywords (an INFANTRY character attached to a vehicle unit gets it).
-  const eligible = (j) => { const k = modelView(target, target.models[j] || {}).keywords; return k.length ? k.includes("INFANTRY") || k.includes("SWARM") : !target.vehicle; };
-  const tCover = pt.map((q, j) => eligible(j) && modelInCover(ctx, q));
-  const seenBy = pt.map(() => 0);
-  const models = pa.map((poly, i) => {
-    const sees = [], lines = [];
-    let near = Infinity;
-    pt.forEach((q, j) => {
-      near = Math.min(near, polyDistance(poly, q));
-      const s = modelSight(ctx, poly, q);
-      if (s.visible) { sees.push(j); lines.push(s.line); seenBy[j]++; }
-    });
-    // A seen target model is in cover against this model if it touches an area (and qualifies) or a piece obscures it.
-    const clearShot = sees.some((j) => !tCover[j] && !modelObscured(ctx, poly, pt[j]));
-    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near), cover: sees.length > 0 && !clearShot };
-  });
-  const seeing = models.filter((m) => m.sees > 0);
-  const range = opts.range;
-  // Per weapon: models that carry it (per their recorded loadout), see the target and have it in range; `shots` counts
-  // carried instances (e.g. a gun truck with 4 heavy guns). Without a loadout every model is assumed to carry everything.
-  const carry = (i, w) => { const m = attacker.models[i]; return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1; };
-  const weapons = (opts.weapons || []).map((w) => {
-    const able = seeing.filter((m) => m.distance <= w.range + EPS && carry(m.model, w) > 0);
-    const half = able.filter((m) => m.distance <= w.range / 2 + EPS);
-    return { name: w.name, range: w.range, models: able.length, shots: able.reduce((n, m) => n + carry(m.model, w), 0),
-      halfShots: half.reduce((n, m) => n + carry(m.model, w), 0), coverShots: able.filter((m) => m.cover).reduce((n, m) => n + carry(m.model, w), 0) };
-  });
-  // "Can fire" = models that see the target and have at least one carried weapon in range (range alone if no weapons given).
-  const canFire = opts.weapons?.length ? seeing.filter((m) => opts.weapons.some((w) => m.distance <= w.range + EPS && carry(m.model, w) > 0)) : null;
-  return {
-    attacker: attacker.name, target: target.name, range: range ?? null,
-    distance: round2(unitDistance(attacker, target)),
-    visible: seeing.length > 0,
-    attackersEligible: canFire ? canFire.length : range == null ? seeing.length : seeing.filter((m) => m.distance <= range + EPS).length,
-    attackersTotal: pa.length,
-    attackersWithCover: seeing.filter((m) => m.cover).length,
-    targetModelsVisible: seenBy.filter((n) => n > 0).length, targetModelsTotal: pt.length,
-    targetInCover: seeing.length > 0 && seeing.every((m) => m.cover),
-    targetObscuredByDense: pt.length > 0 && pt.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
-    weapons, models,
-    note: "2D: sight runs base-to-base; terrain areas block lines passing through them and dense pieces' walls block lines crossing them (floors and low sections don't). Cover is per firing model (all models it sees are in cover): a target model is in cover if it touches a terrain area (INFANTRY/SWARM) or is obscured (no point on the firing model sees all of it past every terrain piece).",
-  };
-}
-
-/**
  * Visible region for a unit: for each sample point on its models' outlines, cast rays and stop each at the exit of the
  * first terrain area it passes through (or at a solid obstacle). Returns one fan polygon per sample point; their union
  * is everything the unit can see. A target model is visible iff some part of its footprint lies in that union.
  */
-/** Who can fight a target (11th): the attacker's models within engagement range (2") of it, edge to edge, and for each
-    melee weapon how many of those models carry it and how many they carry (instances). */
-export function meleeReach(attacker, target, weapons = [], range = ENGAGEMENT_RANGE) {
-  const pa = modelPolygons(attacker), pt = modelPolygons(target);
-  const dist = pa.map((q) => Math.min(Infinity, ...pt.map((r) => polyDistance(q, r))));
-  const models = dist.map((d, i) => [d, i]).filter(([d]) => d <= range + EPS).map(([, i]) => i);
-  const carry = (i, w) => { const m = attacker.models[i]; return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1; };
-  return {
-    models, engaged: models.length > 0, distance: round2(Math.min(Infinity, ...dist)),
-    weapons: weapons.map((w) => { const able = models.filter((i) => carry(i, w) > 0); return { name: w.name, models: able.length, instances: able.reduce((n, i) => n + carry(i, w), 0) }; }),
-  };
-}
-
 export function sightFans(ctx, unit, opts = {}) {
   const W = opts.width || 44, H = opts.height || 60, rays = opts.rays || 360, maxPts = opts.maxPoints || 72;
   let pts = modelPolygons(unit).flatMap((poly) => outlinePoints(poly, 0.6));
@@ -592,53 +528,7 @@ export function sightQuads(f) {
   return out;
 }
 
-/* ---------- coherency ----------
-   Every model within 2″ of at least one other model of its unit (a leader and its bodyguard count as one unit), and
-   no two of its models more than 8″ apart. */
-
-export function coherency(state, u) {
-  const group = attachedGroup(state, u).filter(isOnTable);
-  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
-  const n = polys.length;
-  if (n < 2) return { ok: true, issues: [] };
-  const near = Array(n).fill(0);
-  const issues = [];
-  let worst = 0;
-  for (let i = 0; i < n; i++)
-    for (let j = i + 1; j < n; j++) {
-      const d = polyDistance(polys[i].poly, polys[j].poly);
-      if (d <= RULESET.coherency.range + EPS) { near[i]++; near[j]++; }
-      worst = Math.max(worst, d);
-    }
-  const isolated = polys.filter((_, i) => !near[i]).map((p) => p.label);
-  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "″ from the rest of its unit: " + isolated.join(", "));
-  if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "″ apart (max " + worst.toFixed(2) + "″)");
-  return { ok: !issues.length, issues, maxSeparation: round2(worst) };
-}
-
-export function coherencyAll(state, side) {
-  const seen = new Set(), out = [];
-  for (const u of state.units) {
-    if (!isOnTable(u) || (side && u.side !== side)) continue;
-    const r = rootOf(state, u);
-    if (seen.has(r)) continue;
-    seen.add(r);
-    const c = coherency(state, u);
-    if (!c.ok) out.push({ unit: u.name, ...c });
-  }
-  return out;
-}
-
 /* ---------- terrain movement validation ---------- */
-
-/** Can the unit move through a dense piece's walls (11th: INFANTRY, BEASTS, SWARM and MOBILE)? */
-export function canCrossDense(u) {
-  const k = unitKeywords(u);
-  if (k.some((x) => CROSS_DENSE.includes(x))) return true;
-  // Without datasheet keywords, assume non-vehicles are infantry-like.
-  if (!k.length) return !u.vehicle;
-  return false;
-}
 
 /** Does footprint poly stand on any part of a piece other than its floors? */
 function onPiece(pc, poly) {
@@ -647,15 +537,6 @@ function onPiece(pc, poly) {
   if (outlinePoints(poly, 0.2).some((p) => insidePoly(p, pc.poly) && edgeDist(p, pc.poly) > EPS && !onFloor(p))) return true;
   // A piece (or a stretch of wall) smaller than the footprint: its own outline points inside the footprint.
   return outlinePoints(pc.poly, 0.2).some((p) => insidePoly(p, poly) && edgeDist(p, poly) > EPS && !onFloor(p));
-}
-
-export function canCrossSolid(u) {
-  const k = unitKeywords(u);
-  if (k.some((x) => CROSS_SOLID.includes(x))) return true;
-  if (k.includes("FLY")) return true;
-  // Without datasheet keywords, assume non-vehicles are infantry-like.
-  if (!k.length) return !u.vehicle;
-  return false;
 }
 
 /** Where a unit would end at (x, y, angle): the terrain its models would stand on. */
@@ -670,26 +551,6 @@ export function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0) {
       if (pc.b.x1 < b.x0 || pc.b.x0 > b.x1 || pc.b.y1 < b.y0 || pc.b.y0 > b.y1) continue;
       if (onPiece(pc, poly)) { issues.push("Model would end on a terrain piece"); break; }
     }
-  }
-  return [...new Set(issues)];
-}
-
-/** Validate a straight move of unit u to (x,y,angle) against terrain obstacles. */
-export function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
-  const issues = endTerrainIssues(ctx, u, x, y, angle);
-  if (!canCrossDense(u)) {
-    const from = (u.models || []).map((m) => modelCenter(u, m)), to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
-    outer: for (let i = 0; i < from.length; i++) {
-      const p = [from[i].x, from[i].y], q = [to[i].x, to[i].y];
-      for (const pc of pieceList(ctx)) if (pc.type === "dense" && bboxHit(pc.b, p, q) && wallRuns(pc, p, q).length) { issues.push("Path crosses a dense terrain piece"); break outer; }
-    }
-  }
-  if (!canCrossSolid(u)) {
-    const from = (u.models || []).map((m) => modelCenter(u, m));
-    const to = (u.models || []).map((m) => modelCenter(u, m, x, y, angle));
-    for (let i = 0; i < from.length; i++)
-      for (const s of ctx.solid)
-        if (segmentPolyIntersects([from[i].x, from[i].y], [to[i].x, to[i].y], s)) { issues.push("Path crosses solid terrain (unit cannot move through)"); i = from.length; break; }
   }
   return [...new Set(issues)];
 }

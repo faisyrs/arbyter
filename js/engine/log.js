@@ -1,9 +1,9 @@
 // Engine module: log. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
 import { catalog, findUnit, maxWounds } from "./datasheets.js";
-import { modelCenter, round2, unitDistance } from "./geometry.js";
+import { EPS, modelCenter, round2, unitDistance } from "./geometry.js";
 import { currentMoveCost, moveType } from "./routes.js";
-import { EPS, PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
+import { PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
 import { ARRIVAL, canonicalArrival, label } from "./vocabulary.js";
 
 /* ---------- the action log: moves, rolls, placements, stratagems ---------- */
@@ -78,13 +78,6 @@ export function useStratagem(state, side, strat, u) {
   if (cp > cpFrom) throw Error("Not enough CP: " + strat.name + " costs " + cp + ", " + sideName(state, side) + " has " + cpFrom);
   sc.cp = cpFrom - cp; sc.cpByRound[state.turn.round] = sc.cp;
   return log(state, { kind: "stratagem", side, turnSide: state.turn?.active ?? side, name: strat.name, cp, unit: u?.id ?? null, unitName: u?.name ?? null, cpFrom, cpTo: sc.cp });
-}
-
-/** Stratagems used on any of the units `ids` in the current phase, with their text from `catalog` (by name). */
-export function stratagemsUsedOn(state, ids, catalog = []) {
-  const t = state?.turn || {}, want = new Set((ids || []).map(String));
-  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && (e.turnSide ?? e.side) === t.active)
-    .map((e) => { const c = (catalog || []).find((x) => x.name === e.name); return { name: e.name, summary: c?.summary || c?.text || "" }; });
 }
 
 const PLACE_ACTION = (from, to, u) =>

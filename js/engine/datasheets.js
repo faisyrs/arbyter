@@ -1,8 +1,6 @@
 // Engine module: datasheets. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
-import { applyFootprints, modelCenter } from "./geometry.js";
-import { slug } from "./rules.js";
-import { dispositionName, hasEffect, log, setPlayerSetup } from "./state.js";
+import { applyFootprints } from "./geometry.js";
 import { VOCAB } from "./vocabulary.js";
 
 /* ---------- datasheets: reference data the engine looks things up in ----------
@@ -13,7 +11,7 @@ import { VOCAB } from "./vocabulary.js";
 export let catalog = [];
 export function useDatasheets(list) { catalog = Array.isArray(list) ? list : []; }
 export const sheetOf = (u) => matchDatasheet(u, catalog);
-const statNum = (v) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return Number.isFinite(n) ? n : null; };
+export const statNum = (v) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return Number.isFinite(n) ? n : null; };
 /** The datasheet profile line for a model: the one named like its kind, else the sheet's first. */
 export function modelProfile(sheet, m) {
   const ps = sheet?.profiles || [];
@@ -23,26 +21,6 @@ export function modelProfile(sheet, m) {
 }
 /** A model's maximum wounds: set by hand, else its datasheet line, else the unit's recorded W (no datasheet). */
 export const maxWounds = (u, m, sheet = sheetOf(u)) => statNum(u?.override?.W) ?? statNum(modelProfile(sheet, m)?.W) ?? statNum(u?.wounds);
-/** Everything about one model: datasheet line, keywords and equipped weapons, plus its current state. */
-export function modelView(u, m, sheet = sheetOf(u)) {
-  const p = modelProfile(sheet, m) || {}, ov = u.override || {};
-  const stat = (k) => statNum(ov[k] ?? p[k]);
-  const weapons = [...(sheet?.ranged || []), ...(sheet?.melee || [])].filter((w) => modelCarries(m, w.name));
-  return {
-    unit: u.id, unitName: u.name, side: u.side, mid: m.mid, kind: m.kind || u.name, datasheet: sheet?.slug ?? u.datasheet ?? null,
-    M: stat("M"), T: stat("T"), Sv: stat("Sv"), W: maxWounds(u, m, sheet), Ld: stat("Ld"), OC: stat("OC"), invuln: stat("invuln"),
-    keywords: (ov.keywords || sheet?.keywords || u.keywords || []).map((k) => String(k).toUpperCase()),
-    factionKeywords: sheet?.faction_keywords || [],
-    weapons, gear: m.gear || null,
-    wounds: m.wounds ?? maxWounds(u, m, sheet), effects: (u.effects || []).map((e) => e.label),
-    shaken: hasEffect(u, "shaken"), status: u.locationState ?? "deployed",
-    at: (u.locationState ?? "deployed") === "deployed" ? modelCenter(u, m) : null,
-  };
-}
-/** The models of a unit with the units attached to it (a leader with its bodyguard), each with its own datasheet. */
-export function groupModels(state, u) {
-  return attachedGroup(state, u).flatMap((v) => (v.models || []).map((m) => modelView(v, m)));
-}
 export function upgradeUnit(u) {
   u.locationState ??= "deployed";
   u.models ??= [];
@@ -266,15 +244,6 @@ export function modelCarries(m, profileName) {
 export function gearMatches(sheet, m) {
   return (m?.gear || []).map((item) => ({ item, profiles: profilesFor(sheet, item).map((w) => w.name) }));
 }
-/** Give the models with these numbers this gear (replacing what they had); logged. Fixes an import by hand. */
-export function setModelGear(state, u, mids, gear) {
-  upgradeUnit(u);
-  const list = [...new Set((gear || []).map((g) => String(g).trim()).filter(Boolean))];
-  const ms = [...new Set((mids || []).map(Number))].map((id) => u.models.find((m) => m.mid === id) || (() => { throw Error("No model #" + id + " in " + u.name); })());
-  for (const m of ms) m.gear = [...list];
-  log(state, { kind: "gear", unit: u.id, name: u.name, models: ms.map((m) => m.mid), gear: list });
-  return ms;
-}
 /** Items in a unit's loadout that match no weapon profile on its datasheet (a wrong datasheet link, or wargear). */
 export function unmatchedGear(u, sheet) {
   if (!sheet) return [];
@@ -327,61 +296,6 @@ export function rosterPlan(state, side, parsed, sheets) {
     if (size(u) !== p.count) p.warnings.push(u.name + " has " + size(u) + " models; list has " + p.count);
   }
   return plan;
-}
-
-/**
- * Apply a plan: write loadouts onto linked units (and optionally create the unmatched ones, undeployed), set attachments
- * for new units, record enhancement/warlord, store the list (raw text verbatim + parsed) in state.rosters[side] and the
- * detachments in setup. Returns { linked, created, skipped }.
- */
-export function applyRoster(state, side, parsed, plan, opts = {}) {
-  const res = { linked: [], created: [], skipped: [] };
-  let nextId = Math.max(0, ...(state.units || []).map((u) => Number(u.id) || 0)) + 1;
-  const nameCount = {};
-  const byIndex = {};
-  for (const p of plan) {
-    const ru = p.roster;
-    let u = p.unit;
-    if (p.skip) { res.skipped.push(ru.name); continue; }
-    if (!u && opts.create && p.sheet) {
-      const same = plan.filter((q) => q.roster.name === ru.name).length;
-      const used = new Set(state.units.map((x) => x.name));
-      do nameCount[ru.name] = (nameCount[ru.name] || 0) + 1; while (same > 1 && used.has(ru.name + " " + nameCount[ru.name]));
-      const prof = p.sheet.profiles?.[0] || {};
-      let nm = same > 1 ? ru.name + " " + nameCount[ru.name] : ru.name;
-      for (let k = 2; used.has(nm); k++) nm = ru.name + " " + k;
-      u = { id: nextId++, name: nm, side, x: 22, y: 30, angle: 0, move: Number.isFinite(parseFloat(prof.M)) ? parseFloat(prof.M) : null, bonus: 0, spent: 0,
-        vehicle: /VEHICLE|MONSTER/.test((p.sheet.keywords || []).join(" ")), locationState: "undeployed", datasheet: p.sheet.slug,
-        models: p.loadout.map(() => ({ x: 0, y: 0, spent: 0 })), trail: [] };
-      state.units.push(u); res.created.push(u);
-    } else if (!u) { res.skipped.push(ru.name); continue; }
-    else res.linked.push(u);
-    if (p.sheet) u.datasheet = p.sheet.slug;
-    const models = [...(u.models || []), ...(u.casualties || [])];
-    p.loadout.forEach((lo, i) => { if (models[i]) { models[i].gear = [...lo.gear]; models[i].kind = lo.kind; } });
-    if (p.sheet) applyFootprints(u, p.sheet);
-    if (ru.enhancement) u.enhancement = ru.enhancement; else delete u.enhancement;
-    if (ru.warlord) u.warlord = true; else delete u.warlord;
-    u.rosterIndex = p.index;
-    byIndex[p.index] = u;
-  }
-  // Attached units: leader/support → bodyguard, for units created here (existing attachments are left alone).
-  for (const p of plan) {
-    const ru = p.roster, u = byIndex[p.index];
-    if (!u || ru.group == null || !["support", "leader"].includes(ru.role) || !res.created.includes(u)) continue;
-    const bg = plan.find((q) => q.roster.group === ru.group && q.roster.role === "bodyguard");
-    if (bg && byIndex[bg.index]) u.attachedTo = byIndex[bg.index].id;
-  }
-  state.rosters ??= {};
-  state.rosters[side] = {
-    raw: parsed.raw, name: parsed.name, points: parsed.points, faction: parsed.faction, subfaction: parsed.subfaction, detachments: parsed.detachments, mission: parsed.mission,
-    size: parsed.size, meta: parsed.meta, importedAt: new Date().toISOString(),
-    units: parsed.units.map((ru, i) => ({ ...ru, unitId: byIndex[i]?.id ?? null })),
-  };
-  if (parsed.detachments.length) setPlayerSetup(state, side, { detachment: parsed.detachments.join(", ") });
-  const disposition = dispositionName(parsed.mission);
-  if (disposition) setPlayerSetup(state, side, { disposition });
-  return res;
 }
 
 /** "Test Horde, Test Gunline" → ["Test Horde","Test Gunline"] (11th allows several detachments). */

@@ -3,8 +3,7 @@ import { EFFECTS } from "../ruleset.js";
 import { rollDice, weaponRules } from "./attack.js";
 import { detachmentList, maxWounds, modelLabel, normName, upgradeUnit } from "./datasheets.js";
 import { modelCenter } from "./geometry.js";
-import { stratagemsUsedOn } from "./log.js";
-import { PHASE_LABEL, hasEffect, log, resetOrigin, sideName } from "./state.js";
+import { PHASE_LABEL, hasEffect, log, resetOrigin, sideName, stratagemsUsedOn } from "./state.js";
 import { PHRASES, VOCAB, canonicalTag, effectName, keywordEffect, label } from "./vocabulary.js";
 
 /* ---------- rule look-up for any keyword or ability name ----------

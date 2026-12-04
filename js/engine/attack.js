@@ -1,7 +1,5 @@
 // Engine module: attack. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET, clampPm1 } from "../ruleset.js";
-import { rolled } from "./log.js";
-import { T } from "./rules.js";
 import { KW, keywordEffect } from "./vocabulary.js";
 
 /* ---------- attack sequence: hit → wound → save → damage → ignored wounds ----------
