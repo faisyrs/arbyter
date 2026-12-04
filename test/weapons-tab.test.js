@@ -269,10 +269,10 @@ test("holding Shift during a drag turns what is dragged to follow the pointer; l
   assert.match(html, /if\(drag\.spin\)\{delete drag\.spin;rebaseDrag\(p\)\}/);
 });
 
-test("a pan from a gated unit and a wheel turn never trip the hold menu; phase steps don't stack", () => {
+test("no press on the board opens a menu by being held (so pans, short moves and turns never do); phase steps don't stack", () => {
   const src = appSource(), html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /if\(drag\.type==='pan'\)\{if\(longStart&&Math\.hypot/, "moving past the threshold while panning cancels the hold");
-  assert.match(html, /function rotateDuringDrag\(deg,quiet\)\{clearTimeout\(longTimer\);longStart=null;/);
+  assert.doesNotMatch(html, /longTimer|longStart/, "the page has no hold timer");
+  assert.doesNotMatch(src, /holdTimer/, "nor does choosing targets");
   assert.match(src, /let phaseBusy = false/);
   assert.match(src, /if \(e\.repeat\) return;/);
   assert.match(src, /turnWheelQuiet/);
@@ -477,14 +477,14 @@ test("move rules load as part of loading a game; until they are in, no move is t
   assert.match(sourceOf(hud, "function updateBanner("), /moveRules\.notice\(\)[\s\S]*"Retry"[\s\S]*retryMoveRules/, "the banner shows the notice, with Retry after a failure");
 });
 
-test("a touch long-press on a model opens the menu with that model's index", () => {
+test("a double tap on a model opens the menu with that model's index", () => {
   const html = pageText(), hud = hudText();
   const at = bind(sourceOf(html, "function modelIndexAt("), "modelIndexAt", { modelAt: (p) => (p.x === 1 ? { id: 7, mi: 3 } : p.x === 2 ? { id: 8, mi: 0 } : null) });
   assert.equal(at({ id: 7 }, { x: 1 }), 3);
   assert.equal(at({ id: 7 }, { x: 2 }), -1, "a model of another unit is not this unit's");
   assert.equal(at({ id: 7 }, { x: 3 }), -1);
-  assert.match(html, /showContext\(u,modelIndexAt\(u,p\)\)/, "a long-press on a unit that can't be dragged");
-  assert.match(hud, /showContext\(hit, modelIndexAt\(hit, p\)\)/, "a long-press while choosing targets");
+  assert.match(hud, /if \(hit && boardTaps\.down\(at\)\)/, "a double tap on any unit, dragged or not, choosing targets or not");
+  assert.match(hud, /showContext\(hit, modelIndexAt\(hit, p\)\)/, "opens its menu at the model tapped");
 });
 
 test("Backspace: nothing during replay or on a unit that can't be dragged; Model mode resets the hovered model, Unit mode the unit", () => {

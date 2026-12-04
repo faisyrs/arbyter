@@ -12,6 +12,7 @@ import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText, discardLabel 
 import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
 import { pickModel } from "./ui/pick.js";
+import { doubleTapper } from "./ui/doubleTap.js";
 import { idlePoller } from "./ui/idle.js";
 import { autoLayer, autoLayerState, warningsSeen } from "./ui/autoLayer.js";
 import { groupNotes } from "./ui/warnNotes.js";
@@ -2263,7 +2264,7 @@ function loadRules() {
 let shooter = null;                         // { id, targets: [ids] } — the one unit currently firing (one at a time)
 let targeting = null;                       // { id, eligible: Map(id -> visibility), picks: [ids], fired } — choosing targets
 const firedAt = new Map();                  // unit id -> the targets it fired at this phase (its card can be reopened)
-let shootPhaseKey = null, tapState = null, holdTimer = null;
+let shootPhaseKey = null, tapState = null;
 const shootingPhase = () => gs().turn?.phase === "shooting";
 window.canShoot = () => inBattle(); // the unit menu shows "Shoot…" once the battle has started
 const inBattle = () => !!gs().turn?.started; // shooting is open in any phase of either turn once the battle starts
@@ -2371,14 +2372,38 @@ function targetBar() {
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (targeting) finishTargeting(false); else if (shooter) { shooter = null; closeCard(); targetBar(); render(); } });
 
 /* Shooting by taps: in the Shooting phase a tap on one of the active side's units makes it the attacker; while choosing
-   targets every press on a unit is a tap (tapTarget decides what it means) or, held, opens the unit menu. A press that
-   moves is a pan. Outside the Shooting phase, "Shoot…" in the unit menu starts choosing targets. */
+   targets every press on a unit is a tap (tapTarget decides what it means); a double tap opens the unit menu (see the
+   listener above). A press that moves is a pan. Outside the Shooting phase, "Shoot…" in the unit menu starts choosing targets. */
+/* The unit menu opens on a double tap (or a right click): two quick taps on the same unit. Holding a unit does nothing
+   special, so a short move or a turn in place never opens the menu. This listener comes before the others, sees every
+   press and release on the board, and on a double tap opens the menu instead of letting the press drag or target. */
+const boardTaps = doubleTapper();
+let pressStart = null; // the press being made: where, when, and on which unit
+canvas.addEventListener("pointerdown", (e) => {
+  pressStart = null;
+  if (!e.isPrimary || e.button === 2 || handingBack || replay || picking || drawObstacle || mode === "measure" || placement) return;
+  const p = pt(e), hit = selectNearest(p), at = { t: e.timeStamp, x: e.clientX, y: e.clientY, key: hit?.id ?? null };
+  if (hit && boardTaps.down(at)) {
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (targeting) finishTargeting(false); // the first tap of the pair may have started choosing targets
+    tapState = null; drag = null; selected = hit.id;
+    showContext(hit, modelIndexAt(hit, p)); render();
+    return;
+  }
+  pressStart = at;
+}, { capture: true });
+canvas.addEventListener("pointerup", (e) => {
+  if (!e.isPrimary || !pressStart) return;
+  boardTaps.up({ t: e.timeStamp, x: e.clientX, y: e.clientY, key: pressStart.key, start: pressStart });
+  pressStart = null;
+}, { capture: true });
+
 let handingBack = false; // a press being handed back to the page (a pinch began): hud lets it through untouched
 canvas.addEventListener("pointerdown", (e) => {
   if (handingBack || e.button === 2) return; // a right-click opens the unit menu (the page handles it)
   if (!e.isPrimary && tapState?.kind === "tap") {
     // A second finger: give the first press back to the page so the two make a pinch.
-    const st = tapState; tapState = null; clearTimeout(holdTimer);
+    const st = tapState; tapState = null;
     handingBack = true;
     try { canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: st.pointerId, pointerType: st.pointerType, clientX: st.lastX, clientY: st.lastY, isPrimary: true, bubbles: true, cancelable: true, buttons: 1 })); } finally { handingBack = false; }
     return;
@@ -2395,8 +2420,7 @@ canvas.addEventListener("pointerdown", (e) => {
   e.stopImmediatePropagation(); e.preventDefault();
   const st = { kind: "tap", hit, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, t: performance.now(), pointerId: e.pointerId, pointerType: e.pointerType };
   tapState = st;
-  clearTimeout(holdTimer);
-  holdTimer = setTimeout(() => { if (tapState !== st || st.panning) return; tapState = { kind: "swallow" }; selected = hit.id; showContext(hit, modelIndexAt(hit, p)); }, 550);
+ 
 }, { capture: true });
 
 // While choosing targets, a press on a unit that moves more than 8 px pans the board instead of tapping.
@@ -2405,7 +2429,7 @@ canvas.addEventListener("pointermove", (e) => {
   if (handingBack || st?.kind !== "tap" || e.pointerId !== st.pointerId) return;
   e.stopImmediatePropagation();
   if (!st.panning && Math.hypot(e.clientX - st.x, e.clientY - st.y) <= 8) return;
-  st.panning = true; clearTimeout(holdTimer);
+  st.panning = true;
   view.ox += e.clientX - st.lastX; view.oy += e.clientY - st.lastY;
   st.lastX = e.clientX; st.lastY = e.clientY;
   limitView(); render();
@@ -2413,7 +2437,7 @@ canvas.addEventListener("pointermove", (e) => {
 
 canvas.addEventListener("pointerup", (e) => {
   if (handingBack || !tapState || !e.isPrimary || picking) return;
-  const st = tapState; tapState = null; clearTimeout(holdTimer);
+  const st = tapState; tapState = null;
   if (st.kind === "swallow") { e.stopImmediatePropagation(); return; }
   const isTap = !st.panning && Math.hypot(e.clientX - st.x, e.clientY - st.y) <= 8 && performance.now() - st.t < 450;
   if (st.kind === "tap") { e.stopImmediatePropagation(); if (isTap) targetTap(st.hit); return; }
@@ -3925,7 +3949,7 @@ $("barGames").onclick = () => openGames();
 for (const id of ["cloudLogin", "save", "catalogMap"]) { const sec = document.getElementById(id)?.closest("section"); if (sec) sec.hidden = true; }
 /* The ☰ menu: Games first. Sections that only repeat controls found elsewhere are hidden, not removed, because other code
    still clicks their buttons: table controls (bottom and top bars, phase bar), vehicle turns (long-press Rotate), dice
-   (bottom bar; Advance and Charge roll their own), and the unit/model mode switch (long-press menu). With a game open,
+   (bottom bar; Advance and Charge roll their own), and the unit/model mode switch (unit menu). With a game open,
    Games lives here; with none, the bottom bar shows it as the main action. */
 const drawerEl = document.getElementById("drawer");
 for (const h of drawerEl?.querySelectorAll("section > h2") || []) if (["Table controls", "Vehicle controls", "Dice"].includes(h.textContent.trim())) h.parentElement.hidden = true;
@@ -4046,7 +4070,7 @@ function passengersOf(t, roots = true) {
   const aboard = units.filter((v) => v.locationState === "embarked" && v.transportId === t.id);
   return roots ? aboard.filter((v) => !(v.attachedTo != null && aboard.some((w) => w.id === v.attachedTo))) : aboard;
 }
-/** Disembark from a transport (the long-press menu): one unit aboard is placed straight away; several open the unit
+/** Disembark from a transport (the unit menu): one unit aboard is placed straight away; several open the unit
     picker showing only them. */
 function disembarkFrom(t) {
   const list = passengersOf(t);
@@ -4058,7 +4082,7 @@ function disembarkFrom(t) {
       el("p", { class: "muted" }, "Pick the unit to get out, then tap the board where it sets up. Attached leaders come with their unit."));
   });
 }
-/* Long-press menu: a unit on the table goes into a transport or back into reserves, with every member of its unit
+/* Unit menu (double tap): a unit on the table goes into a transport or back into reserves, with every member of its unit
    (attached leaders ride along). Whether the rules allow it is the player's call. */
 const transportsFor = (u) => units.filter((t) => t.side === u.side && t.id !== u.id && E.isOnTable(t) && (t.transport || E.unitKeywords(t).includes("TRANSPORT")) && !membersOf(u).some((v) => v.id === t.id));
 const canEmbark = (u) => !!u && E.isOnTable(u) && !u.vehicle && !(gs().setup?.deploying && !gs().setup?.deployed) && transportsFor(u).length > 0;
