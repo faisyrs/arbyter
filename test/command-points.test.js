@@ -8,7 +8,7 @@ const to = (s, phase) => { while (s.turn.phase !== phase) E.advancePhase(s); };
 test("the command phase gives both sides 1 CP, counted as gained", () => {
   const s = game();
   E.advancePhase(s); to(s, "end"); E.advancePhase(s); // into the next command phase
-  for (const side of ["p1", "p2"]) assert.equal(E.cpGained(s, side), side === "p1" ? 1 : 1);
+  for (const side of ["p1", "p2"]) assert.equal(E.cpGained(s, side), 1);
   assert.equal(s.score.p1.cpLog.at(-1).source, "command");
   assert.equal(E.cpStatus(s, "p1").cap, 3);
 });
@@ -74,4 +74,29 @@ test("addVP cp still works and is manual", () => {
   assert.equal(r.cp, 2);
   assert.equal(s.score.p1.cpLog.at(-1).source, "manual");
   assert.equal(s.log.at(-1).kind, "score");
+});
+
+test("a zero or NaN change does nothing", () => {
+  const s = game(); const n = s.log.length;
+  for (const d of [0, NaN, undefined]) E.cpChange(s, "p1", d, { reason: "x", source: "rule" });
+  assert.equal(s.score.p1.cpLog.length, 0); assert.equal(s.log.length, n); assert.equal(s.score.p1.cp, 0);
+});
+
+test("addVP cp reports gained, cap and over, and marks the ledger row that went over", () => {
+  const s = game();
+  const r1 = E.addVP(s, "p1", "cp", 3, "a");
+  assert.deepEqual([r1.gained, r1.cap, r1.over], [3, 3, false]);
+  assert.equal(s.score.p1.cpLog.at(-1).over, undefined);
+  const r2 = E.addVP(s, "p1", "cp", 1, "b");
+  assert.deepEqual([r2.gained, r2.over], [4, true]);
+  assert.equal(s.score.p1.cpLog.at(-1).over, true);
+  assert.equal(s.score.p1.history.length, 2);
+  assert.equal(s.log.filter((e) => e.kind === "score").length, 2, "one score entry per change");
+});
+
+test("advancePhase with autoCP false gives no CP and no ledger row", () => {
+  const s = game();
+  to(s, "end"); E.advancePhase(s, { autoCP: false });
+  assert.equal(s.score.p1.cp, 0); assert.equal(s.score.p2.cp, 0);
+  assert.equal(s.score.p1.cpLog.length, 0); assert.equal(s.score.p2.cpLog.length, 0);
 });

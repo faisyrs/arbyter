@@ -57,6 +57,7 @@ export function cpChange(state, side, delta, { reason, source = "manual", rule, 
   if (!SIDES.includes(side)) throw Error("Unknown side");
   if (!CP_SOURCES.includes(source)) throw Error("Unknown CP source " + source);
   const sc = state.score[side], d = Number(delta) || 0, m = moment(state);
+  if (!d) return { ...cpStatus(state, side), over: cpGained(state, side) > RULESET.cpPerRoundCap }; // nothing changed: no row, no log
   sc.cp = Math.max(0, Number(sc.cp || 0) + d);
   sc.cpByRound[state.turn.round] = sc.cp;
   const row = { round: m.round, phase: m.phase, delta: d, reason: reason ? String(reason).slice(0, 120) : undefined, source, ...(rule ? { rule: String(rule).slice(0, 120) } : {}), gain: gain ?? d > 0 };
@@ -64,7 +65,9 @@ export function cpChange(state, side, delta, { reason, source = "manual", rule, 
   if (sc.cpLog.length > 200) sc.cpLog.splice(0, sc.cpLog.length - 200);
   if (source !== "command" && source !== "stratagem") log(state, { kind: "score", side, score: "cp", delta: d, reason }); // those two have their own log lines
   const { cp, gained, cap } = cpStatus(state, side);
-  return { cp, gained, cap, over: gained > cap };
+  const over = gained > cap;
+  if (over && row.gain && d > 0) row.over = true;
+  return { cp, gained, cap, over };
 }
 
 /** Manual adjustment (also used by the MCP 'score' op without a mission). */
@@ -73,11 +76,9 @@ export function addVP(state, side, kind, delta, reason) {
   if (!SIDES.includes(side)) throw Error("Unknown side");
   if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
   const sc = state.score[side];
+  let cpResult = {};
   if (kind === "cp") {
-    cpChange(state, side, Number(delta || 0), { reason, source: "manual" });
-    sc.history.push({ round: moment(state).round, phase: moment(state).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : undefined });
-    if (sc.history.length > 200) sc.history.shift();
-    return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+    cpResult = cpChange(state, side, Number(delta || 0), { reason, source: "manual" }); // logs its own score entry
   } else {
     const r = String(moment(state).round);
     sc.sheet[r] ??= {};
@@ -87,11 +88,11 @@ export function addVP(state, side, kind, delta, reason) {
     const n = cur + Number(delta || 0);
     if (!n) delete sc.sheet[r][key]; else sc.sheet[r][key] = { n, vp: 1, kind, mission: "Adjustment" };
     recomputeScore(state, side);
+    log(state, { kind: "score", side, score: kind, delta: Number(delta), reason });
   }
   sc.history.push({ round: moment(state).round, phase: moment(state).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : undefined });
   if (sc.history.length > 200) sc.history.shift();
-  log(state, { kind: "score", side, score: kind, delta: Number(delta), reason });
-  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc), ...(kind === "cp" ? { gained: cpResult.gained, cap: cpResult.cap, over: cpResult.over } : {}) };
 }
 
 export function setPainted(state, side, on) { upgradeState(state); state.score[side].painted = !!on; return state.score[side]; }

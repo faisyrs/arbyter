@@ -3298,6 +3298,7 @@ function cpChange(state2, side, delta, { reason, source = "manual", rule, gain }
   if (!SIDES.includes(side)) throw Error("Unknown side");
   if (!CP_SOURCES.includes(source)) throw Error("Unknown CP source " + source);
   const sc = state2.score[side], d = Number(delta) || 0, m = moment(state2);
+  if (!d) return { ...cpStatus(state2, side), over: cpGained(state2, side) > RULESET.cpPerRoundCap };
   sc.cp = Math.max(0, Number(sc.cp || 0) + d);
   sc.cpByRound[state2.turn.round] = sc.cp;
   const row = { round: m.round, phase: m.phase, delta: d, reason: reason ? String(reason).slice(0, 120) : void 0, source, ...rule ? { rule: String(rule).slice(0, 120) } : {}, gain: gain ?? d > 0 };
@@ -3305,18 +3306,18 @@ function cpChange(state2, side, delta, { reason, source = "manual", rule, gain }
   if (sc.cpLog.length > 200) sc.cpLog.splice(0, sc.cpLog.length - 200);
   if (source !== "command" && source !== "stratagem") log(state2, { kind: "score", side, score: "cp", delta: d, reason });
   const { cp, gained, cap } = cpStatus(state2, side);
-  return { cp, gained, cap, over: gained > cap };
+  const over = gained > cap;
+  if (over && row.gain && d > 0) row.over = true;
+  return { cp, gained, cap, over };
 }
 function addVP(state2, side, kind, delta, reason) {
   upgradeState(state2);
   if (!SIDES.includes(side)) throw Error("Unknown side");
   if (!["primary", "secondary", "cp"].includes(kind)) throw Error("kind must be primary, secondary or cp");
   const sc = state2.score[side];
+  let cpResult = {};
   if (kind === "cp") {
-    cpChange(state2, side, Number(delta || 0), { reason, source: "manual" });
-    sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
-    if (sc.history.length > 200) sc.history.shift();
-    return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+    cpResult = cpChange(state2, side, Number(delta || 0), { reason, source: "manual" });
   } else {
     const r = String(moment(state2).round);
     sc.sheet[r] ??= {};
@@ -3326,11 +3327,11 @@ function addVP(state2, side, kind, delta, reason) {
     if (!n) delete sc.sheet[r][key];
     else sc.sheet[r][key] = { n, vp: 1, kind, mission: "Adjustment" };
     recomputeScore(state2, side);
+    log(state2, { kind: "score", side, score: kind, delta: Number(delta), reason });
   }
   sc.history.push({ round: moment(state2).round, phase: moment(state2).phase, kind, delta: Number(delta), reason: reason ? String(reason).slice(0, 120) : void 0 });
   if (sc.history.length > 200) sc.history.shift();
-  log(state2, { kind: "score", side, score: kind, delta: Number(delta), reason });
-  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc) };
+  return { side, primary: sc.primary, secondary: sc.secondary, cp: sc.cp, total: vpTotal(sc), ...kind === "cp" ? { gained: cpResult.gained, cap: cpResult.cap, over: cpResult.over } : {} };
 }
 function setSecondary(state2, side, c) {
   upgradeState(state2);
