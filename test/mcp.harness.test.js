@@ -110,6 +110,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (p === "stratagems") return ok(STRATS);
   if (p === "content_documents" && db.contentDown) return ok({ message: "down" }, 500);
   if (p === "content_documents") { const k = (q.get("key") || "").replace("eq.", ""); return ok(db.contentDocuments.filter((d) => d.key === k)); }
+  if (p === "mission_matrix") return ok([["Take and Hold", "Purge the Foe"], ["Purge the Foe", "Take and Hold"]].map(([d, o]) => ({ disposition: d, opponent_disposition: o, mission_name: "Hold " + d, scoring: [{ timing: "end of turn", vp: 5, text: "Hold more" }, { timing: "your command phase", vp: 3, text: "Hold one" }] })));
   if (p === "mission_secondary_catalog") return ok([{ mission_name: "Overwhelming Force", fixed_available: false }, { mission_name: "Centre Ground", fixed_available: true }]);
   if (p === "tabletop_agent_notes") {
     const idq = (q.get("id") || "").replace("eq.", "");
@@ -904,4 +905,24 @@ test("get_events_since doesn't compare a first save with a Muster state kept bef
     assert.equal(e.events.length, 1);
     assert.ok(!e.events[0].changes.some((c) => c.unit === "Ghost"), "nothing read back from Muster: " + JSON.stringify(e.events[0].changes));
   } finally { db.game = saved; db.events = events; }
+});
+
+test("get_applicable_scoring in End of turn scores the end-of-turn conditions", async () => {
+  const r = await call("get_applicable_scoring", { disposition: "Take and Hold", opponent_disposition: "Purge the Foe", battle_round: 2, active_turn: "self", phase: "end", scope: "current_phase" });
+  assert.equal(r.error, undefined, r.error);
+  assert.deepEqual(r.missions[0].conditions.map((c) => c.evaluation_phase), ["end_of_turn"]);
+  const savedTurn = db.game.state.turn, savedSetup = db.game.state.setup;
+  db.game.state.turn = { round: 2, active: "p1", first: "p1", phase: "end", started: true };
+  db.game.state.setup = { ...savedSetup, players: { p1: { disposition: "Take and Hold" }, p2: { disposition: "Purge the Foe" } } };
+  const g = await call("get_applicable_scoring", { game_id: "g1", side: "p1", scope: "current_phase" });
+  db.game.state.turn = savedTurn; db.game.state.setup = savedSetup;
+  assert.equal(g.error, undefined, g.error);
+  assert.deepEqual(g.missions[0].conditions.map((c) => c.evaluation_phase), ["end_of_turn"]);
+});
+
+test("the rule and stratagem filters accept the End of turn phase", async () => {
+  const t = await (await handler(new Request("https://x", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }) }))).json();
+  for (const n of ["search_rules", "get_stratagems"]) assert.ok(t.result.tools.find((x) => x.name === n).inputSchema.properties.phase.enum.includes("end"), n);
+  const r = await call("get_stratagems", { side: "p1", phase: "end" });
+  assert.equal(r.error, undefined, r.error);
 });

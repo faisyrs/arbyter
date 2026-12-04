@@ -1515,7 +1515,11 @@ function updatePhaseBar() {
     btn(nextText, nextPhase, { cls: "next", disabled: !!t.over && !t.visit, title: t.visit ? "Back to " + posLabel(t.visit.from) : "" })));
   phaseBar.replaceChildren(...kids);
 }
-function nextLabel(t) { const i = E.PHASES.indexOf(t.phase); return i < E.PHASES.length - 1 ? E.PHASE_LABEL[E.PHASES[i + 1]] : "End turn"; }
+function nextLabel(t) {
+  const i = E.PHASES.indexOf(t.phase);
+  if (i < E.PHASES.length - 1) return E.PHASE_LABEL[E.PHASES[i + 1]];
+  return t.active !== t.first && t.round >= E.RULESET.rounds ? "End the battle" : "Pass the turn to " + E.sideName(gs(), E.otherSide(t.active));
+}
 
 /* ---------- unit card ---------- */
 let cardMin = window.innerWidth < 640;
@@ -1597,11 +1601,12 @@ function nerveTest(u) {
    engine remembers the phase it came from; Next (or a swipe right) goes straight back there. */
 const posLabel = (p) => "R" + p.round + " " + SIDE_SHORT[p.active] + " " + E.PHASE_LABEL[p.phase];
 function prevPosition(t) {
-  if (t.over) return { round: t.round, active: t.active, phase: "fight" };
+  const last = E.PHASES.at(-1);
+  if (t.over) return { round: t.round, active: t.active, phase: last };
   const i = E.PHASES.indexOf(t.phase);
   if (i > 0) return { round: t.round, active: t.active, phase: E.PHASES[i - 1] };
-  if (t.active !== t.first) return { round: t.round, active: t.first, phase: "fight" };
-  if (t.round > 1) return { round: t.round - 1, active: E.otherSide(t.first), phase: "fight" };
+  if (t.active !== t.first) return { round: t.round, active: t.first, phase: last };
+  if (t.round > 1) return { round: t.round - 1, active: E.otherSide(t.first), phase: last };
   return null;
 }
 async function prevPhase() {
@@ -1627,7 +1632,6 @@ async function nextPhase() {
     const c = E.coherencyAll(st, t.active);
     if (c.length && !confirm("Coherency warnings:\n" + c.map((x) => x.unit + ": " + x.issues.join("; ")).join("\n") + "\n\nConfirm end of phase? (Cancel to go back)")) return;
   }
-  const endTurn = t.phase === "fight";
   let r;
   try { E.apply(gs(), { type: "phase", to: "next" }); } catch (e) { return toast(e.message.replace(/^#\d+ \S+: /, ""), 5000); } // refused: nothing changes
   snap();
@@ -1636,7 +1640,8 @@ async function nextPhase() {
   await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : ""));
   if (!r.gameOver) phaseRules(r.to.phase, r.to.active);
   if (r.gameOver) { toast("Game over! " + E.SIDES.map((s) => SIDE_SHORT[s] + " " + E.vpTotal(st.score[s])).join(" – "), 10000); openSummary(); return; }
-  if (endTurn || r.to.phase === "command") openObjectives({ prompt: endTurn ? "End of " + SIDE_SHORT[r.from.active] + " turn: score end-of-turn conditions." : "Command phase: score command-phase conditions.", side: endTurn ? r.from.active : r.to.active, round: endTurn ? r.from.round : r.to.round });
+  if (r.to.phase === "end") openObjectives({ prompt: "End of " + SIDE_SHORT[r.to.active] + " turn: score end-of-turn conditions" + (r.to.active !== r.to.first ? " and end-of-round ones" : "") + "; you may discard secondary missions for 1 CP each.", side: r.to.active, round: r.to.round });
+  else if (r.to.phase === "command") openObjectives({ prompt: "Command phase: score command-phase conditions.", side: r.to.active, round: r.to.round });
 }
 
 /* ---------- sheets ---------- */
@@ -1709,8 +1714,8 @@ function scoresNow(c, st, side, round) {
   if (!whoOk) return false;
   const r5turn = /turn end in round 5/.test(t) && round === 5;
   if (/command/.test(t) && !r5turn) return cur.phase === "command";
-  if (/turn end|end of turn|r5/.test(t) || r5turn) return cur.phase === "fight";
-  if (/end of battle/.test(t)) return round === 5 && cur.phase === "fight";
+  if (/turn end|end of turn|r5/.test(t) || r5turn) return cur.phase === "end";
+  if (/end of battle/.test(t)) return round === 5 && cur.phase === "end";
   return false;
 }
 let commitTimer = null;
@@ -2552,7 +2557,7 @@ async function phaseRules(phase, active) {
   if (!phase || phase === "deployment") return;
   const seq = ++tipSeq, lib = await loadLib();
   if (seq !== tipSeq) return;
-  const st = gs(), q = phase === "command" ? { event: "command_phase" } : { phase, phaseOnly: true };
+  const st = gs(), q = phase === "command" ? { event: "command_phase" } : phase === "end" ? { event: "end_of_turn" } : { phase, phaseOnly: true };
   const hits = E.SIDES.flatMap((side) => {
     const all = E.rulesForUnit(lib, [], { detachment: E.playerSetup(st, side).detachment || null, faction: E.sideFaction(st, side) }).filter((r) => ["army", "detachment", "stratagem"].includes(r.kind));
     const mine = side === active;

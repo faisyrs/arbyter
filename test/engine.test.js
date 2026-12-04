@@ -19,13 +19,14 @@ test("upgradeState adds turn, score and unit fields without touching positions",
   assert.equal(s.units[0].models.length, 5);
 });
 
-test("phase cycle: 5 phases per turn, second player then next round, CP each command phase", () => {
+test("phase cycle: 6 phases per turn, second player then next round, CP each command phase", () => {
   const s = game([inf(1, "p1", 10, 10)]);
   const seen = [];
-  for (let i = 0; i < 10; i++) { const r = E.advancePhase(s); seen.push(r.to.round + r.to.active + r.to.phase); }
+  for (let i = 0; i < 12; i++) { const r = E.advancePhase(s); seen.push(r.to.round + r.to.active + r.to.phase); }
   assert.equal(seen[3], "1p1fight");
-  assert.equal(seen[4], "1p2command");
-  assert.equal(seen[9], "2p1command");
+  assert.equal(seen[4], "1p1end");
+  assert.equal(seen[5], "1p2command");
+  assert.equal(seen[11], "2p1command");
   assert.equal(s.score.p1.cp, 2);
   assert.equal(s.score.p2.cp, 2);
 });
@@ -33,7 +34,7 @@ test("phase cycle: 5 phases per turn, second player then next round, CP each com
 test("game ends after round 5", () => {
   const s = game([]);
   let r;
-  for (let i = 0; i < 50; i++) { r = E.advancePhase(s); if (r.gameOver) break; }
+  for (let i = 0; i < 60; i++) { r = E.advancePhase(s); if (r.gameOver) break; }
   assert.ok(r.gameOver);
   assert.equal(s.turn.round, 5);
   assert.ok(s.turn.over);
@@ -61,7 +62,7 @@ test("effects expire at the right moment", () => {
   E.advancePhase(s); // -> shooting
   assert.ok(E.hasEffect(marauder, "Advanced"));
   assert.ok(!E.hasEffect(marauder, "Shot"));
-  E.advancePhase(s); E.advancePhase(s); E.advancePhase(s); // -> da command
+  E.advancePhase(s); E.advancePhase(s); E.advancePhase(s); E.advancePhase(s); // -> da command
   assert.ok(!E.hasEffect(marauder, "Advanced"));
   assert.ok(!E.hasEffect(da, "Shaken"));
 });
@@ -256,7 +257,7 @@ test("score sheet: per-round conditions, counters, caps 45/45 + painted 10, summ
 
 test("CP is recorded per round", () => {
   const s = game([]);
-  for (let i = 0; i < 10; i++) E.advancePhase(s);
+  for (let i = 0; i < 12; i++) E.advancePhase(s);
   assert.equal(s.score.p2.cpByRound[2], 2);
 });
 
@@ -1429,14 +1430,14 @@ test("visit: going back rewinds nothing and keeps the phase's move distance", ()
 
 test("visit: going back twice keeps where it came from; a finished game reopens", () => {
   let s = visitGame();
-  s.turn.phase = "fight"; s.turn.over = true;
+  s.turn.phase = "end"; s.turn.over = true;
   const before = structuredClone(s.units[0].origin);
   s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "shooting" }).state;
   s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "movement" }).state;
-  assert.equal(s.turn.visit.from.phase, "fight");
+  assert.equal(s.turn.visit.from.phase, "end");
   assert.equal(s.turn.over, undefined);
   s = E.apply(s, { type: "phase", return: true }).state;
-  assert.equal(s.turn.phase, "fight");
+  assert.equal(s.turn.phase, "end");
   assert.deepEqual(s.units[0].origin, before);
 });
 

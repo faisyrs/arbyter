@@ -267,6 +267,13 @@ change the units directly and are recorded with `E.recordAction`. A drag is reco
 are the corners it added to each model's route, as a `move` with corners is given.
 
 ## State model (v2)
+A player turn has six phases (`E.PHASES`): `command`, `movement`, `shooting`, `charge`, `fight` and `end` (End of turn).
+In End of turn the active player scores end-of-turn objectives (and end-of-round ones on the round's second turn), may
+discard secondary missions for 1 CP each, and then passes the turn: advancing from `end` ends the turn (end-of-turn
+effects expire) and starts the other player's Command phase. Advancing from Fight only ends the Fight phase. The battle
+ends on leaving round 5's last End of turn, and a finished game stays there (`turn.over`, phase `end`).
+`get_applicable_scoring` treats `end` as its `end_of_turn` moment.
+
 Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}` (plus `visit
 {from, saved}` during a correction visit, and units' `visitSpent`: the distance already logged for them in the visited phase), `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,
 `log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),

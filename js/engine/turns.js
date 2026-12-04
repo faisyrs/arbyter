@@ -38,7 +38,7 @@ export function advancePhase(state, opts = {}) {
     }
     t.phase = "command";
   }
-  if (gameOver) { t.over = true; t.phase = "fight"; }
+  if (gameOver) { t.over = true; t.phase = PHASES.at(-1); } // a finished game stays in the last End of turn
   if (t.phase === "command" && !gameOver) {
     expired.push(...expireEffects(state, { type: "command_start", side: t.active, round: t.round }));
     if (opts.autoCP !== false) for (const s of SIDES) state.score[s].cp = Number(state.score[s].cp || 0) + 1;

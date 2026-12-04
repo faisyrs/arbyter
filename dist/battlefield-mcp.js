@@ -2,7 +2,7 @@
 
 // js/ruleset.js
 var RULESET = Object.freeze({
-  phases: Object.freeze(["command", "movement", "shooting", "charge", "fight"]),
+  phases: Object.freeze(["command", "movement", "shooting", "charge", "fight", "end"]),
   rounds: 5,
   // the battle ends after this many battle rounds
   engagementRange: 2,
@@ -1433,7 +1433,7 @@ var APP_NAME = "Grim Dark Battles";
 var ENGINE_VERSION = 2;
 var ENGAGEMENT_RANGE = RULESET.engagementRange;
 var PHASES = RULESET.phases;
-var PHASE_LABEL = { command: "Command", movement: "Movement", shooting: "Shooting", charge: "Charge", fight: "Fight" };
+var PHASE_LABEL = { command: "Command", movement: "Movement", shooting: "Shooting", charge: "Charge", fight: "Fight", end: "End of turn" };
 var SIDES = ["p1", "p2"];
 var STATE_VERSION = 2;
 function checkState(state2) {
@@ -1621,8 +1621,12 @@ function phasePrompts(state2) {
   }
   if (t.phase === "shooting") p.push("Select targets; check range and visibility.");
   if (t.phase === "charge") p.push("Declare charges and roll 2D6.");
-  if (t.phase === "fight") p.push("Pile in 3\u2033, fight, consolidate 3\u2033. End of turn scoring next.");
-  if (t.phase === "fight") p.push("End-of-turn scoring happens when you end this phase.");
+  if (t.phase === "fight") p.push("Pile in 3\u2033, fight, consolidate 3\u2033.");
+  if (t.phase === "end") {
+    p.push("Score end-of-turn objectives (and, at the end of the battle round, end-of-round ones).");
+    p.push("You may discard secondary missions: 1 CP each, within the 3-per-round cap.");
+    p.push(t.active !== t.first && t.round >= RULESET.rounds ? "Then end the battle." : "Then pass the turn to " + sideName(state2, other(t.active)) + ".");
+  }
   return p;
 }
 function belowHalf(u) {
@@ -1826,7 +1830,8 @@ var PHASE_GUIDE = {
   movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
   shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict. Propose it as attack with your save dice (saves, ap, damage): the engine allocates it by group.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
   charge: { yours: "Charge: charge roll 2D6 vs distance (enemies within 12\u2033); check modifiers (search_rules event=['charge']) and the risk of reaction fire.", opponents: "Opponent's Charge: counter-charge / reaction fire options \u2014 get_stratagems phase=charge turn=opponents." },
-  fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems. Propose damage as attack with your save dice (saves, ap, damage).", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." }
+  fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems. Propose damage as attack with your save dice (saves, ap, damage).", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." },
+  end: { yours: `End of turn: score your end-of-turn objectives (and end-of-round ones on the round's second turn) with score/secondary \u2014 get_applicable_scoring shows what scores now; you may discard secondary missions for 1 CP each, within the 3-per-round cap; then propose {op:"phase", to:"next"} to pass the turn.`, opponents: "Opponent's End of turn: they score and may discard secondaries; your turn starts when they pass it. Score any of your conditions that score at the end of either player's turn." }
 };
 var TOOL_GUIDE = {
   list_games: "Next: get_turn_brief(game_id, side). Record your plan with agent_notes so it is repeated in later results.",
@@ -3804,7 +3809,7 @@ function advancePhase(state2, opts = {}) {
   }
   if (gameOver) {
     t.over = true;
-    t.phase = "fight";
+    t.phase = PHASES.at(-1);
   }
   if (t.phase === "command" && !gameOver) {
     expired.push(...expireEffects(state2, { type: "command_start", side: t.active, round: t.round }));
@@ -4114,10 +4119,10 @@ var tools = [
   { name: "check_coherency", description: "Unit coherency issues (a model more than 2\u2033 from the rest of its unit, models more than 8\u2033 apart), optionally for one side", inputSchema: { type: "object", properties: { game_id: GAME, side: SIDE }, required: ["game_id"] } },
   { name: "get_datasheet", description: "Compact datasheet (profiles, weapons, ability names+summaries, keywords). Look up by name or by a unit in a game.", inputSchema: { type: "object", properties: { name: { type: "string" }, game_id: GAME, unit: UNIT, faction: { type: "string" } } } },
   { name: "search_datasheets", description: "Find datasheets by partial name or keyword", inputSchema: { type: "object", properties: { query: { type: "string" }, faction: { type: "string" } }, required: ["query"] } },
-  { name: "search_rules", description: "Find rules that apply to a unit or side, filtered by tags. Sources: the unit's (and attached units') abilities, weapon abilities from its weapons, army rules, the detachment rule (from game setup or 'detachment') and stratagems. Tags: event (" + Object.keys(RULE_VOCAB.events).join("|") + "), condition (" + Object.keys(RULE_VOCAB.conditions).join("|") + "), affects (" + Object.keys(RULE_VOCAB.affects).join("|") + "), plus any tags the game's content defines; a tag can also be given by the game's own name for it (results show that name); phase, turn (yours|opponents from that unit's side). now=true uses the current phase/turn. query matches words in name/text. Returns one line per rule with its full summary and tags.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, detachment: { type: "string" }, event: { type: "array", items: { type: "string" } }, condition: { type: "array", items: { type: "string" } }, affects: { type: "array", items: { type: "string" } }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, query: { type: "string" }, kinds: { type: "array", items: { type: "string", enum: ["ability", "datasheet", "core", "weapon", "army", "detachment", "stratagem", "damaged", "transport", "leader", "wargear"] } }, limit: { type: "integer", minimum: 1, maximum: 80 } } } },
+  { name: "search_rules", description: "Find rules that apply to a unit or side, filtered by tags. Sources: the unit's (and attached units') abilities, weapon abilities from its weapons, army rules, the detachment rule (from game setup or 'detachment') and stratagems. Tags: event (" + Object.keys(RULE_VOCAB.events).join("|") + "), condition (" + Object.keys(RULE_VOCAB.conditions).join("|") + "), affects (" + Object.keys(RULE_VOCAB.affects).join("|") + "), plus any tags the game's content defines; a tag can also be given by the game's own name for it (results show that name); phase, turn (yours|opponents from that unit's side). now=true uses the current phase/turn. query matches words in name/text. Returns one line per rule with its full summary and tags.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, detachment: { type: "string" }, event: { type: "array", items: { type: "string" } }, condition: { type: "array", items: { type: "string" } }, affects: { type: "array", items: { type: "string" } }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight", "end"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, query: { type: "string" }, kinds: { type: "array", items: { type: "string", enum: ["ability", "datasheet", "core", "weapon", "army", "detachment", "stratagem", "damaged", "transport", "leader", "wargear"] } }, limit: { type: "integer", minimum: 1, maximum: 80 } } } },
   { name: "get_roster", description: "The army list imported for a side: the official app export text verbatim (raw) plus the parsed units (points, models, wargear counts, enhancement, warlord, attached groups) and the game unit each is linked to. Per-model loadouts are on the game units (get_unit shows them grouped). raw=false omits the text.", inputSchema: { type: "object", properties: { game_id: GAME, side: SIDE, raw: { type: "boolean" } }, required: ["game_id", "side"] } },
   { name: "agent_notes", description: "Your own persistent notes for a game (plan, strategy, reminders). Matching notes are repeated in the `readme` of every relevant tool result, so you keep your plan in view. action: list (default) | add | update | remove | clear. Scope a note with phases (command|movement|shooting|charge|fight|deployment), tools (tool names or groups: move, shoot, plan, rules), units (names) and turns (yours|opponents); an empty scope means always. Notes don't change the game and need no approval.", inputSchema: { type: "object", properties: { game_id: GAME, action: { type: "string", enum: ["list", "add", "update", "remove", "clear"] }, id: { type: "string" }, side: SIDE, text: { type: "string" }, phases: { type: "array", items: { type: "string" } }, tools: { type: "array", items: { type: "string" } }, units: { type: "array", items: { type: "string" } }, turns: { type: "array", items: { type: "string", enum: ["yours", "opponents"] } } }, required: ["game_id"] } },
-  { name: "get_stratagems", description: "Stratagems usable by a unit or side, filtered. Defaults to the side's detachment from game setup (each player's detachment) plus Core; detachment='all' lists every detachment. Filters: phase (command|movement|shooting|charge|fight), turn (yours|opponents \u2014 'either' strats always included), now=true (current phase and turn for that side), tags (offensive|defensive|utility, any-of), query (words matched in name/when/target/effect, e.g. 'AP', 'mortal', 'reserves'). One line each: name, CP, detachment, phases, turn, tags, WHEN, TARGET, effect.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, faction: { type: "string", description: "the content's faction key, e.g. from get_datasheet" }, detachment: { type: "string" }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, tags: { type: "array", items: { type: "string", enum: ["offensive", "defensive", "utility"] } }, query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
+  { name: "get_stratagems", description: "Stratagems usable by a unit or side, filtered. Defaults to the side's detachment from game setup (each player's detachment) plus Core; detachment='all' lists every detachment. Filters: phase (command|movement|shooting|charge|fight|end), turn (yours|opponents \u2014 'either' strats always included), now=true (current phase and turn for that side), tags (offensive|defensive|utility, any-of), query (words matched in name/when/target/effect, e.g. 'AP', 'mortal', 'reserves'). One line each: name, CP, detachment, phases, turn, tags, WHEN, TARGET, effect.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, faction: { type: "string", description: "the content's faction key, e.g. from get_datasheet" }, detachment: { type: "string" }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight", "end"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, tags: { type: "array", items: { type: "string", enum: ["offensive", "defensive", "utility"] } }, query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
   { name: "send_message", description: "Post a chat message to the game table (shown to the player)", inputSchema: { type: "object", properties: { game_id: GAME, text: { type: "string" }, side: SIDE }, required: ["game_id", "text"] } },
   { name: "get_battlefield", description: "Saved game state (large), with only the last 20 log entries. Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
   { name: "get_unit", description: "Full record for one unit", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT }, required: ["game_id", "unit"] } },
@@ -4773,6 +4778,7 @@ async function scoring(name, a, api) {
   }
   if (!own || !opponent) throw Error("Unknown disposition matchup (set dispositions in game setup or pass them)");
   const phases = ["command", "movement", "shooting", "charge", "fight", "end_of_turn"];
+  if (a.phase === "end") a.phase = "end_of_turn";
   a.scope ??= "remaining_turn";
   a.active_secondaries ??= [];
   if (!phases.includes(a.phase) || !["self", "opponent"].includes(a.active_turn) || !Number.isInteger(a.battle_round) || a.battle_round < 1 || a.battle_round > 5) throw Error("Invalid scoring context");

@@ -4,7 +4,7 @@ import { RULESET, clampPm1 } from "../js/ruleset.js";
 import * as E from "../js/engine.js";
 
 test("the ruleset's numbers live in one place, and the engine uses them", () => {
-  assert.deepEqual(RULESET.phases, ["command", "movement", "shooting", "charge", "fight"]);
+  assert.deepEqual(RULESET.phases, ["command", "movement", "shooting", "charge", "fight", "end"]);
   assert.equal(RULESET.rounds, 5);
   assert.equal(E.PHASES, RULESET.phases);
   assert.equal(E.ENGAGEMENT_RANGE, RULESET.engagementRange);

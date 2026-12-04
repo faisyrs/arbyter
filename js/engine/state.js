@@ -17,7 +17,7 @@ export const ENGINE_VERSION = 2;
 /** Engagement range (inches, horizontal). */
 export const ENGAGEMENT_RANGE = RULESET.engagementRange;
 export const PHASES = RULESET.phases;
-export const PHASE_LABEL = { command: "Command", movement: "Movement", shooting: "Shooting", charge: "Charge", fight: "Fight" };
+export const PHASE_LABEL = { command: "Command", movement: "Movement", shooting: "Shooting", charge: "Charge", fight: "Fight", end: "End of turn" };
 export const SIDES = ["p1", "p2"];
 export const STATE_VERSION = 2;
 
@@ -284,8 +284,12 @@ export function phasePrompts(state) {
   }
   if (t.phase === "shooting") p.push("Select targets; check range and visibility.");
   if (t.phase === "charge") p.push("Declare charges and roll 2D6.");
-  if (t.phase === "fight") p.push("Pile in 3″, fight, consolidate 3″. End of turn scoring next.");
-  if (t.phase === "fight") p.push("End-of-turn scoring happens when you end this phase.");
+  if (t.phase === "fight") p.push("Pile in 3″, fight, consolidate 3″.");
+  if (t.phase === "end") {
+    p.push("Score end-of-turn objectives (and, at the end of the battle round, end-of-round ones).");
+    p.push("You may discard secondary missions: 1 CP each, within the 3-per-round cap.");
+    p.push(t.active !== t.first && t.round >= RULESET.rounds ? "Then end the battle." : "Then pass the turn to " + sideName(state, other(t.active)) + ".");
+  }
   return p;
 }
 

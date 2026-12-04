@@ -5,7 +5,7 @@
 export const clampPm1 = (m) => Math.max(-1, Math.min(1, Number(m) || 0));
 
 export const RULESET = Object.freeze({
-  phases: Object.freeze(["command", "movement", "shooting", "charge", "fight"]),
+  phases: Object.freeze(["command", "movement", "shooting", "charge", "fight", "end"]),
   rounds: 5,                       // the battle ends after this many battle rounds
   engagementRange: 2,              // inches, horizontal, model to model
   pileIn: 3,                       // pile-in and consolidate move (inches)
