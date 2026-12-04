@@ -280,17 +280,18 @@ window.saveChange = (state) => {
 };
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */
-window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
+window.beforeSave = () => E.recordSave(savedBaseline(), gs());
+/** The last saved state (the baseline), or null when there is none. */
+function savedBaseline() { try { return proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { return null; } }
 /** Every app save goes through this: the new revision of game gid. While the state is in Muster it is kept without a
     history row (tabletop_muster_save); the save that ends Muster is a keyframe (no change), as the stored state before
     it has no history; any other save sends its change. Reads the baseline (the last saved state), so call it before
     the baseline is updated. */
 window.saveGameState = async (gid, expectedRevision, state, action, change) => {
   if (E.musterActive(state)) return await cloudRequest("/rest/v1/rpc/tabletop_muster_save", { method: "POST", body: { p_game: gid, p_expected_revision: expectedRevision, p_state: state } });
-  let base = null; try { base = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { base = null; }
-  return await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: expectedRevision, p_state: state, p_action: action, p_change: E.musterActive(base) ? null : change ?? null } });
+  return await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: expectedRevision, p_state: state, p_action: action, p_change: E.musterActive(savedBaseline()) ? null : change ?? null } });
 };
-const inMuster = () => { let base = null; try { base = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { base = null; } return E.musterActive(base) || E.musterActive(gs()); };
+const inMuster = () => E.musterActive(savedBaseline()) || E.musterActive(gs());
 /** Saved history (undo, redo, replay, branching) starts at deployment: Muster saves keep no history. */
 const musterNoHistory = () => inMuster() && (toast("Muster has no history yet: undo and replay start at deployment.", 6000), true);
 /** Save the table to the cloud game. Returns whether it was saved. */

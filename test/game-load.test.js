@@ -72,6 +72,7 @@ function world() {
     ${line(hud, "const savedHist = ")}
     ${line(hud, "window.noteSaved = ")}
     ${sourceOf(hud, "window.saveChange = ")};
+    ${sourceOf(hud, "function savedBaseline(")};
     ${sourceOf(hud, "window.saveGameState = async")};
     ${sourceOf(hud, "async function commit(")}
     ${hud.slice(hud.indexOf("let refusedSave = null;"), hud.indexOf("let refusedSave = null;") + 23)}

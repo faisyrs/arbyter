@@ -266,6 +266,15 @@ test("every app save goes through the Muster-aware saveGameState; saved history 
   }
   assert.equal((page.match(/window\.saveGameState\(/g) || []).length, 2, "both Save buttons");
   assert.match(hud, /rpc\/tabletop_muster_save/);
-  assert.match(hud, /p_change: E\.musterActive\(base\) \? null/);
+  assert.match(hud, /p_change: E\.musterActive\(savedBaseline\(\)\) \? null/);
   assert.equal((hud.match(/musterNoHistory\(\)\) return/g) || []).length, 3, "undo/redo, roll back, replay");
+});
+
+test("the first saved revision after Muster can't be undone, but later ones can", () => {
+  const ev = (...r) => r.map(([revision, action]) => ({ revision, action }));
+  assert.deepEqual(E.savedStepTarget(ev([5, "save"]), "undo", 5), { error: "nothing" });
+  assert.deepEqual(E.savedStepTarget(ev([5, "save"], [6, "move"]), "undo", 6), { revision: 6 });
+  assert.deepEqual(E.savedStepTarget(ev([5, "save"], [6, "move"], [7, "undo"], [8, "undo"]), "undo", 8), { error: "nothing" });
+  assert.deepEqual(E.savedStepTarget(ev([5, "save"], [6, "move"], [7, "undo"], [8, "undo"]), "redo", 8), { revision: 5 });
+  assert.deepEqual(E.savedStepTarget(ev([1, "save"]), "undo", 1), { revision: 1 }, "a game with no Muster saves still undoes revision 1");
 });

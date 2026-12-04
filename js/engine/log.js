@@ -359,6 +359,9 @@ export function savedStepTarget(events, kind, baseRevision) {
   const last = events?.length ? Number(events.at(-1).revision) : 0;
   if (last !== Number(baseRevision)) return { error: "stale" };
   const h = savedHistory(events), revision = kind === "undo" ? h.effective.at(-1) : h.redoable.at(-1);
+  // A history whose first row is past revision 1 starts at a keyframe with no state before it (the saves before it
+  // were Muster saves, kept without history): there is nothing to go back to from that first row.
+  if (kind === "undo" && revision != null && revision === Number(events[0].revision) && revision > 1) return { error: "nothing" };
   return revision == null ? { error: "nothing" } : { revision };
 }
 
