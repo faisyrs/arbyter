@@ -572,13 +572,13 @@ test("a unit that hasn't moved but stands on terrain it can't says it stands the
 
 test("a board drag's journal entry carries each model's corners, as an AI's move does", async () => {
   const E = await import("../js/engine.js");
-  const unitOf = () => ({ id: 1, name: "U1", side: "p1", x: 10, y: 10, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models: [{ x: 0, y: 0 }, { x: 1.4, y: 0 }] });
+  const unitOf = () => ({ id: 1, name: "U1", side: "p1", x: 10, y: 10, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed", models: [{ x: 0, y: 0 }, { x: 1.4, y: 0 }] });
   const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [unitOf()] });
   s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(s.units[0]);
   const before = structuredClone(s);
   // Around an enemy model: the drag goes up, across and down, so the tidied route keeps its corners.
-  s.units.push({ id: 2, name: "U2", side: "p2", x: 12.7, y: 10, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models: [{ x: 0, y: 0 }] });
+  s.units.push({ id: 2, name: "U2", side: "p2", x: 12.7, y: 10, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed", models: [{ x: 0, y: 0 }] });
   E.resetOrigin(s.units[1]);
   const ctx = E.terrainContext([], []);
   const u = s.units[0];

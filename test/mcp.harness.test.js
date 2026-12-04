@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const inf = (id, side, x, y, n, extra = {}) => ({ id, name: extra.name || "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models: Array.from({ length: n }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 })), ...extra });
+const inf = (id, side, x, y, n, extra = {}) => ({ id, name: extra.name || "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed", models: Array.from({ length: n }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 })), ...extra });
 const db = {
   game: { id: "g1", name: "Test", revision: 5, board_width: 44, board_height: 60, state: { version: 2, board: { width: 44, height: 60 }, map_id: "m1", rosters: { p1: { faction: "Marauders", units: [] }, p2: { faction: "Wardens", units: [] } }, setup: { players: { p1: { role: "attacker", disposition: "Take and Hold" }, p2: { role: "defender", disposition: "Purge the Foe" } } }, units: [inf(1, "p1", 10, 30, 10, { name: "Grunts", wounds: 1 }), inf(2, "p2", 30, 30, 5, { name: "Riflemen", wounds: 2 }), inf(3, "p1", 5, 50, 1, { name: "Truck", vehicle: true, diam: 4, transport: true, models: [{ x: 0, y: 0 }] }), inf(4, "p1", 0, 0, 5, { name: "Bosses", locationState: "reserves", wounds: 3 })] } },
   features: [
@@ -88,12 +88,12 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (p === "tabletop_events") {
     db.eventReads.push(q.toString());
-    // PostgREST filters as the server and app use them; rows without a keyframe column are old rows, read as keyframes.
+    // PostgREST filters as the server and app use them.
     const num = (f) => Number(f.split(".")[1]);
     const conds = [];
     for (const [k, v] of q) {
       if (k === "revision") conds.push(v.startsWith("in.") ? (r) => v.slice(4, -1).split(",").map(Number).includes(r.revision) : ((op, n) => (r) => ({ gt: r.revision > n, gte: r.revision >= n, lt: r.revision < n, lte: r.revision <= n, eq: r.revision === n })[op])(v.split(".")[0], num(v)));
-      if (k === "keyframe") conds.push((r) => (r.keyframe ?? true) === (v === "is.true"));
+      if (k === "keyframe") conds.push((r) => r.keyframe === (v === "is.true"));
       if (k === "and") for (const part of v.slice(1, -1).split(",")) { const [, op, n] = part.split("."); conds.push((r) => ({ gt: r.revision > +n, gte: r.revision >= +n, lt: r.revision < +n, lte: r.revision <= +n })[op]); }
     }
     let rows = db.events.filter((r) => conds.every((c) => c(r))).sort((a, b) => a.revision - b.revision);
@@ -565,7 +565,7 @@ test("get_events_since gives an attack's dice and steps, also when it did no dam
   const prior = structuredClone(db.game.state), next = structuredClone(db.game.state);
   next.log = [...(next.log || []), { kind: "attack", seq: 999, attacker: 2, target: 1, weapon: "Service rifle", attacks: 2, hitNeed: 3, hits: [1, 2], hitRe: [[0, 1]], hitCount: 0, damage: [], mortal: 0, slain: 0 }];
   db.game.revision = 6;
-  db.events = [{ revision: 5, action: "save", next_state: prior }, { revision: 6, action: "damage", created_at: "2026-11-30T00:00:00Z", prior_state: prior, next_state: next }];
+  db.events = changeRows(prior, next, "damage", "2026-11-30T00:00:00Z");
   try {
     const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
     const line = e.events[0].log.find((l) => l.includes("Service rifle"));
@@ -591,7 +591,7 @@ test("propose_move with route returns the route's issues, and the event feed rep
     const entry = next.log.find((e) => e.kind === "move");
     assert.deepEqual([entry.distance, entry.routed, entry.moveKind], [12.81, true, "move"], JSON.stringify(entry));
     db.game.revision = 6;
-    db.events = [{ revision: 5, action: "save", next_state: saved.state }, { revision: 6, action: "propose", created_at: "2026-12-01T00:00:00Z", prior_state: saved.state, next_state: next }];
+    db.events = changeRows(saved.state, next, "propose", "2026-12-01T00:00:00Z");
     const e = await call("get_events_since", { game_id: "g1", since_revision: 5, wait_seconds: 0 });
     assert.ok(e.events[0].log.some((l) => /Truck moves 12\.81″ \(route\)/.test(l)), JSON.stringify(e.events[0].log));
     next.units.find((u) => u.name === "Truck").moveKind = "advance";
@@ -692,6 +692,11 @@ test("get_map places catalogue pieces over the traced outlines, and falls back t
   }
 });
 
+// Revision 5 as a keyframe holding prior, then revision 6 as the change to next, as tabletop_commit stores them.
+const changeRows = (prior, next, action, at) => [
+  { revision: 5, action: "save", keyframe: true, next_state: prior, change: null, turn: prior.turn ?? null, log_seq: prior.logSeq ?? null, setup: prior.setup ?? null },
+  { revision: 6, action, created_at: at, keyframe: false, next_state: null, change: E.recordChange(prior, next), turn: next.turn ?? null, log_seq: next.logSeq ?? null, setup: next.setup ?? null }];
+
 // A game saved through tabletop_commit as the app saves it: each save sends its change, so only keyframes hold states.
 async function savedGame(steps, startWith) {
   const start = startWith ? structuredClone(startWith) : E.upgradeState(structuredClone(db.game.state));
@@ -760,11 +765,10 @@ test("get_events_since reports the same events for a game saved as changes as fo
     await savedGame(steps, start);
     assert.ok(db.events.slice(1).every((r) => !r.keyframe), "saved as changes");
     const asChanges = await call("get_events_since", { game_id: "g1", since_revision: 0, wait_seconds: 0 });
-    // The same saves as rows with whole states before and after.
+    // Each revision reads as a comparison of the states before and after it would.
     const states = [db.events[0].next_state];
     for (const r of db.events.slice(1)) states.push(E.applyChange(states.at(-1), r.change));
-    db.events = states.map((st, i) => ({ revision: i + 1, action: "save", created_at: db.events[i].created_at, prior_state: i ? states[i - 1] : start, next_state: st }));
-    const whole = await call("get_events_since", { game_id: "g1", since_revision: 0, wait_seconds: 0 });
+    const whole = { events: states.map((st, i) => ({ changes: E.describeChanges(i ? states[i - 1] : start, st), log: E.revisionEntries(i ? states[i - 1] : start, st).map((x) => E.entryText(x, st)) })) };
     assert.deepEqual(asChanges.events.map((e) => [e.log, e.changes]), whole.events.map((e) => [e.log, e.changes]));
     assert.deepEqual(whole.events.map((e) => e.changes.map((c) => c.type)), [["moved"], ["models"], ["wounds"], ["score", "secondaries"], ["effects", "location"], ["phase"], ["removed"]]);
     assert.match(asChanges.events[5].changes[0].text, /Round 2/);

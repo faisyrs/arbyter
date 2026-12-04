@@ -27,10 +27,7 @@ export function upgradeUnit(u) {
   u.casualties ??= [];
   u.effects ??= [];
   if (u.wounds === undefined) u.wounds = null; // characteristic W per model, null = unknown
-  for (const m of u.models) {
-    delete m.W; // an earlier copy of the maximum; it is looked up now
-    if (m.wounds == null && maxWounds(u, m)) m.wounds = maxWounds(u, m);
-  }
+  for (const m of u.models) if (m.wounds == null && maxWounds(u, m)) m.wounds = maxWounds(u, m);
   // Each model keeps a number (mid) for good, so players and the AI can name the exact models to remove.
   // Numbers are never reused, not even a removed model's.
   u.nextMid = Math.max(Number(u.nextMid) || 0, ...[...u.models, ...u.casualties].map((m) => Number(m.mid) || 0));
@@ -109,14 +106,12 @@ export function applyDatasheet(u, s) {
   if (!u.datasheet) { u.datasheet = s.slug; changed = true; }
   const p = s.profiles?.[0];
   if (p && u.wounds == null && Number(p.W)) { u.wounds = Number(p.W); (u.models || []).forEach((m) => { if (m.wounds == null) m.wounds = u.wounds; }); changed = true; }
-  // A Move of "-" (AIRCRAFT) has no allowance; older imports defaulted it to 6.
-  if (p && statNum(p.M) == null && String(p.M ?? "").trim() !== "" && Number(u.move) === 6) { u.move = null; changed = true; }
   if (p && u.oc == null && p.OC != null && p.OC !== "-" && !isNaN(Number(p.OC))) { u.oc = Number(p.OC); changed = true; }
   if (!u.keywords?.length && s.keywords?.length) { u.keywords = s.keywords; changed = true; }
-  // Older saves copied one W for the whole unit into every model. Once, models at that W become full under their
-  // own datasheet line (a boss among grunts), so the lookup and the current wounds agree; damage taken is kept.
+  // The W fill above gives every model the first profile's W. Once, models at that W become full under their own
+  // datasheet line (a boss among grunts), so the lookup and the current wounds agree; damage taken is kept.
   if (!u.woundsFromSheet && (s.profiles || []).some((p) => statNum(p.W))) {
-    for (const m of u.models || []) { const W = maxWounds(u, m, s); if (W && (m.wounds == null || Number(m.wounds) === Number(u.wounds))) m.wounds = W; delete m.W; }
+    for (const m of u.models || []) { const W = maxWounds(u, m, s); if (W && (m.wounds == null || Number(m.wounds) === Number(u.wounds))) m.wounds = W; }
     u.woundsFromSheet = true; changed = true;
   }
   if (applyFootprints(u, s)) changed = true;

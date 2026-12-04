@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 
 const inf = (id, side, x, y, n = 5, extra = {}) => ({
-  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
   models: Array.from({ length: n }, (_, i) => ({ x: i * 1.4, y: 0 })), ...extra,
 });
 const game = (units, extra = {}) => E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units, ...extra });
@@ -14,7 +14,7 @@ const lowAndFloor = [poly("p", "dense", sq(10, 10, 14, 14)), poly("p/floor-0", "
   poly("p/low-0", "piece_low", sq(10, 13, 14, 14), { parent_feature_id: "p" }), poly("l", "light", sq(20, 20, 22, 22))];
 
 test("a leg through an enemy base is flagged; touching or passing beside it is not", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 25.4 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me, foe]), ctx = E.terrainContext([]);
   assert.deepEqual(E.legIssues(s, me, 0, [5, 10, 0], [15, 10, 0], ctx).map((i) => i.check), ["pass_models"]);
   assert.deepEqual(E.legIssues(s, me, 0, [5, 9, 0], [15, 9, 0], ctx), [], "bases exactly touching (1″ apart, 1″ bases)");
@@ -36,25 +36,25 @@ test("a vehicle turning on the spot is caught by a wall its corner swings throug
   // but inside the circle; one further out is clear.
   const near = E.terrainContext([], [{ kind: "solid", polygon: sq(7.6, 12.1, 7.95, 12.45) }]);
   const far = E.terrainContext([], [{ kind: "solid", polygon: sq(7.2, 12.6, 7.4, 12.8) }]);
-  const tank = inf(1, "p1", 10, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, models: [{ x: 0, y: 0 }] });
+  const tank = inf(1, "p1", 10, 10, 1, { vehicle: true, footprint: { kind: "hull", w: 50.8, l: 152.4 }, models: [{ x: 0, y: 0 }] });
   assert.ok(E.legIssues(game([tank]), tank, 0, [10, 10, 0], [10, 10, 90], near).some((i) => i.check === "cross_solid"));
   assert.deepEqual(E.legIssues(game([tank]), tank, 0, [10, 10, 0], [10, 10, 90], far), []);
 });
 test("a base sliding along a wall face is not crossing it", () => {
   const ctx = E.terrainContext([], [{ kind: "solid", polygon: sq(10, 0, 11, 20) }]);
-  const tank = inf(1, "p1", 9, 2, 1, { vehicle: true, baseSize: 50.8, models: [{ x: 0, y: 0 }] }); // radius 1: its edge on x = 10
+  const tank = inf(1, "p1", 9, 2, 1, { vehicle: true, footprint: { kind: "base", w: 50.8, l: 50.8 }, models: [{ x: 0, y: 0 }] }); // radius 1: its edge on x = 10
   assert.deepEqual(E.legIssues(game([tank]), tank, 0, [9, 2, 0], [9, 18, 0], ctx), []);
 });
 test("slain enemy models and units off the table are not in the way", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 });
-  const dead = inf(2, "p2", 10, 10, 1, { baseSize: 25.4, models: [{ x: 0, y: 0, slain: true }] }), away = inf(3, "p2", 10, 10, 1, { locationState: "reserves" });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
+  const dead = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, models: [{ x: 0, y: 0, slain: true }] }), away = inf(3, "p2", 10, 10, 1, { locationState: "reserves" });
   const s = game([me, dead, away]);
   assert.deepEqual(E.legIssues(s, me, 0, [5, 10, 0], [15, 10, 0], E.terrainContext([])), []);
   assert.equal(E.legLegal(s, me, 0, [5, 10, 0], [15, 10, 0], E.terrainContext([])), true);
 });
 test("the inset is 0.05 on every side: a hull's nose into a wall by 0.1 is flagged, touching is not", () => {
   const ctx = E.terrainContext([], [{ kind: "solid", polygon: sq(5, 20, 9, 21) }]);
-  const tank = inf(1, "p1", 7, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, models: [{ x: 0, y: 0 }] }); // 2 wide, 6 long
+  const tank = inf(1, "p1", 7, 10, 1, { vehicle: true, footprint: { kind: "hull", w: 50.8, l: 152.4 }, models: [{ x: 0, y: 0 }] }); // 2 wide, 6 long
   const s = game([tank]);
   assert.deepEqual(E.legIssues(s, tank, 0, [7, 10, 0], [7, 17, 0], ctx), [], "nose exactly on the wall");
   assert.ok(E.legIssues(s, tank, 0, [7, 10, 0], [7, 17.1, 0], ctx).some((i) => i.check === "cross_solid"), "nose 0.1 into it");
@@ -62,7 +62,7 @@ test("the inset is 0.05 on every side: a hull's nose into a wall by 0.1 is flagg
 });
 test("a vehicle turning while crossing a dense wall is flagged; turning beside it is not", () => {
   const ctx = E.terrainContext(lowAndFloor);
-  const tank = inf(1, "p1", 5, 12.5, 1, { vehicle: true, keywords: ["VEHICLE"], widthMm: 25.4, lengthMm: 50.8, models: [{ x: 0, y: 0 }] });
+  const tank = inf(1, "p1", 5, 12.5, 1, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "hull", w: 25.4, l: 50.8 }, models: [{ x: 0, y: 0 }] });
   const s = game([tank]);
   assert.ok(E.legIssues(s, tank, 0, [5, 12.5, 0], [19, 12.5, 90], ctx).some((i) => i.check === "cross_dense"));
   assert.ok(E.legIssues(s, tank, 0, [5, 12.5, 90], [19, 12.5, 0], ctx).some((i) => i.check === "cross_dense"));
@@ -78,7 +78,7 @@ test("a drag with nothing in the way tidies to one straight leg", () => {
   assert.equal(me.moveCost, 6);
 });
 test("a route around an enemy keeps the corner it needs and costs what was drawn", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
   const s = game([me, foe]); E.resetOrigin(me); me.x = 15;
   E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]);
   E.tidyRoutes(s, me, E.terrainContext([]));
@@ -87,7 +87,7 @@ test("a route around an enemy keeps the corner it needs and costs what was drawn
   assert.equal(E.moveCost(s, me, E.terrainContext([])).models[0].used, "route");
 });
 test("dragging again extends the route, and drawing back removes corners", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
   const s = game([me, foe]), ctx = E.terrainContext([]); E.resetOrigin(me);
   me.x = 10; me.y = 13; E.extendRoutes(me, [[[10, 13, 0]]]); E.tidyRoutes(s, me, ctx);
   const saved = JSON.parse(JSON.stringify(me)); // a save and reload in between
@@ -108,7 +108,7 @@ test("model mode: models that did not move keep their routes", () => {
   assert.equal(me.moveCost, 3);
 });
 const visitGame = () => {
-  const s = game([inf(1, "p1", 10, 10, 1, { baseSize: 25.4 }), inf(2, "p2", 30, 40, 1)]);
+  const s = game([inf(1, "p1", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), inf(2, "p2", 30, 40, 1)]);
   s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(s.units[0]); E.resetOrigin(s.units[1]);
   return s;
@@ -138,16 +138,16 @@ test("resetOrigin clears routes, cost, kind and ticks", () => {
   for (const k of ["routes", "moveCost", "moveKind", "moveTicks"]) assert.equal(me[k], undefined, k);
 });
 test("recordMoves logs the route's cost as the distance", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
   const s = game([me, foe]); s.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(me); me.x = 15; E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
   E.recordMoves(s);
   assert.equal(s.log.findLast((e) => e.kind === "move").distance, E.round2(2 * Math.hypot(5, 3)));
 });
 test("tidying 20 models of 200 raw points each takes under 250 ms", () => {
-  const me = inf(1, "p1", 5, 10, 20, { baseSize: 25.4 });
+  const me = inf(1, "p1", 5, 10, 20, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   me.models = Array.from({ length: 20 }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 }));
-  const foes = [inf(2, "p2", 20, 12, 1, { baseSize: 50.8 }), inf(3, "p2", 28, 8, 1, { baseSize: 50.8 }), inf(4, "p2", 36, 14, 1, { baseSize: 50.8 })];
+  const foes = [inf(2, "p2", 20, 12, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } }), inf(3, "p2", 28, 8, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } }), inf(4, "p2", 36, 14, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } })];
   const s = game([me, ...foes]), ctx = E.terrainContext([]); E.resetOrigin(me);
   me.x += 40;
   const paths = me.models.map((_, k) => Array.from({ length: 200 }, (_, i) => [5 + (k % 5) * 1.4 + (i + 1) * 0.2, 10 + Math.floor(k / 5) * 1.4 + 6 * Math.sin(i / 12), 0]));
@@ -157,7 +157,7 @@ test("tidying 20 models of 200 raw points each takes under 250 ms", () => {
   assert.ok(me.routes.every((r) => r.length >= 2 && r.length < 200));
 });
 const foeGame = () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
   const s = game([me, foe]); s.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(me); return { s, me };
 };
@@ -217,7 +217,7 @@ test("a nudge in a visit costs the nudge, not the move already made", () => {
 });
 
 test("move type follows the game state, and an override wins", () => {
-  const u = inf(1, "p1", 20, 20, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 20, 30, 1, { baseSize: 25.4 });
+  const u = inf(1, "p1", 20, 20, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 20, 30, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([u, foe]);
   s.turn.phase = "movement";
   E.resetOrigin(u);
@@ -236,7 +236,7 @@ test("move type follows the game state, and an override wins", () => {
   assert.ok(E.MOVE_KINDS.includes("surge"));
 });
 test("the full check lists each problem once, with its leg and model", () => {
-  const u = inf(1, "p1", 10, 10, 1, { baseSize: 25.4, move: 30 }), a = inf(2, "p2", 14.5, 11, 1, { baseSize: 25.4 }), b = inf(3, "p2", 19, 13, 1, { baseSize: 25.4 });
+  const u = inf(1, "p1", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 30 }), a = inf(2, "p2", 14.5, 11, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), b = inf(3, "p2", 19, 13, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([u, a, b]), ctx = E.terrainContext([]);
   s.turn.phase = "movement";
   E.resetOrigin(u);
@@ -281,7 +281,7 @@ test("a rule that forbids moving through models or terrain gives no lift", () =>
   assert.deepEqual(E.tagRule({ name: "P", summary: "This unit can move through enemy models." }).lifts, ["pass_models"]);
 });
 test("a unit ending within 2 inches of an enemy is flagged for move, advance and fall back, not charge, and a rule can lift it", () => {
-  const u = inf(1, "p1", 10, 10, 1, { baseSize: 25.4, move: 30 }), foe = inf(2, "p2", 10, 11, 1, { baseSize: 25.4 });
+  const u = inf(1, "p1", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 30 }), foe = inf(2, "p2", 10, 11, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([u, foe]), ctx = E.terrainContext([]);
   E.resetOrigin(u);
   const has = (kind, rules) => { u.moveKind = kind; return E.moveCheck(s, u, ctx, { rules }).issues.some((i) => i.check === "end_engaged"); };
@@ -292,7 +292,7 @@ test("a unit ending within 2 inches of an enemy is flagged for move, advance and
 });
 
 test("a straight drag through an enemy tidies to one leg with one pass-through problem", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4, move: 20 }), foe = inf(2, "p2", 12, 10, 1, { baseSize: 25.4 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 20 }), foe = inf(2, "p2", 12, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me, foe]), ctx = E.terrainContext([]);
   const raw = Array.from({ length: 21 }, (_, i) => [5 + i * 0.7, 10, 0]); // 5 -> 19 through the enemy at 12
   const tidy = E.tidyPath(s, me, 0, raw, ctx);
@@ -305,7 +305,7 @@ test("a straight drag through an enemy tidies to one leg with one pass-through p
 });
 test("a corner that keeps a route off a second enemy stays when the first is passed through anyway", () => {
   // Through U2 at (12,10) is drawn; the path then bends round U3 at (19,10) instead of through it.
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4, move: 30 }), a = inf(2, "p2", 12, 10, 1, { baseSize: 25.4 }), b = inf(3, "p2", 19, 10, 1, { baseSize: 25.4 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 30 }), a = inf(2, "p2", 12, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), b = inf(3, "p2", 19, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me, a, b]), ctx = E.terrainContext([]);
   const raw = [...Array.from({ length: 16 }, (_, i) => [5 + i * 0.7, 10, 0]), [16, 13, 0], [19, 14, 0], [22, 13, 0], [24, 10, 0]];
   const tidy = E.tidyPath(s, me, 0, raw, ctx);
@@ -321,7 +321,7 @@ for (const kind of ["dense", "solid"]) {
   test(`a corner that keeps a route off a second ${kind} wall stays when the path crosses a first one anyway`, () => {
     const A = sq(8, 8, 9, 16), B = sq(16, 4, 18, 20);
     const ctx = kind === "dense" ? E.terrainContext([poly("A", "dense", A), poly("B", "dense", B)]) : E.terrainContext([], [{ kind: "solid", polygon: A }, { kind: "solid", polygon: B }]);
-    const me = inf(1, "p1", 5, 12, 1, { baseSize: 25.4, move: 40, vehicle: true, keywords: ["VEHICLE"] }); // a vehicle may cross neither kind
+    const me = inf(1, "p1", 5, 12, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 40, vehicle: true, keywords: ["VEHICLE"] }); // a vehicle may cross neither kind
     const s = game([me]), check = "cross_" + kind;
     const walls = (a, b) => E.legIssues(s, me, 0, a, b, ctx).filter((i) => i.check === check).map((i) => i.against);
     assert.equal(new Set(walls([5, 12, 0], [24, 12, 0])).size, 2, "each wall crossed is its own problem");
@@ -334,7 +334,7 @@ for (const kind of ["dense", "solid"]) {
 }
 
 const routedUnit = () => {
-  const me = inf(1, "p1", 5, 10, 3, { baseSize: 25.4 }), foe = inf(2, "p2", 12, 10, 1, { baseSize: 25.4 });
+  const me = inf(1, "p1", 5, 10, 3, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 12, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me, foe]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(me); E.resetOrigin(foe);
   me.x = 20; E.extendRoutes(me, me.models.map(() => [[12, 13, 0], [20, 10, 0]]));
@@ -356,12 +356,11 @@ test("a unit that loses a model keeps the route its survivors took", () => {
   assert.deepEqual(entry.paths.map((p) => p.mid), [1, 2, 3], "the lost model keeps its path");
   assert.deepEqual(entry.paths.filter((p) => p.mid !== 2).map((p) => p.pts), [before[0], before[2]].map((r) => r.map((p) => p.map(E.round2))));
   assert.equal(entry.routed, true);
-  assert.equal("fromModels" in entry || "routes" in entry, false, "the old fields are gone");
 });
 const movePaths = (s) => s.log.findLast((e) => e.kind === "move").paths;
 const centre = (u, m) => { const c = E.modelCenter(u, m); return [E.round2(c.x), E.round2(c.y)]; };
 test("a move entry carries every model's path by model id, straight or routed", () => {
-  const me = inf(1, "p1", 10, 10, 3, { baseSize: 25.4 });
+  const me = inf(1, "p1", 10, 10, 3, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(me); const start = me.models.map((m) => centre(me, m));
   me.x = 14; E.recordMoves(s);
@@ -376,7 +375,7 @@ test("a move entry carries every model's path by model id, straight or routed", 
   assert.deepEqual(routed.paths, rm.routes.map((pts, i) => ({ mid: rm.models[i].mid, pts: pts.map((p) => p.map(E.round2)) })));
 });
 test("a straight move's path turns with the unit; a model turned alone faces its own way", () => {
-  const me = inf(1, "p1", 10, 10, 2, { baseSize: 25.4 });
+  const me = inf(1, "p1", 10, 10, 2, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
   E.resetOrigin(me); me.x = 13; me.angle = 90; me.models[1].angle = 45; E.recordMoves(s);
   const paths = movePaths(s);
@@ -384,7 +383,7 @@ test("a straight move's path turns with the unit; a model turned alone faces its
 });
 test("a model slain after moving keeps its path; a revive then two kills keeps paths on the right models", () => {
   for (const routed of [false, true]) {
-    const me = inf(1, "p1", 10, 10, 5, { baseSize: 25.4 }), foe = inf(2, "p2", 18, 10, 1, { baseSize: 50.8 });
+    const me = inf(1, "p1", 10, 10, 5, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 18, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
     const s = game([me, foe]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
     E.resetOrigin(me); E.resetOrigin(foe); me.x = 25;
     if (routed) { E.extendRoutes(me, me.models.map(() => [[18, 14, 0]])); E.tidyRoutes(s, me, E.terrainContext([])); }
@@ -463,7 +462,7 @@ test("a reactive move has a type the readout knows", () => {
   assert.ok(E.MOVE_KINDS.every((k) => E.MOVE_MODES.includes(k)));
 });
 test("a reactive move is flagged for ending within 2 inches of an enemy", () => {
-  const me = inf(1, "p1", 10, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 11.5, 10, 1, { baseSize: 25.4 });
+  const me = inf(1, "p1", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 11.5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const s = game([me, foe]); s.turn = { ...s.turn, phase: "movement" }; me.moveMode = "reactive";
   assert.ok(E.moveCheck(s, me, E.terrainContext([])).issues.some((i) => i.check === "end_engaged"));
 });
@@ -483,14 +482,14 @@ test("losing two models at once keeps the other's route", () => {
 });
 
 test("a route's shadow is the ground the full base covers along each leg, turns included", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }); // a 1″ base
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }); // a 1″ base
   const shapes = E.routeShadow(me, 0, [[5, 10, 0], [15, 10, 0], [15, 20, 0]]);
   const inside = (p) => shapes.some((poly) => E.insidePoly(p, poly));
   assert.ok(inside([10, 10.45]) && inside([15.45, 15]), "the base's full width along both legs");
   assert.ok(!inside([10, 10.6]) && !inside([10, 12]), "nothing wider than the base");
   assert.ok(!inside([12, 15]), "the corner is not cut");
   // A 2x6 hull turning 90° on the spot sweeps past its start and end footprints.
-  const tank = inf(2, "p1", 10, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, models: [{ x: 0, y: 0 }] });
+  const tank = inf(2, "p1", 10, 10, 1, { vehicle: true, footprint: { kind: "hull", w: 50.8, l: 152.4 }, models: [{ x: 0, y: 0 }] });
   const turn = E.routeShadow(tank, 0, [[10, 10, 0], [10, 10, 90]]);
   const on = (r) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [10 + sx * r * Math.SQRT1_2, 10 + sy * r * Math.SQRT1_2]);
   const covered = (p) => turn.some((poly) => E.insidePoly(p, poly));
@@ -530,18 +529,14 @@ test("a conditional terrain lift is one reminder listing both checks", () => {
   assert.ok(reminders[0].when);
   assert.deepEqual([...E.moveLifts([r], "move", ["Rule E"]).lifted].sort(), ["cross_dense", "cross_solid"]);
 });
-test("an origin without an angle gives the same start heading in routesOf, startedEngaged and moveCost", () => {
-  const tank = inf(1, "p1", 10, 10, 1, { vehicle: true, widthMm: 50.8, lengthMm: 152.4, angle: 90, models: [{ x: 0, y: 0 }], origin: { x: 10, y: 10, models: [{ x: 10, y: 10 }] } });
+test("the move's start heading is the origin's in routesOf, startedEngaged and moveCost", () => {
+  const tank = inf(1, "p1", 10, 10, 1, { vehicle: true, footprint: { kind: "hull", w: 50.8, l: 152.4 }, angle: 0, models: [{ x: 0, y: 0 }], origin: { x: 10, y: 10, angle: 90, models: [{ x: 10, y: 10, angle: 0 }] } });
   assert.equal(E.originAngle(tank), 90);
   assert.equal(E.routesOf(tank)[0][0][2], 90);
-  const foe = (x, y) => inf(2, "p2", x, y, 1, { baseSize: 25.4 });
+  const foe = (x, y) => inf(2, "p2", x, y, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   // heading 90 turns the hull's long side along the other axis, so a foe 4.5 inches off on one axis is engaged and on the other is not
   const engagedAt = (x, y) => { const s = game([tank, foe(x, y)]); s.turn.phase = "movement"; return E.moveType(s, tank) === "fall_back"; };
-  const a = engagedAt(10, 14.5), b = engagedAt(14.5, 10);
-  assert.notEqual(a, b);
-  const withAngle = { ...tank, origin: { ...tank.origin, angle: 90 } };
-  const same = (x, y) => { const s = game([withAngle, foe(x, y)]); s.turn.phase = "movement"; return E.moveType(s, withAngle) === "fall_back"; };
-  assert.equal(same(10, 14.5), a); assert.equal(same(14.5, 10), b);
+  assert.deepEqual([engagedAt(14.5, 10), engagedAt(10, 14.5)], [true, false]);
   const ctx = E.terrainContext([]), s = game([tank]);
   assert.equal(E.moveCost(s, tank, ctx).models[0].used, "straight");
 });
@@ -549,7 +544,7 @@ test("an origin without an angle gives the same start heading in routesOf, start
 /* ---------- where a leg runs into something, and the move's problems as lines ---------- */
 const near1 = (a, b, tol = 0.25) => Math.abs(a - b) <= tol;
 test("a leg's problem says where the model first touches what it runs into", () => {
-  const tank = inf(1, "p1", 25, 10, 1, { vehicle: true, keywords: ["VEHICLE"], baseSize: 50.8, models: [{ x: 0, y: 0 }] }); // radius 1
+  const tank = inf(1, "p1", 25, 10, 1, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "base", w: 50.8, l: 50.8 }, models: [{ x: 0, y: 0 }] }); // radius 1
   const s = game([tank]);
   const wall = E.terrainContext([poly("w", "dense", sq(30, 0, 32, 20))]);
   const [d] = E.legIssues(s, tank, 0, [25, 10, 0], [35, 10, 0], wall);
@@ -558,7 +553,7 @@ test("a leg's problem says where the model first touches what it runs into", () 
   const solid = E.terrainContext([], [{ kind: "solid", polygon: sq(30, 0, 32, 20) }]);
   const [o] = E.legIssues(s, tank, 0, [25, 10, 0], [35, 10, 0], solid);
   assert.ok(o.check === "cross_solid" && near1(o.at[0], 30, 0.1) && near1(o.at[1], 10, 0.1), JSON.stringify(o.at));
-  const foe = inf(2, "p2", 31, 10, 1, { baseSize: 25.4 }); // radius 0.5: its near side at x = 30.5
+  const foe = inf(2, "p2", 31, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }); // radius 0.5: its near side at x = 30.5
   const [p] = E.legIssues(game([tank, foe]), tank, 0, [25, 10, 0], [35, 10, 0], E.terrainContext([]));
   assert.ok(p.check === "pass_models" && near1(p.at[0], 30.5, 0.1) && near1(p.at[1], 10, 0.1), JSON.stringify(p.at));
   const [e] = E.legIssues(s, tank, 0, [3, 10, 0], [-2, 10, 0], E.terrainContext([]));
@@ -566,14 +561,14 @@ test("a leg's problem says where the model first touches what it runs into", () 
   assert.deepEqual(E.legIssues(s, tank, 0, [3, 10, 0], [1, 10, 0], E.terrainContext([])), [], "the base's edge on the board edge is not off it");
 });
 test("a leg into two walls has two problems, each at its own wall", () => {
-  const tank = inf(1, "p1", 25, 10, 1, { vehicle: true, keywords: ["VEHICLE"], baseSize: 50.8, models: [{ x: 0, y: 0 }] });
+  const tank = inf(1, "p1", 25, 10, 1, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "base", w: 50.8, l: 50.8 }, models: [{ x: 0, y: 0 }] });
   const ctx = E.terrainContext([poly("a", "dense", sq(30, 0, 31, 20)), poly("b", "dense", sq(36, 0, 37, 20))]);
   const is = E.legIssues(game([tank]), tank, 0, [25, 10, 0], [40, 10, 0], ctx);
   assert.equal(is.length, 2);
   assert.deepEqual(is.map((i) => Math.round(i.at[0])), [30, 36], JSON.stringify(is));
 });
 test("a piece with id 2 and the third piece without an id are different walls", () => {
-  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], baseSize: 25.4, models: [{ x: 0, y: 0 }] });
+  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "base", w: 25.4, l: 25.4 }, models: [{ x: 0, y: 0 }] });
   const anon = { ...poly(null, "dense", sq(30, 0, 31, 20)) }; delete anon.feature_id;
   const ctx = E.terrainContext([poly("a", "dense", sq(10, 0, 11, 20)), poly(2, "dense", sq(20, 0, 21, 20)), anon]);
   const against = E.legIssues(game([tank]), tank, 0, [5, 10, 0], [40, 10, 0], ctx).map((i) => i.against);
@@ -581,7 +576,7 @@ test("a piece with id 2 and the third piece without an id are different walls", 
   assert.equal(new Set(against).size, 3, JSON.stringify(against));
 });
 test("the move's problems name each model and leg", () => {
-  const u = inf(1, "p1", 10, 10, 1, { baseSize: 25.4, move: 30, name: "Mine" }), a = inf(2, "p2", 14.5, 11, 1, { baseSize: 25.4, name: "Squad A" });
+  const u = inf(1, "p1", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 30, name: "Mine" }), a = inf(2, "p2", 14.5, 11, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, name: "Squad A" });
   const s = game([u, a]); s.turn.phase = "movement";
   E.resetOrigin(u); u.x = 19; u.y = 12;
   u.routes = [[[10, 10, 0], [12, 10, 0], [19, 12, 0]]];
@@ -600,8 +595,8 @@ test("the move's problems name each model and leg", () => {
   assert.deepEqual(E.issueLines({ issues: [{ check: "end_engaged", model: 1, against: "Squad A", text: "ends within 1″ of Squad A (model 2)" }] }), ["ends within 1″ of Squad A (model 2)"]);
 });
 test("without `where`, a leg has the same problems, with no contact points", () => {
-  const tank = inf(1, "p1", 5, 10, 3, { vehicle: true, keywords: ["VEHICLE"], baseSize: 25.4 });
-  const foe = inf(2, "p2", 25, 10, 3, { baseSize: 25.4 });
+  const tank = inf(1, "p1", 5, 10, 3, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "base", w: 25.4, l: 25.4 } });
+  const foe = inf(2, "p2", 25, 10, 3, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const ctx = E.terrainContext([poly("a", "dense", sq(10, 0, 11, 20)), poly("b", "dense", sq(15, 0, 16, 20))], [{ kind: "solid", polygon: sq(20, 0, 21, 20) }]);
   const s = game([tank, foe]), leg = [[5, 10, 0], [38, 10, 0]];
   const full = E.legIssues(s, tank, 0, ...leg, ctx), bare = E.legIssues(s, tank, 0, ...leg, ctx, new Set(), { where: false });
@@ -626,13 +621,13 @@ test("keyword-less and infantry units cross solid terrain; a vehicle does not", 
   assert.deepEqual(E.legIssues(s, tank, 0, [25, 5, 0], [36, 5, 0], ctx).map((i) => i.check), ["cross_solid"]);
 });
 test("a leg through two enemy units has a pass_models problem against each", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 });
-  const a = inf(2, "p2", 10, 10, 1, { baseSize: 25.4 }), b = inf(3, "p2", 15, 10, 1, { baseSize: 25.4 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
+  const a = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), b = inf(3, "p2", 15, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
   const issues = E.legIssues(game([me, a, b]), me, 0, [5, 10, 0], [20, 10, 0], E.terrainContext([]));
   assert.deepEqual(issues.map((i) => [i.check, i.against]), [["pass_models", "U2"], ["pass_models", "U3"]]);
 });
 test("tidyPath drops a jitter point within 0.25 of the corner a route needs; extendRoutes keeps an end point exactly 0.25 away", () => {
-  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
   const s = game([me, foe]), ctx = E.terrainContext([]);
   assert.deepEqual(xy(E.tidyPath(s, me, 0, [[5, 10, 0], [10, 13, 0], [10.1, 13.05, 0], [15, 10, 0]], ctx)), [[5, 10], [10, 13], [15, 10]]);
   const near = inf(3, "p1", 5, 10, 1); E.resetOrigin(near); near.x = 8.1;
@@ -645,7 +640,7 @@ test("tidyPath drops a jitter point within 0.25 of the corner a route needs; ext
 test("a turn in place is its own route point in tidyPath and extendRoutes, however short the move", () => {
   // One wall the hull clears turning on the spot at (5, 14) but strikes if the turn is spread over a leg, and one across the diagonal.
   const wall = E.terrainContext([], [{ kind: "solid", polygon: sq(5.8, 13, 5.9, 13.1) }, { kind: "solid", polygon: sq(8, 11.5, 9, 12.5) }]);
-  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], widthMm: 25.4, lengthMm: 50.8, models: [{ x: 0, y: 0 }] }), s = game([tank]);
+  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "hull", w: 25.4, l: 50.8 }, models: [{ x: 0, y: 0 }] }), s = game([tank]);
   assert.deepEqual(E.tidyPath(s, tank, 0, [[5, 10, 0], [5, 14, 0], [5, 14, 90], [12, 14, 90]], wall), [[5, 10, 0], [5, 14, 0], [5, 14, 90], [12, 14, 90]]);
   assert.deepEqual(E.tidyPath(s, tank, 0, [[5, 10, 0], [5, 14, 0], [5, 14.1, 90.2], [12, 14, 90]], E.terrainContext([])), [[5, 10, 0], [12, 14, 90]], "a 0.2 degree change is no turn");
   E.resetOrigin(tank); tank.y = 14; tank.angle = 90;
@@ -654,7 +649,7 @@ test("a turn in place is its own route point in tidyPath and extendRoutes, howev
 });
 test("a vehicle that drags, turns 90 degrees and drags again keeps each heading and the turn a wall needs", () => {
   const wall = E.terrainContext([], [{ kind: "solid", polygon: sq(5.8, 13, 5.9, 13.1) }, { kind: "solid", polygon: sq(8, 11.5, 9, 12.5) }]);
-  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], widthMm: 25.4, lengthMm: 50.8, models: [{ x: 0, y: 0 }] });
+  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "hull", w: 25.4, l: 50.8 }, models: [{ x: 0, y: 0 }] });
   const s = game([tank]);
   E.resetOrigin(tank);
   tank.x = 5; tank.y = 14; E.extendRoutes(tank, [[[5, 12, 0], [5, 14, 0]]]);

@@ -11,19 +11,17 @@ export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
    keywords; a model with none is "size unknown" and is drawn as a 1" hexagon until someone sets it.
    fp = { kind: "base" | "hull", w, l } in mm (w across, l front to back), with an optional hull polygon [[x, y] mm]. */
 const fpOk = (fp) => fp && (fp.kind === "base" || fp.kind === "hull") && Number(fp.w) > 0 && Number(fp.l) > 0;
-/** A footprint the unit records itself, from fields set before footprints existed: baseSize, or widthMm x lengthMm with a shape. */
-function legacyFootprint(u, m = {}) {
+/** A footprint from the unit's own size fields, as the starting table's units carry them: widthMm x lengthMm, a hull
+    unless a shape says otherwise. */
+function sizeFieldFootprint(u, m = {}) {
   const w = Number(m.widthMm || u.widthMm), l = Number(m.lengthMm || u.lengthMm), shape = m.shape || u.shape;
-  // widthMm x lengthMm with no shape was how a hull's size was recorded.
-  if (w > 0 && l > 0) return { kind: !shape || shape === "rectangle" ? "hull" : "base", w, l };
-  if (Number(u.baseSize) > 0) return { kind: "base", w: Number(u.baseSize), l: Number(u.baseSize) };
-  return null;
+  return w > 0 && l > 0 ? { kind: !shape || shape === "rectangle" ? "hull" : "base", w, l } : null;
 }
 /** The footprint a model stands on, or null when its size is unknown. */
 export function modelFootprint(u, m = {}) {
   for (const fp of [m.footprint, u.footprint]) if (fpOk(fp)) return fp;
   if (u.footprint?.unknown) return null; // the datasheet says hull, with no size on record
-  return legacyFootprint(u, m);
+  return sizeFieldFootprint(u, m);
 }
 export const sizeUnknown = (u) => (u.models || []).some((m) => !modelFootprint(u, m));
 /** A unit's nominal size in inches (its first model's longest side; 1" when unknown). */

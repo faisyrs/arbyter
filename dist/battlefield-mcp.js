@@ -75,16 +75,14 @@ var EFFECTS = Object.freeze({
 var EPS = 5e-3;
 var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 var fpOk = (fp) => fp && (fp.kind === "base" || fp.kind === "hull") && Number(fp.w) > 0 && Number(fp.l) > 0;
-function legacyFootprint(u, m = {}) {
+function sizeFieldFootprint(u, m = {}) {
   const w = Number(m.widthMm || u.widthMm), l = Number(m.lengthMm || u.lengthMm), shape = m.shape || u.shape;
-  if (w > 0 && l > 0) return { kind: !shape || shape === "rectangle" ? "hull" : "base", w, l };
-  if (Number(u.baseSize) > 0) return { kind: "base", w: Number(u.baseSize), l: Number(u.baseSize) };
-  return null;
+  return w > 0 && l > 0 ? { kind: !shape || shape === "rectangle" ? "hull" : "base", w, l } : null;
 }
 function modelFootprint(u, m = {}) {
   for (const fp of [m.footprint, u.footprint]) if (fpOk(fp)) return fp;
   if (u.footprint?.unknown) return null;
-  return legacyFootprint(u, m);
+  return sizeFieldFootprint(u, m);
 }
 function modelDims(u, m = {}) {
   const fp = modelFootprint(u, m);
@@ -608,10 +606,7 @@ function upgradeUnit(u) {
   u.casualties ??= [];
   u.effects ??= [];
   if (u.wounds === void 0) u.wounds = null;
-  for (const m of u.models) {
-    delete m.W;
-    if (m.wounds == null && maxWounds(u, m)) m.wounds = maxWounds(u, m);
-  }
+  for (const m of u.models) if (m.wounds == null && maxWounds(u, m)) m.wounds = maxWounds(u, m);
   u.nextMid = Math.max(Number(u.nextMid) || 0, ...[...u.models, ...u.casualties].map((m) => Number(m.mid) || 0));
   for (const m of u.models) if (!(Number(m.mid) > 0)) m.mid = ++u.nextMid;
   return u;
@@ -679,10 +674,6 @@ function applyDatasheet(u, s) {
     });
     changed = true;
   }
-  if (p && statNum(p.M) == null && String(p.M ?? "").trim() !== "" && Number(u.move) === 6) {
-    u.move = null;
-    changed = true;
-  }
   if (p && u.oc == null && p.OC != null && p.OC !== "-" && !isNaN(Number(p.OC))) {
     u.oc = Number(p.OC);
     changed = true;
@@ -695,7 +686,6 @@ function applyDatasheet(u, s) {
     for (const m of u.models || []) {
       const W = maxWounds(u, m, s);
       if (W && (m.wounds == null || Number(m.wounds) === Number(u.wounds))) m.wounds = W;
-      delete m.W;
     }
     u.woundsFromSheet = true;
     changed = true;
@@ -886,7 +876,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
   const at2 = opts.at ?? (/* @__PURE__ */ new Date()).toISOString();
   for (const [i, c0] of actions.entries()) {
     const op = typeOf(c0), c = { ...c0, op };
-    const { op: _legacy, by: actionBy, ...rest } = c0 || {};
+    const { op: _op, by: actionBy, ...rest } = c0 || {};
     state2.journal.push({ action: { type: op, ...rest, type: op }, by: actionBy ?? opts.by ?? "player", at: at2 });
     const where = "#" + (i + 1) + " " + op + (c.unit != null ? " " + c.unit : "");
     const fail = (t) => {
@@ -1425,7 +1415,6 @@ function upgradeState(state2) {
     if (d && !s.setup?.players?.[side]?.disposition) setPlayerSetup(s, side, { disposition: d });
   }
   s.turn ??= defaultTurn(s.setup);
-  if (!PHASES.includes(s.turn.phase)) s.turn.phase = "command";
   s.score ??= {};
   for (const side of SIDES) {
     s.score[side] ??= {};
@@ -1436,11 +1425,7 @@ function upgradeState(state2) {
     sc.secondaries ??= [];
     sc.history ??= [];
     sc.cpByRound ??= {};
-    if (!sc.sheet) {
-      sc.sheet = {};
-      if (sc.primary) sc.sheet["1"] = { ...sc.sheet["1"] || {}, "P|Adjustment|0": { n: Number(sc.primary), vp: 1, kind: "primary", mission: "Adjustment" } };
-      if (sc.secondary) sc.sheet["1"] = { ...sc.sheet["1"] || {}, "S|Adjustment|0": { n: Number(sc.secondary), vp: 1, kind: "secondary", mission: "Adjustment" } };
-    }
+    sc.sheet ??= {};
   }
   s.log ??= [];
   s.obstacles ??= [];
@@ -1454,11 +1439,9 @@ function resetOrigin(u, mode) {
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => ({ ...modelCenter(u, m), angle: m.angle ?? 0 })) };
   u.spent = 0;
   u.trail = [];
-  delete u.lastMove;
   for (const k of ROUTE_KEYS) delete u[k];
   (u.models || []).forEach((m) => {
     m.spent = 0;
-    delete m.lastMove;
   });
 }
 function measureOrigin(u) {
@@ -1485,7 +1468,7 @@ function logEntry(state2, entry) {
 var log = logEntry;
 function stratagemsUsedOn(state2, ids, catalog2 = []) {
   const t = state2?.turn || {}, want = new Set((ids || []).map(String));
-  return (state2?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && (e.turnSide ?? e.side) === t.active).map((e) => {
+  return (state2?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && e.turnSide === t.active).map((e) => {
     const c = (catalog2 || []).find((x) => x.name === e.name);
     return { name: e.name, summary: c?.summary || c?.text || "" };
   });
@@ -2975,7 +2958,7 @@ var MIN_TURN = 0.5;
 var turnedFrom = (p, q) => Math.abs((((p[2] ?? 0) - (q[2] ?? 0)) % 360 + 540) % 360 - 180) > MIN_TURN;
 var pt = (p, a) => [p.x, p.y, a];
 var lengthOf = (r) => r.reduce((s, p, i) => i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
-var originAngle = (u) => u.origin?.angle ?? u.angle ?? 0;
+var originAngle = (u) => u.origin?.angle ?? 0;
 function routesOf(u) {
   const n = (u.models || []).length;
   if (Array.isArray(u.routes) && u.routes.length === n) return u.routes;
@@ -3198,7 +3181,7 @@ function recordMoves(state2) {
     const mode = u.moveMode || "move", fix = !!t.visit;
     const i = state2.log.findIndex((e2) => e2.kind === "move" && String(e2.unit) === String(u.id) && e2.mode === mode && !!e2.correction === fix && sameTurn(e2, t));
     const e = i >= 0 ? state2.log[i] : null;
-    const from = e?.from || at(u.origin), had = new Map((Array.isArray(e?.paths) ? e.paths : []).map((p) => [p.mid, p.pts]));
+    const from = e?.from || at(u.origin), had = new Map((e ? e.paths : []).map((p) => [p.mid, p.pts]));
     const ms = models.map((m) => modelCenter(u, m)), o = u.origin.models, aligned = o?.length === ms.length;
     const start = models.map((m, k) => had.get(m.mid)?.[0] ?? (aligned ? [o[k].x, o[k].y] : null));
     const straight = round2(ms.length && start.every(Boolean) ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
@@ -3329,7 +3312,7 @@ function attackText(e, nm) {
   if (dmg) parts.push(dmg + " damage");
   if (e.mortal) parts.push(e.mortal + " mortal");
   if (!dmg && !e.mortal) parts.push("no damage");
-  else if (e.slain != null || e.removed != null) parts.push((e.slain ?? e.removed) + " slain" + (e.wiped || e.destroyed ? ", unit wiped out" : ""));
+  else if (e.slain != null) parts.push(e.slain + " slain" + (e.wiped ? ", unit wiped out" : ""));
   return nm(e.attacker) + " \xB7 " + e.weapon + " \u2192 " + nm(e.target) + ": " + parts.join("; ");
 }
 function diceText(e) {
@@ -3796,7 +3779,7 @@ function visitPhase(state2, { round, active, phase }) {
     const e = (state2.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
     resetOrigin(u, e?.mode);
     if (e?.moveKind) u.moveKind = e.moveKind;
-    if (e?.routed && Array.isArray(e.paths) && Number.isFinite(e.distance)) {
+    if (e?.routed && Number.isFinite(e.distance)) {
       const now = centresOf(u), by = new Map(e.paths.map((p) => [p.mid, p.pts])), routes = u.models.map((m) => by.get(m.mid));
       if (routes.every((r, k) => r?.length && Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
         u.priorRoutes = structuredClone(routes);
@@ -4101,10 +4084,9 @@ Deno.serve(async (req) => {
   };
   const loadGame = async (id) => {
     if (!id) throw Error("game_id required");
-    const rows = await api("tabletop_games?id=eq." + encodeURIComponent(id) + "&select=id,name,revision,state,board_width,board_height");
+    const rows = await api("tabletop_games?id=eq." + encodeURIComponent(id) + "&select=id,name,revision,state");
     if (rows.length !== 1) throw Error("Game not found or access denied");
     const g = rows[0];
-    g.state.board ??= { width: Number(g.board_width), height: Number(g.board_height) };
     checkState(g.state);
     upgradeState(g.state);
     ctxGame = g;
@@ -4288,7 +4270,7 @@ Deno.serve(async (req) => {
         const since = Math.floor(Number(a.since_revision) || 0), deadline = Date.now() + Math.min(25, Math.max(0, Number(a.wait_seconds) || 0)) * 1e3;
         const gid = encodeURIComponent(String(a.game_id));
         let events = [], messages = [], resolved = [], head;
-        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq,turn,kturn:next_state->turn").then((r) => r[0]).catch(() => null);
+        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,turn").then((r) => r[0]).catch(() => null);
         const since_ts = sinceRow?.created_at;
         while (true) {
           head = (await api("tabletop_games?id=eq." + gid + "&select=revision,updated_at"))[0];
@@ -4299,10 +4281,10 @@ Deno.serve(async (req) => {
           await sleep(2e3);
         }
         if (Number(head.revision) > since) {
-          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq,turn,setup&order=revision.asc&limit=20");
+          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,turn,setup&order=revision.asc&limit=20");
           const now = rows.some((r) => !r.next_state) ? (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state : null;
-          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0, turn = sinceRow?.turn ?? sinceRow?.kturn ?? null;
-          const phaseOnly = (r) => describeChanges({ turn: turn || {} }, { turn: r.turn ?? r.next_state?.turn ?? turn ?? {}, setup: r.setup ?? r.next_state?.setup ?? now?.setup });
+          let seq = Number(sinceRow?.log_seq) || 0, turn = sinceRow?.turn ?? null;
+          const phaseOnly = (r) => describeChanges({ turn: turn || {} }, { turn: r.turn ?? {}, setup: r.setup });
           const took = (r) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : void 0;
           events = rows.map((r) => {
             let entries, changes, names;
@@ -4319,8 +4301,8 @@ Deno.serve(async (req) => {
               changes = Array.isArray(r.change?.e) ? r.change.e : phaseOnly(r);
               names = now;
             }
-            seq = Number(r.log_seq ?? r.klog) || seq;
-            turn = r.turn ?? r.next_state?.turn ?? turn;
+            seq = Number(r.log_seq) || seq;
+            turn = r.turn;
             return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e) => entryText(e, names)), changes: changes.slice(0, 40) };
           });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);

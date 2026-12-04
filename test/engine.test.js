@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 
 const inf = (id, side, x, y, n = 5, extra = {}) => ({
-  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
   models: Array.from({ length: n }, (_, i) => ({ x: i * 1.4, y: 0 })), ...extra,
 });
 const game = (units, extra = {}) => E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units, ...extra });
@@ -254,15 +254,10 @@ test("score sheet: per-round conditions, counters, caps 45/45 + painted 10, summ
   assert.ok(E.scoreSummary(s, "p1").rows.some((r) => r.label === "End of Battle"));
 });
 
-test("CP is recorded per round and legacy totals migrate into the sheet", () => {
+test("CP is recorded per round", () => {
   const s = game([]);
   for (let i = 0; i < 10; i++) E.advancePhase(s);
   assert.equal(s.score.p2.cpByRound[2], 2);
-  const old = E.upgradeState({ units: [], score: { p1: { primary: 12, secondary: 4 } } });
-  assert.equal(old.score.p1.primary, 12);
-  E.recomputeScore(old, "p1");
-  assert.equal(old.score.p1.primary, 12);
-  assert.equal(old.score.p1.secondary, 4);
 });
 
 test("datasheet matching handles numbering, sides and aliases", (t) => {
@@ -551,13 +546,13 @@ test("footprints come from the datasheet's base text: round, oval, per-model kin
   assert.deepEqual(fp("32mm (Boss 40mm)"), { unit: { kind: "base", w: 32, l: 32 }, kinds: { Boss: { kind: "base", w: 40, l: 40 } } });
   assert.equal(fp("model").unit, null, "a hull with no size on record is unknown");
   assert.deepEqual(fp("hull 150 x 90mm").unit, { kind: "hull", w: 150, l: 90 });
-  const grunts = { id: 1, side: "p1", models: [{ x: 0, y: 0, kind: "Grunt" }, { x: 0, y: 0, kind: "Boss Boss" }], baseSize: 25 };
+  const grunts = { id: 1, side: "p1", models: [{ x: 0, y: 0, kind: "Grunt" }, { x: 0, y: 0, kind: "Boss Boss" }], footprint: { kind: "base", w: 25, l: 25 } };
   E.applyFootprints(grunts, { base: "32mm (Boss 40mm)" });
   assert.deepEqual([E.modelDims(grunts, grunts.models[0]).w * 25.4, E.modelDims(grunts, grunts.models[1]).w * 25.4].map(Math.round), [32, 40], "the datasheet replaces an older size");
   const dak = { id: 2, side: "p1", vehicle: true, keywords: ["WALKER"], models: [{ x: 0, y: 0 }] };
   E.applyFootprints(dak, { base: "90mm" });
   assert.equal(E.modelDims(dak, dak.models[0]).shape, "circle");
-  const wagon = { id: 3, side: "p1", vehicle: true, baseSize: 127, models: [{ x: 0, y: 0 }] };
+  const wagon = { id: 3, side: "p1", vehicle: true, footprint: { kind: "base", w: 127, l: 127 }, models: [{ x: 0, y: 0 }] };
   E.applyFootprints(wagon, { base: "model" });
   assert.ok(E.sizeUnknown(wagon), "no guessed size for a hull without one on record");
   assert.ok(E.modelDims(wagon, wagon.models[0]).unknown);
@@ -637,10 +632,11 @@ test("savedStepTarget: refuses a list that is stale or cut short", () => {
   assert.deepEqual(E.savedStepTarget([], "undo", 0), { error: "nothing" });
 });
 
-test("a unit with only a base size recorded stands on that round base, vehicle or not", () => {
-  const d = E.modelDims({ vehicle: true, baseSize: 100 }, {});
+test("a unit with a round base footprint stands on it, vehicle or not; one sized in width and length mm is a hull", () => {
+  const d = E.modelDims({ vehicle: true, footprint: { kind: "base", w: 100, l: 100 } }, {});
   assert.deepEqual([d.shape, Math.round(d.w * 25.4), Math.round(d.h * 25.4)], ["circle", 100, 100]);
-  assert.equal(E.unitDiam({ baseSize: 32 }).toFixed(3), (32 / 25.4).toFixed(3));
+  assert.equal(E.unitDiam({ footprint: { kind: "base", w: 32, l: 32 } }).toFixed(3), (32 / 25.4).toFixed(3));
+  assert.deepEqual(E.modelFootprint({ widthMm: 76.2, lengthMm: 165.1 }, {}), { kind: "hull", w: 76.2, l: 165.1 });
   assert.ok(E.modelDims({ vehicle: true }, {}).unknown, "no size recorded: unknown, not guessed");
 });
 
@@ -1133,12 +1129,9 @@ test("a charge is reachable only when the roll exceeds the straight-line distanc
   assert.equal(E.rollCharge(u, u.units[0], [3, 4]).reachable, false, "engagement range does not shorten the roll needed");
 });
 
-test("a Move of '-' gives no movement allowance instead of 6 (#23)", () => {
+test("a Move of '-' gives no movement allowance (#23)", () => {
   assert.equal(E.allowance({ move: null, bonus: 0 }), null);
   assert.equal(E.allowance({ move: 12, bonus: 2 }), 14);
-  const jet = { name: "Wazbom", move: 6, models: [{}] }, sheet = { slug: "Wazbom", profiles: [{ name: "Wazbom", M: "-", W: "12" }] };
-  E.applyDatasheet(jet, sheet);
-  assert.equal(jet.move, null, "the old 6\" default is dropped");
 });
 
 test("unmatchedGear lists loadout weapons with no datasheet profile (#21)", () => {

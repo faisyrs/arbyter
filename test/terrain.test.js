@@ -75,7 +75,7 @@ test("placeTerrain ignores placements that fit their traced outline poorly (fit_
 
 test("a unit standing on terrain it can't is said to stand there, not to end a move there", () => {
   const ctx = E.terrainContext([], [{ kind: "solid", polygon: [[9, 9], [12, 9], [12, 12], [9, 12]] }]);
-  const u = { id: 1, x: 10, y: 10, angle: 0, baseSize: 32, models: [{ x: 0, y: 0 }] };
+  const u = { id: 1, x: 10, y: 10, angle: 0, footprint: { kind: "base", w: 32, l: 32 }, models: [{ x: 0, y: 0 }] };
   assert.deepEqual(E.endTerrainIssues(ctx, u, 10, 10, 0, "stands on"), ["Model stands on solid terrain"]);
   assert.deepEqual(E.endTerrainIssues(ctx, u, 10, 10, 0), ["Model would end on solid terrain"]);
 });

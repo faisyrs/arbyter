@@ -368,7 +368,7 @@ test("the attack card shows the snap shooting warnings on the Hit step", async (
 test("a unit is snap shooting when a stratagem used on it this phase grants snap shooting", () => {
   E.setVocabulary({ keywords: { "SNAP SHOOTING": { effect: "snapShot" } } });
   try {
-  const state = { turn: { round: 2, phase: "movement", active: "p1" }, log: [{ kind: "stratagem", unit: 5, name: "WATCH FIRE", round: 2, phase: "movement", side: "p1" }] };
+  const state = { turn: { round: 2, phase: "movement", active: "p1" }, log: [{ kind: "stratagem", unit: 5, name: "WATCH FIRE", round: 2, phase: "movement", side: "p1", turnSide: "p1" }] };
   const catalog = [{ name: "WATCH FIRE", summary: "The unit shoots using [SNAP SHOOTING]." }];
   assert.equal(E.snapShotting(state, [5], catalog), true);
   assert.equal(E.snapShotting(state, [6], catalog), false);

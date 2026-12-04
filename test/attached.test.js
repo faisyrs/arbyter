@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 
 const inf = (id, side, x, y, n = 5, extra = {}) => ({
-  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
   models: Array.from({ length: n }, (_, i) => ({ x: i * 1.4, y: 0 })), ...extra,
 });
 const game = (units) => {

@@ -2293,7 +2293,7 @@ async function cinemaReplay(e, state) {
   if (e.saves?.length) { C.clearDice(); C.say(t.name + " save", (e.saveNeed ?? e.saveOn) + "+"); await C.dice(e.saves, ok(e.saveNeed ?? e.saveOn)); if (e.failed != null) C.result(e.failed + " failed", e.failed > 0 ? false : true); await C.wait(800); if (quit) return; }
   C.clearDice();
   const pts = (e.slainMids || []).map((mid) => t.models.find((mm) => mm.mid === mid)).filter(Boolean).map((mm) => { const p = E.modelCenter(t, mm); return boardToScreen(p.x, p.y); });
-  C.say(e.wiped ? "Wiped out!" : (e.slain ?? e.removed ?? 0) + " slain", t.name);
+  C.say(e.wiped ? "Wiped out!" : (e.slain ?? 0) + " slain", t.name);
   if (pts.length) await C.booms(pts); await C.wait(900);
   C.close();
 }
@@ -2576,9 +2576,8 @@ function openDice() {
   });
 }
 
-// A revision's turn, highest log number and setup: from the row's own columns, or from its saved state on rows saved
-// before those columns existed (E.historyPoint).
-const POINT_COLUMNS = "revision,action,turn,log_seq,setup,kturn:next_state->turn,klogSeq:next_state->logSeq,ksetup:next_state->setup";
+// A revision's turn, highest log number and setup, from the row's own columns (E.historyPoint).
+const POINT_COLUMNS = "revision,action,turn,log_seq,setup";
 /** The game as it stood when deployment ended: the table now if the battle hasn't begun, else the last saved revision
     before it began. */
 async function deploymentEndState() {

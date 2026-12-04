@@ -96,7 +96,7 @@ export function visitPhase(state, { round, active, phase }) {
     if (e?.moveKind) u.moveKind = e.moveKind;
     // The route of the move made in that phase is on the log entry, keyed by model number. It is shown (u.priorRoutes,
     // one per model in the unit's order, display only) while the models are where they ended.
-    if (e?.routed && Array.isArray(e.paths) && Number.isFinite(e.distance)) {
+    if (e?.routed && Number.isFinite(e.distance)) {
       const now = centresOf(u), by = new Map(e.paths.map((p) => [p.mid, p.pts])), routes = u.models.map((m) => by.get(m.mid));
       if (routes.every((r, k) => r?.length && Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
         u.priorRoutes = structuredClone(routes);

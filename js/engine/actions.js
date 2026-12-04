@@ -129,7 +129,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
   const at = opts.at ?? new Date().toISOString();
   for (const [i, c0] of actions.entries()) {
     const op = typeOf(c0), c = { ...c0, op };
-    const { op: _legacy, by: actionBy, ...rest } = c0 || {};
+    const { op: _op, by: actionBy, ...rest } = c0 || {};
     state.journal.push({ action: { type: op, ...rest, type: op }, by: actionBy ?? opts.by ?? "player", at });
     const where = "#" + (i + 1) + " " + op + (c.unit != null ? " " + c.unit : "");
     const fail = (t) => { throw Error(where + ": " + t); };

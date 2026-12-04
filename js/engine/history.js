@@ -1,8 +1,7 @@
 /* Saved history as keyframes and changes. Each save is a row in tabletop_events. A keyframe holds the whole state
    (next_state): a game's first save, and any save sent without a change. Every other row holds only what that save
    changed (change), as stateChange describes it. A revision's state is rebuilt from the nearest keyframe at or before
-   it by applying the changes after it in order (stateAt). Rows saved before changes were stored hold whole states, so
-   they read as keyframes.
+   it by applying the changes after it in order (stateAt).
 
    A change is a patch, field by field:
    - An object patch is { s: {key: value}, d: [key], p: {key: patch} }: keys set to a whole value, keys deleted, and
@@ -137,11 +136,9 @@ export function stateAt(rows) {
   return s;
 }
 
-/** A history row's turn, highest log number and setup: from its own columns, else from its saved state (old rows,
-    selected as kturn, klogSeq and ksetup). */
+/** A history row's revision, action, turn, highest log number and setup, from its own columns. */
 export function historyPoint(r) {
-  const pick = (a, b) => (a !== undefined && a !== null ? a : b ?? null);
-  return { revision: Number(r.revision), action: r.action, turn: pick(r.turn, r.kturn), logSeq: pick(r.log_seq, r.klogSeq), setup: pick(r.setup, r.ksetup) };
+  return { revision: Number(r.revision), action: r.action, turn: r.turn ?? null, logSeq: r.log_seq ?? null, setup: r.setup ?? null };
 }
 
 /* Reading a game's history through PostgREST. request(path) returns the parsed rows for a path under /rest/v1/ (the

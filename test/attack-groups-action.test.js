@@ -8,7 +8,7 @@ const sheets = [
   { name: "Grunts", slug: "grunts", keywords: ["INFANTRY"], profiles: [{ name: "Grunt", W: "1", Sv: "5+", T: "3" }] },
   { name: "Herder", slug: "herder", keywords: ["INFANTRY", "CHARACTER"], profiles: [{ name: "Herder", W: "3", Sv: "3+", invuln: "4+", T: "3" }] },
 ];
-const unit = (id, name, x, n, extra = {}) => ({ id, name, datasheet: name.toLowerCase(), side: "p2", x, y: 10, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+const unit = (id, name, x, n, extra = {}) => ({ id, name, datasheet: name.toLowerCase(), side: "p2", x, y: 10, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
   models: Array.from({ length: n }, (_, i) => ({ mid: i + 1, kind: name === "Grunts" ? "Grunt" : "Herder", x: i * 1.4, y: 0 })), ...extra });
 const game = () => {
   E.useDatasheets(sheets);

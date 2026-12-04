@@ -32,7 +32,7 @@ export function recordMoves(state) {
     const mode = u.moveMode || "move", fix = !!t.visit; // during a correction visit, moves are logged as corrections
     const i = state.log.findIndex((e) => e.kind === "move" && String(e.unit) === String(u.id) && e.mode === mode && !!e.correction === fix && sameTurn(e, t));
     const e = i >= 0 ? state.log[i] : null;
-    const from = e?.from || at(u.origin), had = new Map((Array.isArray(e?.paths) ? e.paths : []).map((p) => [p.mid, p.pts]));
+    const from = e?.from || at(u.origin), had = new Map((e ? e.paths : []).map((p) => [p.mid, p.pts]));
     const ms = models.map((m) => modelCenter(u, m)), o = u.origin.models, aligned = o?.length === ms.length;
     const start = models.map((m, k) => had.get(m.mid)?.[0] ?? (aligned ? [o[k].x, o[k].y] : null));
     const straight = round2(ms.length && start.every(Boolean) ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
@@ -202,7 +202,7 @@ function attackText(e, nm) {
   if (dmg) parts.push(dmg + " damage");
   if (e.mortal) parts.push(e.mortal + " mortal");
   if (!dmg && !e.mortal) parts.push("no damage");
-  else if (e.slain != null || e.removed != null) parts.push((e.slain ?? e.removed) + " slain" + (e.wiped || e.destroyed ? ", unit wiped out" : ""));
+  else if (e.slain != null) parts.push(e.slain + " slain" + (e.wiped ? ", unit wiped out" : ""));
   return nm(e.attacker) + " · " + e.weapon + " → " + nm(e.target) + ": " + parts.join("; ");
 }
 /* Dice rolled with no purpose the app knows: plain D6/2D6/D3, or a batch against a target number. */

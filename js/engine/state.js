@@ -73,7 +73,6 @@ export function upgradeState(state) {
     if (d && !s.setup?.players?.[side]?.disposition) setPlayerSetup(s, side, { disposition: d });
   }
   s.turn ??= defaultTurn(s.setup);
-  if (!PHASES.includes(s.turn.phase)) s.turn.phase = "command";
   s.score ??= {};
   for (const side of SIDES) {
     s.score[side] ??= {};
@@ -84,12 +83,7 @@ export function upgradeState(state) {
     sc.secondaries ??= []; // [{name, mode:'fixed'|'tactical', vp, done}]
     sc.history ??= []; // [{round, phase, kind, delta, reason}]
     sc.cpByRound ??= {};
-    if (!sc.sheet) {
-      sc.sheet = {};
-      // carry any pre-sheet totals forward as round-1 adjustments
-      if (sc.primary) sc.sheet["1"] = { ...(sc.sheet["1"] || {}), "P|Adjustment|0": { n: Number(sc.primary), vp: 1, kind: "primary", mission: "Adjustment" } };
-      if (sc.secondary) sc.sheet["1"] = { ...(sc.sheet["1"] || {}), "S|Adjustment|0": { n: Number(sc.secondary), vp: 1, kind: "secondary", mission: "Adjustment" } };
-    }
+    sc.sheet ??= {};
   }
   s.log ??= [];
   s.obstacles ??= []; // [{id, kind:'solid'|'low', polygon:[[x,y]...], label}]
@@ -107,9 +101,8 @@ export function resetOrigin(u, mode) {
   u.origin = { x: u.x, y: u.y, angle: u.angle ?? 0, models: (u.models || []).map((m) => ({ ...modelCenter(u, m), angle: m.angle ?? 0 })) };
   u.spent = 0;
   u.trail = [];
-  delete u.lastMove;
   for (const k of ROUTE_KEYS) delete u[k];
-  (u.models || []).forEach((m) => { m.spent = 0; delete m.lastMove; });
+  (u.models || []).forEach((m) => { m.spent = 0; });
 }
 
 export function measureOrigin(u) {
@@ -149,7 +142,7 @@ export const log = logEntry;
 /** Stratagems used on any of the units `ids` in the current phase, with their text from `catalog` (by name). */
 export function stratagemsUsedOn(state, ids, catalog = []) {
   const t = state?.turn || {}, want = new Set((ids || []).map(String));
-  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && (e.turnSide ?? e.side) === t.active)
+  return (state?.log || []).filter((e) => e.kind === "stratagem" && e.unit != null && want.has(String(e.unit)) && e.round === t.round && e.phase === t.phase && e.turnSide === t.active)
     .map((e) => { const c = (catalog || []).find((x) => x.name === e.name); return { name: e.name, summary: c?.summary || c?.text || "" }; });
 }
 
@@ -357,13 +350,13 @@ export function newGameState(state, { keep = "armies" } = {}) {
   for (const u of s.units || []) {
     if (u.locationState === "destroyed") u.locationState = u.destroyedFrom || "deployed";
     u.models = [...(u.models || []), ...(u.casualties || [])].map((m) => {
-      const { removedRound, removedPhase, slain, spent, lastMove, ...rest } = m;
+      const { removedRound, removedPhase, slain, spent, ...rest } = m;
       return { ...rest, wounds: maxWounds(u, m) || Number(u.wounds) || Number(m.wounds) || 1 };
     });
     u.modelCount = u.models.length;
     u.casualties = [];
     u.effects = [];
-    for (const k of ["destroyedFrom", "destroyedRound", "needsEmergencyDisembark", "origin", "spent", "trail", "lastMove", "moveMode", "extraMove", "visitSpent", ...ROUTE_KEYS]) delete u[k];
+    for (const k of ["destroyedFrom", "destroyedRound", "needsEmergencyDisembark", "origin", "spent", "trail", "moveMode", "extraMove", "visitSpent", ...ROUTE_KEYS]) delete u[k];
     u.bonus = 0;
     if (!deployment) { u.locationState = "undeployed"; delete u.transportId; }
   }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 
 const inf = (id, side, x, y, n = 5, extra = {}) => ({
-  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
   models: Array.from({ length: n }, (_, i) => ({ x: i * 1.4, y: 0 })), ...extra,
 });
 const started = (units) => {
@@ -35,7 +35,7 @@ test("apply never mutates its input, for every kind of action", () => {
   for (const a of actions) assert.doesNotThrow(() => E.apply(s, a), a.type);
 });
 
-test("the legacy field name op is accepted for type", () => {
+test("the field name op (the AI's changes use it) is accepted for type", () => {
   const s = started([inf(1, "p1", 10, 10)]);
   assert.equal(E.apply(s, { op: "move", unit: "U1", x: 13, y: 10 }).state.units[0].x, 13);
 });
@@ -64,7 +64,7 @@ test("validateAction names what is wrong; ACTION_TYPES lists the vocabulary", ()
   for (const t of ["move", "damage", "phase", "secondary", "set"]) assert.ok(E.ACTION_TYPES.includes(t), t);
 });
 
-test("an action on a state saved before journals works", () => {
+test("an action on a state without a journal (a game the AI created) works", () => {
   const s = started([inf(1, "p1", 10, 10)]);
   delete s.journal;
   assert.doesNotThrow(() => E.apply(s, { type: "move", unit: "U1", x: 12, y: 10 }));

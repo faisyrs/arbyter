@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 
-const unit = (id, side, x, y, models, extra = {}) => ({ id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed", models, ...extra });
+const unit = (id, side, x, y, models, extra = {}) => ({ id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed", models, ...extra });
 const sheet = { name: "Squad", ranged: [{ name: "Mortar", range: '24"', A: "D6+3", BS: "3+", S: "5", AP: "-1", D: "1" }, { name: "Pistol", range: '12"', A: "1" }], melee: [{ name: "Blade", range: "Melee", A: "2" }] };
 const sheetOf = () => sheet;
 const ctx = E.terrainContext([]);

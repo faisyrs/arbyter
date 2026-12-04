@@ -171,8 +171,8 @@ const turnedFrom = (p, q) => Math.abs(((((p[2] ?? 0) - (q[2] ?? 0)) % 360) + 540
 const pt = (p, a) => [p.x, p.y, a];
 const lengthOf = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0), 0);
 
-/** The heading the unit's move began with: the origin's, else (an origin saved before headings were kept) its current one. */
-export const originAngle = (u) => u.origin?.angle ?? u.angle ?? 0;
+/** The heading the unit's move began with: the origin's. */
+export const originAngle = (u) => u.origin?.angle ?? 0;
 
 /** One polyline of [x, y, angle] per model: u.routes when it fits the unit's models, else straight from the origin to now. */
 export function routesOf(u) {

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
 
 const inf = (id, side, x, y, n = 5, extra = {}) => ({
-  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, baseSize: 32, locationState: "deployed",
+  id, name: "U" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
   models: Array.from({ length: n }, (_, i) => ({ x: i * 1.4, y: 0 })), ...extra,
 });
 const game = (units, extra = {}) => E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units, ...extra });
@@ -76,8 +76,8 @@ test("stateAt rebuilds a revision from its keyframe and the changes after it", (
   rows[19] = { revision: 20, keyframe: true, next_state: JSON.parse(JSON.stringify(states[20])) };
   assert.deepEqual(E.stateAt(fromKeyframe(rows, 25)), JSON.parse(JSON.stringify(states[25])));
   assert.equal(fromKeyframe(rows, 25).length, 6);
-  // Old rows (whole prior and next, no change) read as keyframes.
-  assert.deepEqual(E.stateAt([{ revision: 7, prior_state: states[6], next_state: states[7] }]), states[7]);
+  // A game's first save (the states before and after it) reads as a keyframe.
+  assert.deepEqual(E.stateAt([{ revision: 1, keyframe: true, prior_state: states[0], next_state: states[1] }]), states[1]);
   assert.throws(() => E.stateAt([{ revision: 3, change: rows[2].change }]), /keyframe/);
 });
 
@@ -173,10 +173,10 @@ test("a reach back starts after the newest state memory holds below it", async (
   assert.deepEqual(loads, [[8, 10, 5]], "only revisions 5 to 10");
 });
 
-test("historyPoint reads turn, log number and setup from new rows and from old ones", () => {
+test("historyPoint reads turn, log number and setup from a row's columns", () => {
   assert.deepEqual(E.historyPoint({ revision: "4", action: "save", turn: { round: 2 }, log_seq: 9, setup: { deploying: true } }),
     { revision: 4, action: "save", turn: { round: 2 }, logSeq: 9, setup: { deploying: true } });
-  assert.deepEqual(E.historyPoint({ revision: 3, action: "move", kturn: { round: 1 }, klogSeq: 5, ksetup: null }),
+  assert.deepEqual(E.historyPoint({ revision: 3, action: "move", turn: { round: 1 }, log_seq: 5, setup: null }),
     { revision: 3, action: "move", turn: { round: 1 }, logSeq: 5, setup: null });
 });
 
