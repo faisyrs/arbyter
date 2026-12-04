@@ -143,3 +143,15 @@ test("the score panel's manual adjustment, command points, painted box and first
   assert.match(hud, /pb\.onchange = \(\) => \{ if \(refuseMove\(\)\) \{ pb\.checked = !!sc\.painted; return; \}/, "the painted box goes back as it was");
   assert.match(hud, /btn\("First: " \+ SIDE_NAME\[t\.first\], \(\) => \{ if \(refuseMove\(\)\) return;/, "first turn");
 });
+
+test("a save says whether it saved, and Save now reports a refused save as not saved", async () => {
+  const w = world();
+  assert.equal(await w.commit("save", "Saved"), false, "refused while the rules load");
+  w.release({ rules: [], abilities: {} });
+  await new Promise((r) => setTimeout(r, 0)); // the refused save is made now
+  w.stubs.holder.table.units[0].x = 9;
+  assert.equal(await w.commit("save", "Saved"), true, "saved");
+  const now = hud.slice(hud.indexOf('btn("Save now"'), hud.indexOf("\n", hud.indexOf('btn("Save now"')));
+  assert.match(now, /const saved = await commit\("save", "Saved"\)/);
+  assert.match(now, /saved \? "Saved \(revision " \+ cloudRevision \+ "\)\." : /, "the revision is reported only after a save");
+});

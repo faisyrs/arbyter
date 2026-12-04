@@ -692,7 +692,7 @@ test("read-only, round 2: the score panel, snapshots and refused actions change 
 
 test("a save refused while locked is made once the rules are in, when there are unsaved changes", () => {
   const hud = hudText();
-  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) \{ refusedSave \?\?= \{ action, why, gid: cloudGameId, rev: cloudRevision \}; return; \}/);
+  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) \{ refusedSave \?\?= \{ action, why, gid: cloudGameId, rev: cloudRevision \}; return false; \}/);
   const run = (state, ready = true) => {
     const calls = [];
     const f = bind("let refusedSave = { action: \"score\", why: \"VP\", gid: \"g\", rev: 3 };\n" + sourceOf(hud, "function saveRefused("), "saveRefused", { moveRules: { ready }, online: () => true, cloudGameId: "g", cloudRevision: 3, proposalBaseline: "saved", cloudState: () => state, JSON: { stringify: (x) => x }, commit: (a, w) => calls.push([a, w]) });

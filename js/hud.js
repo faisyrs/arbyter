@@ -280,12 +280,13 @@ window.saveChange = (state) => {
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */
 window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
+/** Save the table to the cloud game. Returns whether it was saved. */
 async function commit(action = "turn", why = "") {
-  if (replay) { toast("Close the replay to change the game."); return; }
-  if (refuseMove()) { refusedSave ??= { action, why, gid: cloudGameId, rev: cloudRevision }; return; }
+  if (replay) { toast("Close the replay to change the game."); return false; }
+  if (refuseMove()) { refusedSave ??= { action, why, gid: cloudGameId, rev: cloudRevision }; return false; }
   render();
-  if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return; }
-  if (saving) return;
+  if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return false; }
+  if (saving) return false;
   saving = true;
   const before = history.length; // snapshots taken while this save is in flight (a drag that just started) survive it
   try {
@@ -303,11 +304,13 @@ async function commit(action = "turn", why = "") {
     clearLocalHistory(before); // a save point: local undo never reaches back past it
     $("cloudGameId").textContent = "Game: " + cloudGameId + " · revision " + cloudRevision;
     if (why) toast(why + " · saved r" + cloudRevision);
+    return true;
   } catch (e) {
     if (/Revision conflict/.test(e.message)) {
       toast("The game changed elsewhere. Reloading the latest version; redo your last action.", 6000);
       await reloadLatest();
     } else toast("Save failed: " + e.message, 6000);
+    return false;
   } finally { saving = false; }
 }
 async function reloadLatest() {
@@ -3231,7 +3234,7 @@ function openGames() {
         el("div", { class: "muted", style: "margin:4px 0" }, "Revision " + cloudRevision + " · saved " + ago(cur.updated_at) + " · " + mapLabel(activeCatalogMap?.map)),
         cur.parent_game_id ? el("div", { class: "muted" }, "Branched from " + (games.find((g) => g.id === cur.parent_game_id)?.name || "a deleted game") + " at r" + cur.parent_revision) : null,
         el("div", { class: "btns" },
-          btn("Save now", () => run(async () => { await commit("save", "Saved"); games = null; return "Saved (revision " + cloudRevision + ")."; }), { cls: "primary" }),
+          btn("Save now", () => run(async () => { const saved = await commit("save", "Saved"); games = null; return saved ? "Saved (revision " + cloudRevision + ")." : moveRules.notice() ? "Not saved yet: " + moveRules.notice() + " It saves once the rules are in." : "Not saved."; }), { cls: "primary" }),
           btn("Copy link", () => run(async () => { const u = new URL(location.href); u.search = "?game=" + cur.id; u.hash = ""; await navigator.clipboard.writeText(u.toString()); return "Link copied. It only opens for your account."; })),
           btn("Replay", () => { d.close(); openReplay(cur); }, { title: "Step through this game's history; branch from any point" }),
           btn(hist ? "Hide history" : "History", () => hist ? (hist = null, rebuild()) : run(async () => { hist = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + encodeURIComponent(cur.id) + "&select=revision,action,created_at&order=revision.desc&limit=20"); }))),
