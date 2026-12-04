@@ -738,6 +738,7 @@ var AGENT_ACTIONS = [
   "restore",
   "effect",
   "score",
+  "cp",
   "phase",
   "stratagem",
   "secondary",
@@ -758,6 +759,7 @@ var ACTION_TYPES = [
   "restore",
   "effect",
   "score",
+  "cp",
   "phase",
   "stratagem",
   "secondary",
@@ -1359,6 +1361,16 @@ function applyAll(input, actions, world = {}, opts = {}) {
           const sc = setCondition(state2, c.side, c.round || state2.turn.round, { kind: c.kind === "secondary" ? "secondary" : "primary", mission: c.mission, index: c.index ?? 0, vp: c.vp, n: c.n ?? 1, label: c.reason });
           applied.push({ op: "score", side: c.side, mission: c.mission, primary: sc.primary, secondary: sc.secondary, total: vpTotal(sc) });
         } else applied.push({ op: "score", ...addVP(state2, c.side, c.kind || "primary", c.delta, c.reason) });
+        break;
+      }
+      case "cp": {
+        if (!SIDES.includes(c.side)) fail("side required");
+        if (!Number.isFinite(Number(c.delta)) || !Number(c.delta)) fail("delta required");
+        const sc = state2.score[c.side];
+        if (c.key != null && (sc.cpRulesApplied || []).includes(String(c.key))) fail("already applied: " + c.key);
+        const r = cpChange(state2, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule });
+        if (c.key != null) (sc.cpRulesApplied ??= []).push(String(c.key));
+        applied.push({ op: "cp", side: c.side, delta: Number(c.delta), ...r, ...c.key != null ? { key: String(c.key) } : {} });
         break;
       }
       case "phase": {

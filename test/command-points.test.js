@@ -100,3 +100,130 @@ test("advancePhase with autoCP false gives no CP and no ledger row", () => {
   assert.equal(s.score.p1.cp, 0); assert.equal(s.score.p2.cp, 0);
   assert.equal(s.score.p1.cpLog.length, 0); assert.equal(s.score.p2.cpLog.length, 0);
 });
+
+/* ---------- extra-CP rules and command-phase offers ---------- */
+const WARLORD_RULE = "If your Warlord has this ability, gain 1CP at the start of each battle round.";
+const cpLib = () => ({
+  rules: {
+    factions: { marauders: { army: [{ name: "Big Shout", summary: WARLORD_RULE }, { name: "Steady Ranks", summary: "Your units may re-roll a nerve test." }] } },
+    detachments: { marauders: {
+      "Test Horde": { name: "Loud Drums", summary: "Gain 1CP at the start of each battle round.",
+        enhancements: [{ name: "Lucky Charm", summary: "Gain 1CP in your Command phase." }, { name: "Shiny Hat", summary: "The bearer has +1 Leadership." }] },
+      "Test Gunline": { name: "Hail of Lead", summary: "While you control the middle objective, gain 1CP at the start of each battle round." },
+    } },
+  },
+  abilities: {
+    "Test-Boss": [["Big Shout", "faction", ""], ["Bossy", "datasheet", "Once per turn, re-roll one hit roll."]],
+    "Test-Grunts": [["Battle Cry", "faction", ""], ["Scrounge", "datasheet", "Each time this unit ends a move on an objective, gain 1CP."]],
+  },
+});
+const sheetsOf = (u) => [{ slug: u.datasheet, name: u.datasheet }];
+const unitAt = (id, side, datasheet, extra = {}) => ({ id, name: datasheet + " " + id, side, datasheet, locationState: "deployed", x: 10, y: 10, models: [{ dx: 0, dy: 0 }], ...extra });
+const cpGame = ({ detachment = "Test Horde", warlordSheet = "Test-Boss" } = {}) => {
+  const s = game();
+  s.rosters = { p1: { faction: "marauders" }, p2: { faction: "marauders" } };
+  E.setPlayerSetup(s, "p1", { detachment }); E.setPlayerSetup(s, "p2", { detachment });
+  s.units = [unitAt(1, "p1", warlordSheet, { warlord: true, enhancement: "Lucky Charm" }), unitAt(2, "p1", "Test-Grunts"),
+    unitAt(3, "p2", warlordSheet, { warlord: true }), unitAt(4, "p2", "Test-Grunts", { locationState: "reserves" })];
+  E.upgradeState(s);
+  s.turn.started = true;
+  return s;
+};
+const names = (offers) => offers.map((o) => o.rule.name).sort();
+
+test("cpRule reads the warlord round-start rule, a command-phase rule, and an explicit tag", () => {
+  const r = E.cpRule({ name: "Big Shout", summary: WARLORD_RULE });
+  assert.deepEqual([r.cp, r.when, r.condition], [1, "round_start", "warlord_has"]);
+  assert.equal(E.cpRule({ name: "Big Shout", summary: "If a model with this ability is your WARLORD, gain 1CP at the start of each battle round." }).condition, "warlord_has");
+  const c = E.cpRule({ name: "Lucky Charm", summary: "Gain 1CP in your Command phase." });
+  assert.deepEqual([c.cp, c.when, c.condition], [1, "your_command", null]);
+  assert.equal(E.cpRule({ name: "x", summary: "At the start of each of your Command phases, gain one Command point." }).when, "your_command");
+  const o = E.cpRule({ name: "Scrounge", summary: "Each time this unit ends a move on an objective, gain 1CP." });
+  assert.equal(o.when, "other");
+  const w = E.cpRule({ name: "Hail of Lead", summary: "While you control the middle objective, gain 1CP at the start of each battle round." });
+  assert.equal(w.when, "round_start"); assert.match(w.condition, /^While you control the middle objective/);
+  assert.equal(E.cpRule({ name: "Hoard", summary: "Once per battle, at the start of the battle round, gain 1CP." }).condition, "Once per battle");
+  assert.equal(E.cpRule({ name: "Steady Ranks", summary: "Your units may re-roll a nerve test." }), null);
+  assert.equal(E.cpRule({ name: "Cheap", summary: "Your first stratagem each phase costs 1CP less." }), null);
+  const t = E.cpRule({ name: "Odd", summary: "Something unreadable.", cp: { gain: 2, when: "your_command", condition: null } });
+  assert.deepEqual([t.cp, t.when, t.condition], [2, "your_command", null]);
+});
+
+test("cpCostRule recognises rules that change stratagem costs", () => {
+  assert.ok(E.cpCostRule({ name: "Cheap", summary: "Your first stratagem each phase costs 1CP less." }));
+  assert.ok(E.cpCostRule({ name: "Bargain", summary: "CHARACTER units can use a reaction for 1CP less." }));
+  assert.ok(E.cpCostRule({ name: "Dear", summary: "Enemy stratagems that target this unit cost 1 CP more." }));
+  assert.ok(E.cpCostRule({ name: "Thrift", summary: "Once per battle round, reduce the CP cost of one stratagem by 1." }));
+  assert.ok(E.cpCostRule({ name: "Jam", summary: "Increase the CP cost of your opponent's stratagems by 1 this phase." }));
+  assert.equal(E.cpCostRule({ name: "Big Shout", summary: WARLORD_RULE }), null);
+});
+
+test("sideCpRules gathers army, detachment, enhancement and unit rules, each with its source, once by name", () => {
+  const s = cpGame(), rules = E.sideCpRules(s, "p1", cpLib(), sheetsOf);
+  const by = Object.fromEntries(rules.map((r) => [r.name, r.source]));
+  assert.equal(by["Big Shout"], "Army"); assert.equal(by["Loud Drums"], "Test Horde");
+  assert.ok(by["Lucky Charm"]); assert.ok(by["Scrounge"]); assert.ok(by["Bossy"]);
+  assert.equal(by["Shiny Hat"], undefined, "only enhancements the army's units carry");
+  assert.equal(rules.filter((r) => r.name === "Big Shout").length, 1);
+  assert.ok(E.sideCpRules(s, "p2", cpLib(), sheetsOf).some((r) => r.name === "Scrounge"), "units in reserve count");
+});
+
+test("an unconditional round-start rule is automatic in the round's first command phase for both sides, and not in the second", () => {
+  const s = cpGame({ warlordSheet: "Test-Grunts" }); // warlord lacks Big Shout
+  for (const side of ["p1", "p2"]) {
+    const o = E.commandCpOffers(s, side, cpLib(), sheetsOf).find((x) => x.rule.name === "Loud Drums");
+    assert.ok(o, side); assert.equal(o.auto, true); assert.equal(o.cp, 1);
+    assert.equal(o.key, "1/p1/Loud Drums");
+  }
+  to(s, "end"); E.advancePhase(s); // p2's command phase
+  assert.equal(s.turn.active, "p2"); assert.equal(s.turn.phase, "command");
+  for (const side of ["p1", "p2"]) assert.equal(E.commandCpOffers(s, side, cpLib(), sheetsOf).find((x) => x.rule.name === "Loud Drums"), undefined);
+  assert.deepEqual(names(E.commandCpOffers(s, "p1", cpLib(), sheetsOf).filter((o) => o.rule.name === "Lucky Charm")), [], "your-command rules wait for your own command phase");
+  E.advancePhase(s);
+  assert.deepEqual(E.commandCpOffers(s, "p1", cpLib(), sheetsOf), [], "nothing outside the command phase");
+});
+
+test("a your-command rule is automatic in that army's own command phase only", () => {
+  const s = cpGame();
+  const o = E.commandCpOffers(s, "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Lucky Charm");
+  assert.equal(o.auto, true);
+  assert.equal(E.commandCpOffers(s, "p2", cpLib(), sheetsOf).find((x) => x.rule.name === "Lucky Charm"), undefined);
+});
+
+test("a warlord rule is automatic only when the warlord's datasheet has the ability", () => {
+  const yes = E.commandCpOffers(cpGame(), "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Big Shout");
+  assert.equal(yes.auto, true);
+  const no = E.commandCpOffers(cpGame({ warlordSheet: "Test-Grunts" }), "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Big Shout");
+  assert.equal(no.auto, false); assert.match(no.reason, /Warlord/);
+});
+
+test("a condition the engine can't read is never automatic, and an other-time rule is only offered", () => {
+  const s = cpGame({ detachment: "Test Gunline" });
+  const offers = E.commandCpOffers(s, "p1", cpLib(), sheetsOf);
+  const w = offers.find((x) => x.rule.name === "Hail of Lead");
+  assert.equal(w.auto, false); assert.match(w.reason, /middle objective/);
+  const o = offers.find((x) => x.rule.name === "Scrounge");
+  assert.equal(o.auto, false);
+});
+
+test("applying an offer with the cp action and its key removes it; the same key twice is refused", () => {
+  const s0 = cpGame();
+  const o = E.commandCpOffers(s0, "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Loud Drums");
+  const before = s0.score.p1.cp;
+  const { state: s1, applied } = E.apply(s0, { type: "cp", side: "p1", delta: o.cp, reason: o.rule.name, source: "rule", rule: o.rule.name, key: o.key });
+  assert.equal(s1.score.p1.cp, before + 1);
+  assert.equal(applied[0].op, "cp");
+  const row = s1.score.p1.cpLog.at(-1);
+  assert.deepEqual([row.source, row.rule, row.reason], ["rule", "Loud Drums", "Loud Drums"]);
+  assert.deepEqual(s1.score.p1.cpRulesApplied, [o.key]);
+  assert.equal(E.commandCpOffers(s1, "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Loud Drums"), undefined);
+  assert.ok(E.commandCpOffers(s1, "p2", cpLib(), sheetsOf).find((x) => x.rule.name === "Loud Drums"), "the other side's offer stays");
+  assert.throws(() => E.apply(s1, { type: "cp", side: "p1", delta: 1, reason: "again", source: "rule", key: o.key }), /already/);
+  assert.ok(E.AGENT_ACTIONS.includes("cp")); assert.ok(E.ACTION_TYPES.includes("cp"));
+});
+
+test("the cp action without a key is a plain change", () => {
+  const { state } = E.apply(cpGame(), { type: "cp", side: "p2", delta: -1, reason: "fix" });
+  assert.equal(state.score.p2.cpLog.at(-1).source, "manual");
+  assert.throws(() => E.apply(cpGame(), { type: "cp", side: "p9", delta: 1 }), /side/i);
+});

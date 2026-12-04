@@ -3,7 +3,7 @@ import { EFFECTS } from "../ruleset.js";
 import { rollDice, weaponRules } from "./attack.js";
 import { detachmentList, maxWounds, modelLabel, normName, upgradeUnit } from "./datasheets.js";
 import { modelCenter } from "./geometry.js";
-import { PHASE_LABEL, hasEffect, log, resetOrigin, sideName, stratagemsUsedOn } from "./state.js";
+import { PHASE_LABEL, hasEffect, log, playerSetup, resetOrigin, sideName, stratagemsUsedOn } from "./state.js";
 import { PHRASES, VOCAB, canonicalTag, effectName, keywordEffect, label } from "./vocabulary.js";
 
 /* ---------- rule look-up for any keyword or ability name ----------
@@ -512,6 +512,81 @@ export function rosterRuleWarnings(plan, lib, opts = {}) {
       out.add(rows.map((p) => p.roster.name).join(" + ") + ": “" + c.name + "” reads differently in " + c.sources.join(" and ") + "; only one applies, so check the data");
   }
   return [...out];
+}
+
+/* ---------- command-point rules ---------- */
+const CP_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3 };
+const CP_GAIN = /\bgains?\s+(?:an?\s+(?:additional|extra)\s+)?(\d+|one|two|three|an|a)\s?(?:additional\s+|extra\s+)?(?:CP|command\s+points?)\b/i;
+const ruleText = (rule) => String(rule?.summary || rule?.text || "");
+/** What a rule says about gaining command points, or null: { cp, when, condition, text }. when is "round_start" (the
+    start of each battle round), "your_command" (that army's own command phase) or "other"; condition is "warlord_has"
+    ("if your Warlord has this ability"), the text of any other if/while/when clause before the gain, or null. An
+    explicit data tag rule.cp = { gain, when, condition } wins over the text. */
+export function cpRule(rule) {
+  const text = ruleText(rule);
+  if (rule?.cp && typeof rule.cp === "object" && Number(rule.cp.gain)) {
+    const when = ["round_start", "your_command"].includes(rule.cp.when) ? rule.cp.when : "other";
+    return { cp: Number(rule.cp.gain), when, condition: rule.cp.condition ?? null, text };
+  }
+  const m = text.match(CP_GAIN);
+  if (!m) return null;
+  const cp = Number(m[1]) || CP_NUM[m[1].toLowerCase()] || 1;
+  const when = /\bstart of (?:each|the|every) battle round\b/i.test(text) ? "round_start"
+    : /\b(?:your|each of your) command phases?\b/i.test(text) ? "your_command" : "other";
+  // The condition is read from the gain's own sentence, before the gain.
+  const before = text.slice(0, m.index), lead = before.slice(Math.max(before.lastIndexOf(". "), before.lastIndexOf("; ")) + 1);
+  let condition = null;
+  if (/\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i.test(lead)) condition = "warlord_has";
+  else { const c = lead.match(/\b(?:if|while|when(?:ever)?|each time|provided)\b[^,;]*/i); if (c) condition = c[0].trim().replace(/^./, (x) => x.toUpperCase()); }
+  // A once-per-battle gain is not due every round: it is a condition the player keeps track of.
+  if (!condition && /\bonce per (?:battle|game)\b/i.test(text)) condition = "Once per battle";
+  return { cp, when, condition, text };
+}
+/** A rule whose text makes stratagems cost more or less CP, or null: { text }. A reminder only; nothing is enforced. */
+export function cpCostRule(rule) {
+  const text = ruleText(rule);
+  const hit = /\bcosts?\s+(?:\d+|one)\s?(?:CP\s+)?(?:less|more|fewer)\b|\bfor\s+(?:\d+|one)\s?CP\s+(?:less|more)\b/i.test(text)
+    || /\b(?:reduc|increas|lower|rais)\w*\s+(?:the\s+|its\s+|their\s+|that\s+)?(?:\w+'s\s+)?CP\s+cost/i.test(text)
+    || /\bCP\s+cost\b[^.;]*\b(?:reduced|increased)\b/i.test(text);
+  return hit ? { text } : null;
+}
+/** The rules a side's army carries that could change its CP: army rules, the detachment rule(s), the enhancements its
+    units carry, and the abilities of its units on the table or in reserve, each tagged with its source; once by name.
+    lib as rulesForUnit takes ({ rules, abilities }); sheetsOf(unit) gives the unit's datasheet(s). */
+export function sideCpRules(state, side, lib, sheetsOf) {
+  const out = [], seen = new Set();
+  const add = (r, source, kind) => { const k = normName(r?.name); if (!r || !k || seen.has(k)) return; seen.add(k); out.push({ ...r, kind: r.kind || kind, source }); };
+  const units = (state?.units || []).filter((u) => u.side === side && u.locationState !== "destroyed");
+  const sheetList = (u) => [].concat((sheetsOf && sheetsOf(u)) || []).filter(Boolean);
+  const faction = sideFaction(state, side) || stratFaction(units.map((u) => sheetList(u)[0]).find(Boolean)) || null;
+  const dets = lib?.rules?.detachments?.[faction] || {};
+  const mine = detachmentList(playerSetup(state, side).detachment);
+  for (const r of lib?.rules?.factions?.[faction]?.army || []) add(r, "Army", "army");
+  for (const d of mine) if (dets[d]) add(dets[d], d, "detachment");
+  // An enhancement is looked for in the army's detachments first, then in any of its faction's.
+  const order = [...mine.filter((d) => dets[d]), ...Object.keys(dets).filter((d) => !mine.includes(d))];
+  for (const u of units) {
+    if (!u.enhancement) continue;
+    for (const d of order) {
+      const e = (dets[d].enhancements || []).find((x) => normName(x.name) === normName(u.enhancement));
+      if (e) { add({ ...e, unit: u.name }, "Enhancement (" + u.name + ")", "enhancement"); break; }
+    }
+  }
+  for (const u of units) for (const a of unitAbilities(lib, sheetList(u))) if (a.kind !== "faction") add({ ...a, unit: u.name }, u.name, "ability");
+  return out;
+}
+/** A unit's abilities from its datasheets: the abilities document's rows when it has them, else the sheet's own list. */
+function unitAbilities(lib, sheets) {
+  return sheets.flatMap((s) => {
+    const full = lib?.abilities?.[s.slug];
+    return full ? full.map(([name, kind, summary]) => ({ name, kind, summary })) : s.abilities || [];
+  });
+}
+/** Whether a side's Warlord has an ability by this name on its datasheet(s). */
+export function warlordHas(state, side, name, lib, sheetsOf) {
+  const w = (state?.units || []).find((u) => u.side === side && u.warlord && u.locationState !== "destroyed");
+  if (!w) return false;
+  return unitAbilities(lib, [].concat((sheetsOf && sheetsOf(w)) || []).filter(Boolean)).some((a) => normName(a.name) === normName(name));
 }
 
 /** Filter tagged rules. q: { event, phase (phaseOnly: leave out rules for any phase), turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */

@@ -2,7 +2,7 @@
 import { RULESET } from "../ruleset.js";
 import { centresOf, clamp, modelCenter } from "./geometry.js";
 import { PHASES, PILE_IN, ROUTE_KEYS, SIDES, expireEffects, log, measureOrigin, otherSide as other, phasePrompts, resetOrigin, upgradeState } from "./state.js";
-import { removeSlain } from "./rules.js";
+import { cpRule, removeSlain, sideCpRules, warlordHas } from "./rules.js";
 import { cpChange } from "./scoring.js";
 import { recordMoves } from "./log.js";
 
@@ -50,6 +50,33 @@ export function advancePhase(state, opts = {}) {
   t.started = true;
   log(state, { kind: "phase", from, to: { round: t.round, active: t.active, phase: t.phase }, expired: expired.length });
   return { from, to: { ...t }, turnEnded, roundEnded, gameOver, expired, prompts: phasePrompts(state) };
+}
+
+/** The army's extra-CP rules for the current command phase: [{ rule, cp, key, auto, reason }]. Round-start rules come
+    in the round's first command phase, your-command rules in this side's own one, and rules timed otherwise are offered
+    in every command phase. auto: the rule applies for certain (no condition, or its Warlord condition holds). key names
+    the occasion (round/active/rule); an offer whose key the side has applied (score.cpRulesApplied) is left out. */
+export function commandCpOffers(state, side, lib, sheetsOf) {
+  const t = state?.turn;
+  if (!t?.started || t.phase !== "command" || t.visit || t.over) return [];
+  const done = new Set(state.score?.[side]?.cpRulesApplied || []), out = [];
+  for (const r of sideCpRules(state, side, lib, sheetsOf)) {
+    const c = cpRule(r);
+    if (!c) continue;
+    if (c.when === "round_start" && t.active !== t.first) continue;
+    if (c.when === "your_command" && t.active !== side) continue;
+    const key = t.round + "/" + t.active + "/" + r.name;
+    if (done.has(key)) continue;
+    let auto = false, reason;
+    if (c.when === "other") reason = "Its timing isn't a command phase or the start of the battle round: check when it applies";
+    else if (c.condition === null) { auto = true; reason = c.when === "round_start" ? "Start of the battle round" : "Your Command phase"; }
+    else if (c.condition === "warlord_has") {
+      auto = warlordHas(state, side, r.name, lib, sheetsOf);
+      reason = auto ? "Your Warlord has " + r.name : "Only if your Warlord has " + r.name + ", and it doesn't seem to";
+    } else reason = "Only if: " + c.condition;
+    out.push({ rule: { name: r.name, source: r.source, kind: r.kind, summary: c.text }, cp: c.cp, when: c.when, condition: c.condition, key, auto, reason });
+  }
+  return out;
 }
 
 export function setPhase(state, { round, active, phase }) {

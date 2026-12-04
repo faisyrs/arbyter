@@ -8,11 +8,11 @@ import { catalog } from "./datasheets.js";
 
 /** The changes an AI player can propose (propose_changes); the rest of the vocabulary is the app's. */
 export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage", "attack",
-  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set"];
+  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set"];
 
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
-  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "phase", "stratagem", "secondary", "set",
+  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
   "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done", "muster_clear_army"];
 
@@ -501,6 +501,18 @@ export function applyAll(input, actions, world = {}, opts = {}) {
           const sc = E.setCondition(state, c.side, c.round || state.turn.round, { kind: c.kind === "secondary" ? "secondary" : "primary", mission: c.mission, index: c.index ?? 0, vp: c.vp, n: c.n ?? 1, label: c.reason });
           applied.push({ op: "score", side: c.side, mission: c.mission, primary: sc.primary, secondary: sc.secondary, total: E.vpTotal(sc) });
         } else applied.push({ op: "score", ...E.addVP(state, c.side, c.kind || "primary", c.delta, c.reason) });
+        break;
+      }
+      case "cp": {
+        // A change to a side's CP with its reason. key names a rule's occasion (from commandCpOffers): it is recorded,
+        // so the same occasion is never applied twice, whoever applies it.
+        if (!E.SIDES.includes(c.side)) fail("side required");
+        if (!Number.isFinite(Number(c.delta)) || !Number(c.delta)) fail("delta required");
+        const sc = state.score[c.side];
+        if (c.key != null && (sc.cpRulesApplied || []).includes(String(c.key))) fail("already applied: " + c.key);
+        const r = E.cpChange(state, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule });
+        if (c.key != null) (sc.cpRulesApplied ??= []).push(String(c.key));
+        applied.push({ op: "cp", side: c.side, delta: Number(c.delta), ...r, ...(c.key != null ? { key: String(c.key) } : {}) });
         break;
       }
       case "phase": {
