@@ -82,12 +82,20 @@ test("after Muster the armies and the map are locked", () => {
   assert.equal(E.apply(mid, { type: "player_setup", side: "p1", detachment: "D" }).state.setup.players.p1.detachment, "D");
 });
 
-test("a new game keeping armies opens Muster; keeping deployment does not", () => {
-  const s = base({ done: true }, { rosters });
+test("a new game keeping armies opens Muster; keeping deployment keeps the finished Muster and its map", () => {
+  const map = { id: "m-a", how: "rolled", roll: 1, options: ["m-a"] };
+  const s = base({ done: true, map }, { rosters, map_id: "m-a" });
   const a = E.newGameState(s, { keep: "armies" });
   assert.deepEqual(a.setup.muster, {});
   assert.deepEqual(a.rosters, rosters);
-  assert.equal(E.newGameState(s, { keep: "deployment" }).setup.muster, undefined);
+  const d = E.newGameState(s, { keep: "deployment" });
+  assert.deepEqual(d.setup.muster, { done: true, map }, "the Muster record goes with the deployment");
+  assert.equal(d.map_id, "m-a");
+  assert.equal(E.musterActive(d), false);
+  assert.equal(E.musterOver(d), true, "armies and the map stay fixed in the copy");
+  const old = base(); delete old.setup.muster;
+  assert.equal(E.newGameState(old, { keep: "deployment" }).setup.muster, undefined, "a game without Muster gets none");
+  assert.equal(E.newGameState(base({ map }, { rosters }), { keep: "deployment" }).setup.muster, undefined, "a Muster not finished isn't copied beside a deployment");
 });
 
 test("deployment and the battle can't start while Muster is active", () => {

@@ -62,8 +62,11 @@ test("the deployment sheet sends a game still in Muster back to Muster", () => {
   assert.match(body.split("\n")[1], /musterActive\(gs\(\)\)\) return openMuster\(\)/);
 });
 
-test("a copied game with Muster keeps its own map, and a map roll lands only on the game it was rolled in", () => {
-  assert.match(hud, /if \(lay\.value !== "lists" && !state\.setup\?\.muster\) \{ if \(lay\.value\) state\.map_id = lay\.value;/);
+test("a copied game keeps its own map, and a map roll lands only on the game it was rolled in", () => {
+  // Same armies and deployment, and Copy the units on this table, take no Layout: the select is off for them.
+  assert.match(hud, /else state = copy\.checked \? cloudState\(\) : E\.newGameState\(await deploymentEndState\(\), \{ keep: "deployment" \}\);/);
+  assert.doesNotMatch(hud, /state\.map_id = lay\.value/);
+  assert.match(hud, /const kept = deployed\.checked \|\| copy\.checked; lay\.disabled = kept;/);
   const muster = sourceOf("function openMuster(");
   assert.match(muster, /gid = cloudGameId/);
   assert.match(muster, /if \(gid !== cloudGameId \|\| !E\.musterActive\(gs\(\)\)\) \{ rb\(\); return; \} setMap\(/);

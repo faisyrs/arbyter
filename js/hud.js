@@ -3506,6 +3506,9 @@ function openGames() {
       const lay = mapPick(null); lay.prepend(el("option", { value: "lists", selected: true }, "From the army lists")); lay.value = "lists";
       const empty = el("input", { type: "radio", name: "ng", checked: true }), copy = el("input", { type: "radio", name: "ng" });
       const again = el("input", { type: "radio", name: "ng" }), deployed = el("input", { type: "radio", name: "ng" });
+      // A copy of the deployment or of the table keeps the copied game's map (and its Muster record): no layout to choose.
+      const syncLayout = () => { const kept = deployed.checked || copy.checked; lay.disabled = kept; lay.title = kept ? "The map comes from the copied game" : ""; };
+      for (const r of [empty, again, deployed, copy]) r.onchange = syncLayout;
       box.append(el("section", {}, el("h3", {}, "New game"),
         el("div", { class: "btns" }, name), el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay),
         el("label", { class: "opt" }, empty, "New armies: muster at the table"),
@@ -3517,12 +3520,7 @@ function openGames() {
           let state;
           if (empty.checked) state = E.applyMapChoice({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [] }, lay.value);
           else if (again.checked) state = E.applyMapChoice(E.newGameState(cloudState(), { keep: "armies" }), lay.value);
-          else {
-            state = copy.checked ? cloudState() : E.newGameState(await deploymentEndState(), { keep: "deployment" });
-            // These keep the table as it is: "From the army lists" keeps its map; a plain board or a map replaces it,
-            // except in a copy of a game with Muster, whose map is part of its Muster record and stays.
-            if (lay.value !== "lists" && !state.setup?.muster) { if (lay.value) state.map_id = lay.value; else delete state.map_id; }
-          }
+          else state = copy.checked ? cloudState() : E.newGameState(await deploymentEndState(), { keep: "deployment" }); // the copied game's map, whatever Layout says
           const rows = await cloudRequest("/rest/v1/tabletop_games", { method: "POST", body: { owner_id: user.id, name: nmv, state } });
           if (!rows?.[0]?.id) throw Error("No game returned.");
           cloudRevision = null; // the new game already holds this table; nothing to lose

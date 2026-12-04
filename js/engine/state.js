@@ -366,7 +366,8 @@ export function zoneSide(state, featureType) {
 /** A new game from this one: the same table and armies, with every turn, score and log entry reset. Removed models
     and destroyed units come back with full wounds and no effects. keep: "armies" puts every unit back to be deployed
     (roles and the roll-off go too); keep: "deployment" keeps where the units stand and who is attacker, ready for the
-    roll for the first turn. Give it the game as it stood at the end of deployment to replay that deployment.
+    roll for the first turn, and the map and Muster record. Give it the game as it stood at the end of deployment to replay
+    that deployment.
     Returns a new state; the input is not changed. */
 export function newGameState(state, { keep = "armies" } = {}) {
   const s = structuredClone(state);
@@ -374,7 +375,9 @@ export function newGameState(state, { keep = "armies" } = {}) {
   for (const k of ["log", "logSeq", "journal", "asOf", "score", "turn"]) delete s[k];
   const names = s.setup?.names, players = s.setup?.players || {};
   s.setup = {};
+  // Keeping armies musters again; keeping the deployment keeps a finished Muster (with its map), so the copy stays fixed.
   if (!deployment) s.setup.muster = newMuster({});
+  else if (musterOver(state) && state.setup?.muster) s.setup.muster = structuredClone(state.setup.muster);
   if (names && Object.keys(names).length) s.setup.names = names;
   if (deployment) {
     if (state.setup?.attacker) s.setup.attacker = state.setup.attacker;
