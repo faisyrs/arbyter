@@ -11,11 +11,13 @@ import { tapTarget } from "./ui/targeting.js";
 import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText, discardLabel } from "./ui/cp.js";
 import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
+import { pickModel } from "./ui/pick.js";
 import { idlePoller } from "./ui/idle.js";
 import { autoLayer, autoLayerState, warningsSeen } from "./ui/autoLayer.js";
 import { groupNotes } from "./ui/warnNotes.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 pinPage(); // the page goes back to the top if a browser scrolls it (js/ui/viewport.js)
+window.pickModel = (u, p) => pickModel(u, p, worldModel); // model mode: the press takes the nearest model of the unit (js/ui/pick.js)
 // The replay being shown (see "replay" below). Declared first: render-time code reads it, and the first render runs
 // while this module is still loading.
 let replay = null;
