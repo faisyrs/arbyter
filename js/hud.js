@@ -1220,7 +1220,9 @@ const warnZones = (st) => {
     return zones.get(role);
   };
 };
-const gameLoading = () => !!(cloudSession && cloudRevision === null && (cloudGameId || window.bootLoading));
+// Loading only while the saved sign-in or the first automatic open is still under way: a game that never arrives (a
+// failed load, a deleted game) doesn't stop the layer switching by itself. autoOpenSettled is set by the auto-open below.
+const gameLoading = () => !!(cloudSession && cloudRevision === null && (window.bootLoading || !window.autoOpenSettled));
 const dragOn = () => ["move", "rotate", "rotateModel"].includes(drag?.type);
 /** The ids of the units a drag moves: the unit and its attached members, and the other units placed with it. */
 function draggedIds(st) {
@@ -1246,7 +1248,7 @@ function tableWarnings() {
     } else {
       rows = E.unitWarnings(st, { ctx: moveRules.ready ? terrain() : null, rulesOf: (u) => unitRules(u), zoneOf: warnZones(st) });
       warnMemo.full = rows;
-      warnMemo.partial = !moveRules.ready && !E.deploymentStatus(st).active; // the moves were left out
+      warnMemo.partial = !moveRules.ready && moveRules.status !== "failed" && !E.deploymentStatus(st).active; // the moves were left out while the rules load (once they have failed, the warnings shown are all there will be)
     }
   } catch (e) { console.warn("warnings", e); return warnRows; }
   warnMemo.key = key; warnMemo.live = live; warnRows = rows;
@@ -3376,6 +3378,7 @@ setInterval(async () => {
     if (id) { if (await loadGame(id)) toast("Loaded " + (games.find((g) => g.id === id)?.name || "game")); }
     else startSince = 0; // no games yet: the start screen offers Games right away
   } catch (e) { startSince = 0; toast("Couldn't open your game: " + e.message, 6000); }
+  finally { window.autoOpenSettled = true; } // tried, whatever came of it: the warnings layer may switch by itself again
 }, 700);
 
 // After a drag, a single-model unit's centre follows its model (dragging it in model mode moves the model only).
