@@ -1,5 +1,6 @@
 // Engine module: log. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
+import { stateChange } from "./history.js";
 import { catalog, findUnit, maxWounds, upgradeUnit } from "./datasheets.js";
 import { EPS, modelCenter, round2, unitDistance } from "./geometry.js";
 import { currentMoveCost, moveType } from "./routes.js";
@@ -345,6 +346,15 @@ export function savedStepTarget(events, kind, baseRevision) {
   return revision == null ? { error: "nothing" } : { revision };
 }
 
+/** The change a save stores (E.stateChange), carrying in e what describeChanges says about the save, so the AI's
+    event feed can report it without the state before. null when no exact change exists (save a keyframe). */
+export function recordChange(prior, next) {
+  const c = stateChange(prior, next);
+  if (!c) return null;
+  const e = describeChanges(prior, next);
+  if (e.length) c.e = e;
+  return c;
+}
 export function describeChanges(prev, next) {
   const out = [];
   if (!prev || !next) return out;

@@ -297,7 +297,7 @@ Deno.serve(async (req) => {
         const since = Math.floor(Number(a.since_revision) || 0), deadline = Date.now() + Math.min(25, Math.max(0, Number(a.wait_seconds) || 0)) * 1000;
         const gid = encodeURIComponent(String(a.game_id));
         let events: any[] = [], messages: any[] = [], resolved: any[] = [], head: any;
-        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq").then((r: any) => r[0]).catch(() => null);
+        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq,turn,kturn:next_state->turn").then((r: any) => r[0]).catch(() => null);
         const since_ts = sinceRow?.created_at;
         while (true) {
           head = (await api("tabletop_games?id=eq." + gid + "&select=revision,updated_at"))[0];
@@ -308,19 +308,22 @@ Deno.serve(async (req) => {
           await sleep(2000);
         }
         if (Number(head.revision) > since) {
-          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq&order=revision.asc&limit=20");
-          // Most rows hold only their change: its log part gives the entries the revision added or changed, and the game
-          // as it is now names the units. Rows with whole states (old rows, keyframes) are compared as before.
+          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq,turn,setup&order=revision.asc&limit=20");
+          // Most rows hold only their change: its log part gives the entries the revision added or changed (the game as it
+          // is now names the units), and its e the events describeChanges gave when it was saved. Rows with whole states
+          // (old rows, keyframes) are compared as before; a keyframe with no state before it reports its phase change.
           const now = rows.some((r: any) => !r.next_state) ? (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state : null;
-          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0;
+          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0, turn = sinceRow?.turn ?? sinceRow?.kturn ?? null;
+          const phaseOnly = (r: any) => E.describeChanges({ turn: turn || {} }, { turn: r.turn ?? r.next_state?.turn ?? turn ?? {}, setup: r.setup ?? r.next_state?.setup ?? now?.setup });
           // An undo saves an earlier state again; a redo re-applies one. Say so, so the AI knows a change was taken back.
           const took = (r: any) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : undefined;
           events = rows.map((r: any) => {
             let entries: any[], changes: any[], names: any;
             if (r.prior_state && r.next_state) { entries = E.revisionEntries(r.prior_state, r.next_state); changes = E.describeChanges(r.prior_state, r.next_state); names = r.next_state; }
-            else if (r.next_state) { entries = (r.next_state.log || []).filter((e: any) => !(Number(e.seq) <= seq)); changes = []; names = r.next_state; }
-            else { entries = E.changeEntries(r.change, seq); changes = E.changeSummary(r.change, now); names = now; }
+            else if (r.next_state) { entries = (r.next_state.log || []).filter((e: any) => !(Number(e.seq) <= seq)); changes = phaseOnly(r); names = r.next_state; }
+            else { entries = E.changeEntries(r.change, seq); changes = r.change?.e ?? phaseOnly(r); names = now; }
             seq = Number(r.log_seq ?? r.klog) || seq;
+            turn = r.turn ?? r.next_state?.turn ?? turn;
             return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e: any) => E.entryText(e, names)), changes: changes.slice(0, 40) };
           });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);
@@ -517,7 +520,15 @@ Deno.serve(async (req) => {
         if (a.expected_revision == null || !Number.isInteger(expected)) throw Error("expected_revision required: the game revision you last saw (get_events_since or get_turn_brief)");
         if (!a.proposal_id) throw Error("proposal_id required");
         // The database checks the revision, resolves the proposal and commits it in one transaction, marked as resolved in chat.
-        const r = await api("rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: String(a.proposal_id), p_approved: a.approved, p_expected_revision: expected, p_via: "chat" }) });
+        // An approval sends what the proposal changes from the saved game, so the history stores that and not a whole copy
+        // (the database refuses it unless the proposal is based on the game's current revision, which is the base here).
+        let change = null;
+        if (a.approved) {
+          const [pr] = await api("tabletop_proposals?id=eq." + encodeURIComponent(String(a.proposal_id)) + "&select=game_id,based_on_revision,proposed_state");
+          const [g] = pr ? await api("tabletop_games?id=eq." + encodeURIComponent(String(pr.game_id)) + "&select=revision,state") : [];
+          if (pr && g && Number(pr.based_on_revision) === Number(g.revision) && Number(g.revision) === expected) change = E.recordChange(g.state, pr.proposed_state);
+        }
+        const r = await api("rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: String(a.proposal_id), p_approved: a.approved, p_expected_revision: expected, p_via: "chat", p_change: change }) });
         const revision = r.revision == null ? null : Number(r.revision);
         return reply(result({ game_id: r.game_id, proposal_id: r.proposal_id, status: r.status, committed: r.status === "accepted", revision, resolved_via: r.resolved_via, already_resolved: !!r.already_resolved,
           next: revision == null ? undefined : "Call get_events_since(since_revision=" + revision + ", wait_seconds=25) for what happens next." }));

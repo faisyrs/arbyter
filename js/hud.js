@@ -280,7 +280,7 @@ window.noteSaved = (gid, rev, state, action, change) => { if (!gid) return; if (
     keyframe) when that state isn't known here. */
 window.saveChange = (state) => {
   const base = cloudGameId && cloudRevision != null ? savedHist().peek(cloudRevision) : null;
-  return base ? E.stateChange(base, state) : null;
+  return base ? E.recordChange(base, state) : null;
 };
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */

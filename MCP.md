@@ -270,8 +270,10 @@ only on a game's first save, as revision 0. The state at a revision is rebuilt f
 it by applying the changes after it (`E.stateAt`); rows saved before changes were stored hold whole states and read
 as keyframes. The app holds the open game's history in memory (`E.historyCache`): saves send their change, and undo,
 redo and roll back rebuild states there, fetching the rows once when they reach back before the game was opened.
-`get_events_since` reads each revision's entries from its change and names units from the game as it is now; its
-`changes` for such rows give new values only (`E.changeSummary`). Nothing is deleted: undo saves
+`get_events_since` reads each revision's entries from its change, naming units from the game as it is now, and its
+`changes` from the events the save recorded with its change (`E.recordChange` stores `E.describeChanges` in the
+change's `e`), so they read the same as for rows with whole states. A keyframe saved without the state before it
+reports only its phase change. Nothing is deleted: undo saves
 an earlier state again as a revision with action `undo`, and redo re-applies an undone one with action `redo`.
 `E.savedHistory` works out which revisions are still in effect. `get_events_since` reports undo and redo revisions
 with their action and changes like any other revision, plus a `note` saying a change was taken back or re-applied, and

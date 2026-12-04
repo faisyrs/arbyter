@@ -100,13 +100,13 @@ function footprintsFromSheet(sheet) {
     return m ? { kind: "base", w: +m[1], l: +m[1] } : null;
   };
   const kinds = {};
-  for (const [, who, size2] of text.matchAll(/\(\s*([A-Za-z][A-Za-z' -]*?)\s+(\d[^)]*mm)\s*\)/g)) {
-    const fp = one(size2);
+  for (const [, who, size3] of text.matchAll(/\(\s*([A-Za-z][A-Za-z' -]*?)\s+(\d[^)]*mm)\s*\)/g)) {
+    const fp = one(size3);
     if (fp) kinds[who.trim()] = fp;
   }
   const main = text.replace(/\([^)]*\)/g, "");
-  const hull = /\b(model|hull)\b/i.test(main), size = one(main);
-  const unit = hull ? size ? { ...size, kind: "hull" } : null : size;
+  const hull = /\b(model|hull)\b/i.test(main), size2 = one(main);
+  const unit = hull ? size2 ? { ...size2, kind: "hull" } : null : size2;
   return { unit, kinds };
 }
 function applyFootprints(u, sheet) {
@@ -2101,6 +2101,62 @@ function correctSheets(sheets, fixes) {
 // js/engine/history.js
 var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
 var isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+var size = (x) => JSON.stringify(x).length;
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+  if (!isObj(a) || !isObj(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k]));
+}
+var TOP_KEYS = { units: "id", log: "seq" };
+function listKey(top, k, a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return null;
+  if (top && TOP_KEYS[k]) return TOP_KEYS[k];
+  return [...a, ...b].length && [...a, ...b].every((x) => isObj(x) && x.mid != null) ? "mid" : null;
+}
+var keyed = (list, k) => list.every((x) => isObj(x) && x[k] != null) && new Set(list.map((x) => String(x[k]))).size === list.length;
+var prune = (p) => {
+  for (const [k, v] of Object.entries(p)) if (k !== "k" && (Array.isArray(v) ? !v.length : !Object.keys(v).length)) delete p[k];
+  return p;
+};
+function diffObject(a, b, top) {
+  const p = { s: {}, d: [], p: {} };
+  for (const k of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (!Object.hasOwn(b, k)) {
+      p.d.push(k);
+      continue;
+    }
+    if (!Object.hasOwn(a, k)) {
+      p.s[k] = b[k];
+      continue;
+    }
+    if (sameJson(a[k], b[k])) continue;
+    const lk = listKey(top, k, a[k], b[k]);
+    const sub = isObj(a[k]) && isObj(b[k]) ? diffObject(a[k], b[k], false) : lk ? diffList(a[k], b[k], lk) : null;
+    if (sub && (top && TOP_KEYS[k] || size(sub) < size(b[k]))) p.p[k] = sub;
+    else p.s[k] = b[k];
+  }
+  return prune(p);
+}
+function diffList(a, b, k) {
+  if (!keyed(a, k) || !keyed(b, k)) return null;
+  const was = new Map(a.map((x) => [String(x[k]), x])), now = new Set(b.map((x) => String(x[k])));
+  const p = { k, s: [], d: a.filter((x) => !now.has(String(x[k]))).map((x) => x[k]), p: {} };
+  for (const x of b) {
+    const o = was.get(String(x[k]));
+    if (!o || k === "seq") {
+      if (!sameJson(o, x)) p.s.push(x);
+      continue;
+    }
+    if (sameJson(o, x)) continue;
+    const sub = diffObject(o, x, false);
+    if (k === "id" || size(sub) < size(x)) p.p[String(x[k])] = sub;
+    else p.s.push(x);
+  }
+  prune(p);
+  return sameJson(applyList(json(a), p), b) ? p : null;
+}
 function applyObject(o, p) {
   for (const k of p.d || []) delete o[k];
   for (const [k, v] of Object.entries(p.s || {})) o[k] = json(v);
@@ -2126,29 +2182,16 @@ function applyList(list, p) {
   });
   return [...out, ...[...set.values()].map(json)];
 }
+function stateChange(prior, next) {
+  const a = json(prior), b = json(next);
+  if (!isObj(a) || !isObj(b)) return null;
+  const c = diffObject(a, b, true);
+  return sameJson(applyObject(json(a), c), b) ? c : null;
+}
 function changeEntries(change, since = 0) {
   if (change?.p?.log) return change.p.log.s || [];
   if (Array.isArray(change?.s?.log)) return change.s.log.filter((e) => !(Number(e?.seq) <= Number(since)));
   return [];
-}
-function changeSummary(change, state2) {
-  const out = [], name = (id) => (state2?.units || []).find((u) => String(u.id) === String(id))?.name ?? "a unit";
-  const turn = change?.s?.turn ?? (change?.p?.turn ? applyObject(json(state2?.turn) || {}, change.p.turn) : null);
-  if (turn && (change.s?.turn || ["round", "active", "phase"].some((k) => change.p.turn.s?.[k] != null))) out.push({ type: "phase", turn: { round: turn.round, active: turn.active, phase: turn.phase } });
-  for (const [side, sp] of Object.entries(change?.p?.score?.p || {})) for (const k of ["primary", "secondary", "cp"]) if (sp.s?.[k] != null) out.push({ type: "score", side, kind: k, to: sp.s[k] });
-  const units = change?.p?.units;
-  if (units) {
-    for (const id of units.d || []) out.push({ type: "removed", unit: name(id), id });
-    for (const u of units.s || []) out.push({ type: "added", unit: u.name, id: u.id });
-    for (const [id, up] of Object.entries(units.p || {})) {
-      const s = up.s || {};
-      if (s.locationState) out.push({ type: "location", unit: name(id), id, to: s.locationState });
-      else if (s.x != null || s.y != null || s.angle != null) out.push({ type: "moved", unit: name(id), id, to: [s.x, s.y].filter((v) => v != null) });
-      if (up.p?.models || s.models) out.push({ type: "models", unit: name(id), id });
-      if (s.effects) out.push({ type: "effects", unit: name(id), id, effects: s.effects.map((e) => e.label) });
-    }
-  }
-  return out;
 }
 
 // js/engine/rules.js
@@ -3282,6 +3325,13 @@ function threatMap(state2, side, limit = 3) {
     nearest: theirs.map((v) => ({ id: v.id, name: v.name, d: round2(unitDistance(u, v)) })).sort((a, b) => a.d - b.d).slice(0, limit)
   }));
 }
+function recordChange(prior, next) {
+  const c = stateChange(prior, next);
+  if (!c) return null;
+  const e = describeChanges(prior, next);
+  if (e.length) c.e = e;
+  return c;
+}
 function describeChanges(prev, next) {
   const out = [];
   if (!prev || !next) return out;
@@ -4109,7 +4159,7 @@ Deno.serve(async (req) => {
         const since = Math.floor(Number(a.since_revision) || 0), deadline = Date.now() + Math.min(25, Math.max(0, Number(a.wait_seconds) || 0)) * 1e3;
         const gid = encodeURIComponent(String(a.game_id));
         let events = [], messages = [], resolved = [], head;
-        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq").then((r) => r[0]).catch(() => null);
+        const sinceRow = await api("tabletop_events?game_id=eq." + gid + "&revision=eq." + since + "&select=created_at,log_seq,klog:next_state->logSeq,turn,kturn:next_state->turn").then((r) => r[0]).catch(() => null);
         const since_ts = sinceRow?.created_at;
         while (true) {
           head = (await api("tabletop_games?id=eq." + gid + "&select=revision,updated_at"))[0];
@@ -4120,9 +4170,10 @@ Deno.serve(async (req) => {
           await sleep(2e3);
         }
         if (Number(head.revision) > since) {
-          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq&order=revision.asc&limit=20");
+          const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,klog:next_state->logSeq,turn,setup&order=revision.asc&limit=20");
           const now = rows.some((r) => !r.next_state) ? (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state : null;
-          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0;
+          let seq = Number(sinceRow?.log_seq ?? sinceRow?.klog) || 0, turn = sinceRow?.turn ?? sinceRow?.kturn ?? null;
+          const phaseOnly = (r) => describeChanges({ turn: turn || {} }, { turn: r.turn ?? r.next_state?.turn ?? turn ?? {}, setup: r.setup ?? r.next_state?.setup ?? now?.setup });
           const took = (r) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : void 0;
           events = rows.map((r) => {
             let entries, changes, names;
@@ -4132,14 +4183,15 @@ Deno.serve(async (req) => {
               names = r.next_state;
             } else if (r.next_state) {
               entries = (r.next_state.log || []).filter((e) => !(Number(e.seq) <= seq));
-              changes = [];
+              changes = phaseOnly(r);
               names = r.next_state;
             } else {
               entries = changeEntries(r.change, seq);
-              changes = changeSummary(r.change, now);
+              changes = r.change?.e ?? phaseOnly(r);
               names = now;
             }
             seq = Number(r.log_seq ?? r.klog) || seq;
+            turn = r.turn ?? r.next_state?.turn ?? turn;
             return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e) => entryText(e, names)), changes: changes.slice(0, 40) };
           });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);
@@ -4402,7 +4454,13 @@ Deno.serve(async (req) => {
         const expected = Number(a.expected_revision);
         if (a.expected_revision == null || !Number.isInteger(expected)) throw Error("expected_revision required: the game revision you last saw (get_events_since or get_turn_brief)");
         if (!a.proposal_id) throw Error("proposal_id required");
-        const r = await api("rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: String(a.proposal_id), p_approved: a.approved, p_expected_revision: expected, p_via: "chat" }) });
+        let change = null;
+        if (a.approved) {
+          const [pr] = await api("tabletop_proposals?id=eq." + encodeURIComponent(String(a.proposal_id)) + "&select=game_id,based_on_revision,proposed_state");
+          const [g] = pr ? await api("tabletop_games?id=eq." + encodeURIComponent(String(pr.game_id)) + "&select=revision,state") : [];
+          if (pr && g && Number(pr.based_on_revision) === Number(g.revision) && Number(g.revision) === expected) change = recordChange(g.state, pr.proposed_state);
+        }
+        const r = await api("rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: String(a.proposal_id), p_approved: a.approved, p_expected_revision: expected, p_via: "chat", p_change: change }) });
         const revision = r.revision == null ? null : Number(r.revision);
         return reply(result({
           game_id: r.game_id,

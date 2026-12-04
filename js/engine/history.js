@@ -13,7 +13,9 @@
      patched, so units' s holds only units added. Log entries are never patched: a changed entry is stored whole, so a
      revision's entries can be read from its change alone. The game's units and log are always list patches when
      they can be matched; elsewhere a patch is used only when it is shorter than the whole value.
-   - Any other list, and any list whose order changed, is set whole. */
+   - Any other list, and any list whose order changed, is set whole.
+   A saved change may also carry e: the events E.describeChanges gave for the save (see E.recordChange in log.js),
+   which the AI's event feed reports. Applying a change ignores it. */
 
 const json = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -108,28 +110,6 @@ export function changeEntries(change, since = 0) {
   return [];
 }
 
-/** What a change did to units, score and the turn, in the terms of E.describeChanges but without the values before
-    (a change holds only the new ones). state: a state that names the units (the latest one will do). */
-export function changeSummary(change, state) {
-  const out = [], name = (id) => (state?.units || []).find((u) => String(u.id) === String(id))?.name ?? "a unit";
-  const turn = change?.s?.turn ?? (change?.p?.turn ? applyObject(json(state?.turn) || {}, change.p.turn) : null);
-  if (turn && (change.s?.turn || ["round", "active", "phase"].some((k) => change.p.turn.s?.[k] != null))) out.push({ type: "phase", turn: { round: turn.round, active: turn.active, phase: turn.phase } });
-  for (const [side, sp] of Object.entries(change?.p?.score?.p || {})) for (const k of ["primary", "secondary", "cp"]) if (sp.s?.[k] != null) out.push({ type: "score", side, kind: k, to: sp.s[k] });
-  const units = change?.p?.units;
-  if (units) {
-    for (const id of units.d || []) out.push({ type: "removed", unit: name(id), id });
-    for (const u of units.s || []) out.push({ type: "added", unit: u.name, id: u.id });
-    for (const [id, up] of Object.entries(units.p || {})) {
-      const s = up.s || {};
-      if (s.locationState) out.push({ type: "location", unit: name(id), id, to: s.locationState });
-      else if (s.x != null || s.y != null || s.angle != null) out.push({ type: "moved", unit: name(id), id, to: [s.x, s.y].filter((v) => v != null) });
-      if (up.p?.models || s.models) out.push({ type: "models", unit: name(id), id });
-      if (s.effects) out.push({ type: "effects", unit: name(id), id, effects: s.effects.map((e) => e.label) });
-    }
-  }
-  return out;
-}
-
 const isKeyRow = (r) => r?.next_state != null;
 /** Each row's state, from the first keyframe in rows (or from start, the state before the first row). */
 export function rebuildStates(rows, start) {
@@ -167,7 +147,8 @@ export function historyPoint(r) {
 /* The app's memory of one game's saved history: each known revision as a whole state (a keyframe) or as its change,
    the last few states it rebuilt, and the list of revisions and their actions while it is known to be complete.
    A state is rebuilt from memory when its revision and every one back to a keyframe are known; otherwise
-   load(revision, upTo) fetches the rows from the nearest keyframe at or before revision up to upTo, once. */
+   load(revision, upTo, from) fetches the rows from `from` (when memory can rebuild the revision before it), else from
+   the nearest keyframe at or before revision, up to upTo, once. */
 export function historyCache({ load, recent = 4 }) {
   let rows = new Map(), memo = new Map(), list = null, listRev = null;
   const remember = (rev, s) => { memo.delete(rev); memo.set(rev, s); while (memo.size > recent) memo.delete(memo.keys().next().value); };
@@ -210,8 +191,11 @@ export function historyCache({ load, recent = 4 }) {
       rev = Number(rev);
       let s = build(rev);
       if (!s) {
-        const game = h.game, above = [...rows.keys()].filter((r) => r > rev);
-        const got = await load(rev, above.length ? Math.min(...above) - 1 : rev);
+        // Fetch only what memory lacks: from just after the newest revision below rev it can rebuild (else from the
+        // nearest keyframe), up to just below the lowest revision above rev it holds.
+        const game = h.game, held = [...rows.keys()], above = held.filter((r) => r > rev);
+        const from = held.filter((r) => r < rev).sort((x, y) => y - x).find((r) => build(r));
+        const got = await load(rev, above.length ? Math.min(...above) - 1 : rev, from == null ? undefined : from + 1);
         if (h.game !== game) throw Error("The game changed while its history was loading");
         for (const r of got || []) if (!rows.has(Number(r.revision))) rows.set(Number(r.revision), isKeyRow(r) ? { state: json(r.next_state) } : { change: json(r.change) });
         s = build(rev);

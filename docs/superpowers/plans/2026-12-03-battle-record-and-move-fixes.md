@@ -139,56 +139,50 @@ test("a correction line names its move type and route", () => {
 ### Task 3: Saved history stores only what changed
 
 Mike: store changes, keep snapshots in the app so undo/redo is fast, and never need an inverse for every
-operation or a replay from the start. Design: keyframes plus per-save changes, rebuilt by one engine function.
+operation or a replay from the start. Design: a keyframe at a game's first save, then field-level changes, rebuilt
+by one engine function.
 
 **Files:**
 - Create: `supabase/migrations/20261204_tabletop_history_changes.sql`
 - Create: `js/engine/history.js` (exported through `js/engine.js`)
-- Modify: `js/hud.js` (undo/redo `savedStep`, proposal rebase, end of deployment, replay loader, branch)
-- Modify: `supabase/functions/battlefield-mcp/server.ts` (`get_events_since`)
+- Modify: `js/engine/log.js` (`recordChange`), `js/hud.js` (undo/redo `savedStep`, proposal rebase, end of
+  deployment, replay loader, branch), `index.html` (saves, loads, approvals)
+- Modify: `supabase/functions/battlefield-mcp/server.ts` (`get_events_since`, `commit_move`)
 - Modify: `MCP.md`, `AGENTS.md` (history model, one paragraph each)
 - Test: `test/history.test.js` (engine), `test/mcp.harness.test.js` (stubbed PostgREST)
 
 **Interfaces:**
-- A save's change, `E.stateChange(prior, next)` → `{units:{set:[unit,...], removed:[id,...]}, keys:{set:{k:v},
-  removed:[k]}, log:{set:[entry,...], removed:[seq,...]}}`: whole units that differ (by id), top-level keys
-  that differ, log entries added, changed or removed. A save that moves one unit stores that one unit.
-- `E.applyChange(state, change)` → the next state. `E.stateChange(a, b)` applied to `a` gives `b` exactly
-  (deep-equal), for any two states.
-- `tabletop_events` gains `change jsonb` and `keyframe boolean`. A keyframe row stores the full state in
-  `next_state` (the log included); other rows store only `change`, with `next_state` and `prior_state` null.
-  A save is a keyframe when the phase or round changed, or when 20 saves have passed since the last keyframe.
-- `tabletop_commit(p_game, p_expected_revision, p_state, p_action, p_change jsonb default null)`: the app
-  sends the full state for the game row and the change it computed; the function stores the keyframe or the
-  change (a null `p_change` is stored as a keyframe). `tabletop_resolve_proposal` the same.
-- `E.stateAt(rows)`: given the nearest keyframe at or before revision r and the change rows after it up to r,
-  returns the full state at r. The app and the MCP server both use it: fetch from the keyframe to r
-  (`revision >= keyframe and <= r`), never from the start of the game.
+- A save's change, `E.stateChange(prior, next)`: a nested patch, field by field. An object patch is
+  `{s, d, p}` (keys set whole, keys deleted, keys patched); a list patch `{k, s, d, p}` matches items by `k`
+  (units by id, log by seq, models by mid). Log entries are stored whole; other lists, and lists whose order
+  changed, are set whole. A moved unit stores only its new positions. null when the patch can't rebuild `next`
+  exactly (the save becomes a keyframe).
+- `E.applyChange(state, change)` gives the next state exactly (deep-equal).
+- `E.recordChange(prior, next)`: the change a save sends, carrying in `e` the events `E.describeChanges` gives,
+  which the AI's event feed reports.
+- `tabletop_events` gains `change`, `keyframe`, `turn`, `log_seq` and `setup`. A keyframe row stores the full
+  state in `next_state`; other rows store only `change`. A save is a keyframe only when there is no exact base:
+  a game's first save (which also keeps `prior_state`, revision 0) and any save sent without a change.
+- `tabletop_commit(p_game, p_expected_revision, p_state, p_action, p_change jsonb default null)` and
+  `tabletop_resolve_proposal(..., p_change)`: the caller sends the full state for the game row and the change.
+  The app and `commit_move` both send one.
+- `E.stateAt(rows)`: the state at the last row, from the nearest keyframe and the changes after it.
 - `tabletop_branch` takes the state the app rebuilt (`p_state`) instead of reading history itself.
-- The app keeps the rebuilt states of recent revisions in memory, back to the start of the 8th phase before the
-  current one, so undo and redo there are instant; further back it fetches from the nearest keyframe.
+- `E.historyCache`: the app holds the open game's history in memory (keyframe plus change rows, and the last few
+  rebuilt states); a reach back before the game was opened fetches the missing rows once.
+- `get_events_since` reads each revision's log entries from its change (`E.changeEntries`) and its events from
+  the change's `e`; it reads no keyframe.
 - Old history rows (full `prior_state`/`next_state`, no `change`) read as keyframes; nothing is converted.
 
-- [ ] **Step 1: Failing tests**
-
-```js
-test("stateChange then applyChange rebuilds the next state exactly", ...);        // moves, damage, effects, log edits, a unit removed
-test("a save that moves one unit stores that unit only", ...);
-test("stateAt rebuilds a revision from its keyframe and the changes after it", ...);
-test("undo three saves back restores that save's log, though a move entry was updated in place since", ...);
-test("an undo that removed entries is undone by redo", ...);
-test("get_events_since lists each revision's log entries from its change", ...);   // harness
-test("undo within the last 8 phases makes no network request", ...);               // hud, stubbed fetch
-```
-
-- [ ] **Step 2: Watch them fail.**
-- [ ] **Step 3: Engine** `history.js` (`stateChange`, `applyChange`, `stateAt`, `isKeyframe(prior, next, sinceKey)`).
-- [ ] **Step 4: Migration** (columns, `tabletop_commit`, `tabletop_resolve_proposal`, `tabletop_branch`).
-- [ ] **Step 5: Readers and the in-memory cache** (hud.js, server.ts).
-- [ ] **Step 6: Pass**; `npm test` green; commit — "Saved history keeps a full copy only at each phase and
-  otherwise just what each save changed, about 20 times smaller; recent undo and redo no longer wait on the
-  network".
-- [ ] **Step 7: Stop and ask Mike** to approve applying the migration.
+- [x] **Step 1: Failing tests** (`test/history.test.js`, harness: entries and events from changes, parity with
+  whole rows, chat approvals stored as changes).
+- [x] **Step 2: Watch them fail.**
+- [x] **Step 3: Engine** `history.js` (`stateChange`, `applyChange`, `stateAt`, `rebuildStates`, `historyCache`,
+  `changeEntries`, `historyPoint`) and `log.js` (`recordChange`).
+- [x] **Step 4: Migration** (columns, `tabletop_commit`, `tabletop_resolve_proposal`, `tabletop_branch`).
+- [x] **Step 5: Readers and the in-memory history** (hud.js, index.html, server.ts).
+- [x] **Step 6: Pass**; `npm test` green; commit.
+- [ ] **Step 7: Apply the migration** (the owner authorised the controller to apply, push and deploy).
 
 ### Task 4: Rule tagging reads movement rules correctly
 

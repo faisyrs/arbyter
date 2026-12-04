@@ -1,5 +1,5 @@
 // Saved history as keyframes plus per-save changes: E.stateChange, E.applyChange, E.stateAt, what a change says
-// (E.changeEntries, E.changeSummary) and the app's memory of a game's history (E.historyCache).
+// (E.changeEntries, E.recordChange) and the app's memory of a game's history (E.historyCache).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as E from "../js/engine.js";
@@ -109,14 +109,15 @@ test("an undo that removed entries is undone by redo", () => {
   assert.deepEqual(E.changeEntries(rows[3].change).map((e) => e.kind), ["stratagem", "dice"]);
 });
 
-test("changeSummary says what a change did to units and score, with the new values", () => {
+test("a recorded change carries what describeChanges says about the save, and still rebuilds the state", () => {
   const a = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30), inf(3, "p2", 30, 30)]);
   const b = structuredClone(a);
-  b.units[0].x = 14; b.units[1].locationState = "reserves"; b.units[1].models[0].slain = true; b.score.p1.primary = 5;
-  b.units = b.units.filter((u) => u.id !== 3); b.units.push(inf(4, "p1", 1, 1));
-  const out = E.changeSummary(E.stateChange(a, b), b);
-  assert.deepEqual(out.map((c) => [c.type, c.unit ?? c.side]), [["score", "p1"], ["removed", "a unit"], ["added", "U4"], ["moved", "U1"], ["location", "U2"], ["models", "U2"]]);
-  assert.deepEqual(out.find((c) => c.type === "moved").to, [14]);
+  b.units[0].x = 14; b.units[1].locationState = "reserves"; b.units[2].models.splice(0, 2); b.score.p1.primary = 5; b.turn.phase = "shooting";
+  const c = E.recordChange(a, b);
+  assert.deepEqual(c.e, E.describeChanges(a, b));
+  assert.deepEqual(c.e.map((x) => x.type), ["phase", "score", "moved", "location", "models"]);
+  assert.deepEqual(E.applyChange(a, c), JSON.parse(JSON.stringify(b)));
+  assert.equal(E.recordChange(a, structuredClone(a)).e, undefined, "nothing to say");
 });
 
 test("the app's memory rebuilds recent revisions without a network request", async () => {
@@ -151,13 +152,25 @@ test("reaching back before the game was opened fetches the rows once, then rebui
   for (let i = 1; i < 12; i++) { const s = structuredClone(states.at(-1)); s.units[0].x += 1; states.push(s); }
   const rows = saves(states);
   const loads = [];
-  const h = E.historyCache({ load: async (r, upTo) => { loads.push([r, upTo]); return fromKeyframe(rows, upTo).filter((x) => x.revision >= 1); } });
+  const h = E.historyCache({ load: async (r, upTo, from) => { loads.push([r, upTo, from]); return fromKeyframe(rows, upTo).filter((x) => x.revision >= (from ?? 1)); } });
   h.reset("g1");
   h.put(11, states[11]); // the game as loaded
   assert.deepEqual(await h.state(6), JSON.parse(JSON.stringify(states[6])));
-  assert.deepEqual(loads, [[6, 10]], "from the keyframe up to the loaded revision");
+  assert.deepEqual(loads, [[6, 10, undefined]], "from the keyframe up to the loaded revision");
   for (const r of [1, 3, 9, 10, 11]) assert.deepEqual(await h.state(r), JSON.parse(JSON.stringify(states[r])), "revision " + r);
   assert.equal(loads.length, 1);
+});
+
+test("a reach back starts after the newest state memory holds below it", async () => {
+  const states = [started([inf(1, "p1", 10, 10)])];
+  for (let i = 1; i < 12; i++) { const s = structuredClone(states.at(-1)); s.units[0].x += 1; states.push(s); }
+  const rows = saves(states);
+  const loads = [];
+  const h = E.historyCache({ load: async (r, upTo, from) => { loads.push([r, upTo, from]); return rows.filter((x) => x.revision >= from && x.revision <= upTo); } });
+  h.reset("g1");
+  h.put(4, states[4]); h.put(11, states[11]);
+  assert.deepEqual(await h.state(8), JSON.parse(JSON.stringify(states[8])));
+  assert.deepEqual(loads, [[8, 10, 5]], "only revisions 5 to 10");
 });
 
 test("historyPoint reads turn, log number and setup from new rows and from old ones", () => {
