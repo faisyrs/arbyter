@@ -179,3 +179,21 @@ test("historyPoint reads turn, log number and setup from new rows and from old o
   assert.deepEqual(E.historyPoint({ revision: 3, action: "move", kturn: { round: 1 }, klogSeq: 5, ksetup: null }),
     { revision: 3, action: "move", turn: { round: 1 }, logSeq: 5, setup: null });
 });
+
+test("saves made through actions store units and log entries one by one, never whole lists", () => {
+  let saved = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30), inf(3, "p1", 20, 10), inf(4, "p2", 20, 30)]);
+  const steps = [
+    { type: "move", unit: "U1", x: 13, y: 10 }, { type: "move", unit: "U3", x: 23, y: 12 }, { type: "move", unit: "U1", x: 14, y: 11 },
+    { type: "damage", unit: "U2", wounds: 2 }, { type: "score", side: "p1", kind: "primary", delta: 3, reason: "hold" }, { type: "phase", to: "next" },
+    { type: "move", unit: "U2", x: 12, y: 28 },
+  ];
+  for (const a of steps) {
+    const next = E.apply(structuredClone(saved), a, {}, { allow_overrun: true }).state;
+    E.recordSave(saved, next);
+    const c = E.stateChange(saved, next);
+    assert.ok(c, a.type);
+    assert.ok(!("units" in c.keys.set) && !("log" in c.keys.set), a.type + ": " + Object.keys(c.keys.set));
+    if (!E.isKeyframe(saved, next, 0)) assert.ok(c.units.set.length <= 2, a.type + " stores " + c.units.set.length + " units"); // a new phase is a keyframe anyway
+    saved = JSON.parse(JSON.stringify(next));
+  }
+});
