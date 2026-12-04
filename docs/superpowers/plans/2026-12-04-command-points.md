@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Engine purity (no DOM/network in `js/engine/`); no content names in tracked files (tests use invented rule and army names; "Waaagh"-style names are banned — use e.g. "Big Shout").
+- Engine purity (no DOM/network in `js/engine/`); no content names in tracked files (tests use invented rule and army names).
 - Numbers live in `js/ruleset.js`: add `cpPerRoundCap: 3` and `cpPerCommandPhase: 1`.
 - No code for old saved games.
 - Commit subjects describe the change for the player; rebuilt `dist/battlefield-mcp.js` committed with engine/server changes; `npm test` passes before each commit.
@@ -83,7 +83,7 @@
 
 **Files:** `js/hud.js` (score chip → panel; after a phase advance into a command phase; Objectives end-of-turn prompt; stratagem list; the existing Objectives CP row uses the panel's controls).
 
-- [ ] Step 1: Tapping the score chip opens "Command points": per side the CP with −/+ (`cp` action, source manual; − reason "spent"), "Gained this round g/3" (red with "over the 3-per-round cap (only if a rule allows it)" when over), and this round's ledger rows ("+1 command phase", "+1 Big Shout", "−2 Command Re-roll", "+1 discard: Card"). Keep "Victory points" reachable from the panel (a button to the current Objectives view).
+- [ ] Step 1: Tapping the score chip opens "Command points": per side the CP with −/+ (`cp` action, source manual; − reason "spent"), "Gained this round g/3" (red with "over the 3-per-round cap (only if a rule allows it)" when over), and this round's ledger rows ("+1 command phase", "+1 Big Shout", "−2 Stratagem Name", "+1 discard: Card"). Keep "Victory points" reachable from the panel (a button to the current Objectives view).
 - [ ] Step 2: When the table enters a command phase (after `advancePhase`, and when a game loads in one), for each side apply its `auto` offers with the `cp` action (with `key`) and toast "+1 CP: <rule>"; show non-auto offers in the panel and as a phase-bar chip "CP rules (n)" opening the panel, each with "+N CP" (and its reason).
 - [ ] Step 3: In the End of turn phase (Task 0) the objectives view shows: "You may discard secondaries for 1 CP each (3 per round)." Discard shows "+1 CP" or "no CP: the round's cap is reached".
 - [ ] Step 4: The stratagem list shows the side's `cpCostRule` rules (and the opponent's) as reminder lines at the top.
