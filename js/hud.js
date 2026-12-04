@@ -1286,7 +1286,8 @@ window.ensureMoveRules = ensureMoveRules;
 function updateTop() {
   const st = gs(), t = st.turn;
   const dep = E.deploymentStatus(st);
-  if (dep.pending) turnBtn.replaceChildren("Deployment");
+  if (E.musterActive(st)) turnBtn.replaceChildren("Muster");
+  else if (dep.pending) turnBtn.replaceChildren("Deployment");
   else if (dep.active) turnBtn.replaceChildren("Deployment", dep.next ? el("span", {}, " · ", el("span", { style: "color:" + SIDE_COLOR[dep.next] }, SIDE_SHORT[dep.next])) : " · done");
   else turnBtn.replaceChildren("R" + t.round + " · ", el("span", { style: "color:" + SIDE_COLOR[t.active] }, SIDE_SHORT[t.active]), " · ", el("span", { class: "ph" }, t.over ? "Game over" : E.PHASE_LABEL[t.phase] + (t.visit ? " (correcting)" : "")));
   scoreBtn.replaceChildren(...E.SIDES.flatMap((s, i) => [i ? " | " : "", el("span", { style: "color:" + SIDE_COLOR[s] }, SIDE_SHORT[s] + " "), el("b", {}, E.vpTotal(st.score[s])), el("span", { class: "cp" }, " " + st.score[s].cp + "CP")]));
@@ -1322,7 +1323,8 @@ async function finishMuster() {
   try {
     try { act({ type: "muster_done" }); } catch (e) { toast(e.message, 6000); return; }
     render();
-    if (await commit("save", "Muster done")) { clearLocalHistory(); openDeployment(); return; }
+    // Saved: the roll-off opens, unless another game was opened while it saved.
+    if (await commit("save", "Muster done")) { if (gid === cloudGameId) { clearLocalHistory(); openDeployment(); } return; }
     // Not saved: back to Muster, unless the game was reloaded (a conflict) or another game opened meanwhile.
     if (gid === cloudGameId && E.musterOver(gs())) { restoreSnap(back); toast("Muster done wasn't saved; the game is still in Muster. Try again.", 6000); }
   } finally { finishingMuster = false; render(); }

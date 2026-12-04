@@ -24,17 +24,19 @@ test("the Muster map label reads a map record: to choose, a plain board, or the 
 });
 
 test("Muster done acts, saves, clears local undo, then opens the roll-off; unsaved, the game stays in Muster", async () => {
-  const make = ({ refuse = false, saved = true, saving = false, online = true, conflict = false } = {}) => {
+  const make = ({ refuse = false, saved = true, saving = false, online = true, conflict = false, switchGame = false } = {}) => {
     const calls = [], game = { done: false };
+    let open = null;
     const env = {
-      E: { musterOver: () => game.done }, gs: () => ({}), cloudGameId: "g1", saving, online: () => online, refuseMove: () => false,
+      E: { musterOver: () => game.done }, gs: () => ({}), saving, online: () => online, refuseMove: () => false,
       stateNow: () => "before", restoreSnap: (s) => { calls.push("restore " + s); game.done = false; }, clearLocalHistory: () => calls.push("clear undo"),
       act: (a) => { if (refuse) throw Error("both sides need an army"); game.done = true; calls.push(a.type); }, render: () => {},
-      commit: async (kind, why) => { calls.push("commit " + kind + " " + why); if (conflict) game.done = false; return saved; },
+      commit: async (kind, why) => { calls.push("commit " + kind + " " + why); if (conflict) game.done = false; if (switchGame) open("g2"); return saved; },
       openDeployment: () => calls.push("roll-off"), toast: (m) => calls.push("toast " + m.split(":")[0].split(";")[0]),
     };
-    const fn = new Function(...Object.keys(env), "let finishingMuster = false;\n" + sourceOf("async function finishMuster(") + "\nreturn finishMuster;")(...Object.values(env));
-    return { fn, calls, game };
+    const made = new Function(...Object.keys(env), "let finishingMuster = false, cloudGameId = 'g1';\n" + sourceOf("async function finishMuster(") + "\nreturn { finishMuster, open: (g) => { cloudGameId = g; } };")(...Object.values(env));
+    open = made.open;
+    return { fn: made.finishMuster, calls, game };
   };
   const ok = make(); await ok.fn();
   assert.deepEqual(ok.calls, ["muster_done", "commit save Muster done", "clear undo", "roll-off"]);
@@ -46,6 +48,9 @@ test("Muster done acts, saves, clears local undo, then opens the roll-off; unsav
   // A conflict reloads the game from the cloud (still in Muster): nothing to put back over it.
   const conflict = make({ saved: false, conflict: true }); await conflict.fn();
   assert.deepEqual(conflict.calls, ["muster_done", "commit save Muster done"]);
+  // Another game opened while Muster done saved: its table gets no roll-off, and its undo stays.
+  const moved = make({ switchGame: true }); await moved.fn();
+  assert.deepEqual(moved.calls, ["muster_done", "commit save Muster done"]);
   const busy = make({ saving: true }); await busy.fn();
   assert.deepEqual(busy.calls, ["toast A save is in progress"]);
   const offline = make({ online: false }); await offline.fn();
@@ -102,4 +107,18 @@ test("a rolled map dropped in Muster comes off the board, so the next save doesn
   };
   assert.equal(run({ type: "player_setup", side: "p2", disposition: "Disruption" }), null);
   assert.deepEqual(run({ type: "player_setup", side: "p2", name: "Zed" }), { map: { id: "m-b" } });
+});
+
+test("the turn button reads Muster while the players muster", async () => {
+  const E = await import("../js/engine.js");
+  const el = (tag, attrs, ...kids) => kids.flat().map((k) => (typeof k === "string" ? k : k?.text ?? "")).join("");
+  const top = (st) => {
+    let shown = "";
+    const turnBtn = { replaceChildren: (...k) => { shown = k.map((x) => (typeof x === "string" ? x : x)).join(""); } }, scoreBtn = { replaceChildren: () => {} };
+    new Function("E", "gs", "turnBtn", "scoreBtn", "el", "SIDE_COLOR", "SIDE_SHORT", sourceOf("function updateTop(") + "\nupdateTop();")(E, () => E.upgradeState(st), turnBtn, scoreBtn, el, {}, { p1: "P1", p2: "P2" });
+    return shown;
+  };
+  const st = (muster) => ({ version: 2, board: { width: 44, height: 60 }, units: [], setup: { muster } });
+  assert.equal(top(st({})), "Muster");
+  assert.match(top(st({ done: true, map: { id: null, how: "preset" } })), /^R1 · /);
 });
