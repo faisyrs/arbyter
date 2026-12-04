@@ -274,6 +274,12 @@ test("while the players muster, the brief shows it and the AI cannot propose", a
     assert.match(lastReadme.join("\n"), /Muster/);
     const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }] });
     assert.match(r.error, /Muster happens at the table: the players pick armies and the map in the app before deployment/);
+    // The Muster refusal comes first, before any change is checked: an empty or a bad change, a single-unit proposal.
+    for (const [tool, args] of [["propose_changes", { changes: [] }], ["propose_changes", { changes: [{ op: "move", unit: "Nobody", x: 1, y: 1 }] }],
+      ["propose_move", { unit: "Nobody", x: 1, y: 1 }], ["propose_deployment", { unit: "Nobody", action: "deploy", x: 1, y: 1 }], ["propose_location", { unit: "Grunts", status: "reserves" }]]) {
+      const e = await call(tool, { game_id: "g1", ...args });
+      assert.match(e.error || "", /^Muster happens at the table/, tool + " " + JSON.stringify(args) + ": " + e.error);
+    }
     assert.equal(db.proposals.length, 0);
   } finally { db.game = saved; }
 });

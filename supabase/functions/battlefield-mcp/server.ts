@@ -234,8 +234,10 @@ Deno.serve(async (req) => {
   // Take back the AI's pending proposals in a game (all of them, or one), so the player only sees what still stands.
   const withdraw = async (gameId: string, id?: string) =>
     api("tabletop_proposals?game_id=eq." + encodeURIComponent(gameId) + "&status=eq.pending" + (id ? "&id=eq." + encodeURIComponent(id) : "") + "&select=id", { method: "PATCH", body: JSON.stringify({ status: "withdrawn" }) }).catch(() => []);
+  // The AI proposes nothing while the players muster; checked before any change is, so this is the refusal it gets.
+  const notInMuster = (game: any) => { if (E.musterActive(game.state)) throw Error("Muster happens at the table: the players pick armies and the map in the app before deployment"); return game; };
   const propose = async (game: any, next: any, note: string) => {
-    if (E.musterActive(game.state)) throw Error("Muster happens at the table: the players pick armies and the map in the app before deployment");
+    notInMuster(game);
     // A new proposal revises the AI's earlier ones: they are withdrawn unless the AI asked to keep them.
     if (!a.keep_pending) await withdraw(game.id);
     // Log the AI's moves and placements, mark every entry it added as the AI's, and keep its note with them.
@@ -342,7 +344,7 @@ Deno.serve(async (req) => {
         return reply(result({ revision: Number(head.revision), changed: Number(head.revision) > since, events, proposals: resolved, messages: messages.map((x: any) => ({ from: x.author + (x.side ? ":" + x.side : ""), text: x.body, at: x.created_at })) }));
       }
       case "propose_changes": {
-        const game = await loadGame(a.game_id);
+        const game = notInMuster(await loadGame(a.game_id));
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
         const r = await applyChanges(next, a.changes, { allow_overrun: !!a.allow_overrun });
@@ -356,7 +358,7 @@ Deno.serve(async (req) => {
         return reply(result({ withdrawn: (rows || []).map((r: any) => r.id) }));
       }
       case "propose_move": case "propose_location": case "propose_deployment": {
-        const game = await loadGame(a.game_id);
+        const game = notInMuster(await loadGame(a.game_id));
         const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation, route: a.route, model_routes: a.model_routes } : { op: name === "propose_location" ? "location" : "deploy", ...a };
         const next = structuredClone(game.state);
         const r = await applyChanges(next, [change], { allow_overrun: false });

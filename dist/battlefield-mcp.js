@@ -4278,8 +4278,12 @@ Deno.serve(async (req) => {
     return { m, ctx: terrainContext(m?.features || [], state2.obstacles) };
   };
   const withdraw = async (gameId, id) => api("tabletop_proposals?game_id=eq." + encodeURIComponent(gameId) + "&status=eq.pending" + (id ? "&id=eq." + encodeURIComponent(id) : "") + "&select=id", { method: "PATCH", body: JSON.stringify({ status: "withdrawn" }) }).catch(() => []);
-  const propose = async (game, next, note) => {
+  const notInMuster = (game) => {
     if (musterActive(game.state)) throw Error("Muster happens at the table: the players pick armies and the map in the app before deployment");
+    return game;
+  };
+  const propose = async (game, next, note) => {
+    notInMuster(game);
     if (!a.keep_pending) await withdraw(game.id);
     recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" \xB7 \u26A0")[0] });
     const p = await api("tabletop_proposals", { method: "POST", body: JSON.stringify({ game_id: game.id, based_on_revision: game.revision, proposed_state: next, note: String(note || "AI proposal").slice(0, 500) }) });
@@ -4404,7 +4408,7 @@ Deno.serve(async (req) => {
         return reply(result({ revision: Number(head.revision), changed: Number(head.revision) > since, events, proposals: resolved, messages: messages.map((x) => ({ from: x.author + (x.side ? ":" + x.side : ""), text: x.body, at: x.created_at })) }));
       }
       case "propose_changes": {
-        const game = await loadGame(a.game_id);
+        const game = notInMuster(await loadGame(a.game_id));
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
         const r = await applyChanges(next, a.changes, { allow_overrun: !!a.allow_overrun });
@@ -4420,7 +4424,7 @@ Deno.serve(async (req) => {
       case "propose_move":
       case "propose_location":
       case "propose_deployment": {
-        const game = await loadGame(a.game_id);
+        const game = notInMuster(await loadGame(a.game_id));
         const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation, route: a.route, model_routes: a.model_routes } : { op: name === "propose_location" ? "location" : "deploy", ...a };
         const next = structuredClone(game.state);
         const r = await applyChanges(next, [change], { allow_overrun: false });
