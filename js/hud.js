@@ -282,7 +282,7 @@ async function commit(action = "turn", why = "") {
     window.beforeSave();
     const gid = cloudGameId, state = JSON.parse(JSON.stringify(cloudState())), journalled = (state.journal || []).length;
     const change = window.saveChange(state);
-    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: change } });
+    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: change ?? null } });
     window.noteSaved(gid, Number(rev), state, action, change);
     cloudRevision = Number(rev);
     savedRedo = { at: cloudRevision, n: 0 }; // a new save ends the chance to redo
@@ -361,7 +361,7 @@ async function savedStep(kind) {
     // Save first, against the revision the step was worked out from; the table shows the state only once it is saved.
     let rev;
     const change = window.saveChange(state);
-    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: game, p_expected_revision: base, p_state: state, p_action: kind, p_change: change } }); }
+    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: game, p_expected_revision: base, p_state: state, p_action: kind, p_change: change ?? null } }); }
     catch (e) {
       if (!/Revision conflict/.test(e.message)) throw e;
       toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest();

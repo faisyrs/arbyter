@@ -20,14 +20,14 @@ alter table public.tabletop_events drop constraint if exists tabletop_events_sta
 alter table public.tabletop_events add constraint tabletop_events_state_or_change
   check (keyframe = (next_state is not null) and (keyframe or change is not null)) not valid;
 
--- The four-argument form is replaced by one whose extra argument has a default, so a four-argument call still resolves
--- to it (two overloads would make that call ambiguous).
-drop function if exists public.tabletop_commit(uuid, bigint, jsonb, text);
+-- The new form sits beside the four-argument one, which callers no longer use: p_change has no default, so a call
+-- naming it reaches this form and one that doesn't reaches the old one. The old forms are dropped by
+-- 20261204_tabletop_history_drop_old.sql.
 
 -- Save p_state as the game's next revision. p_change: what changed since the state saved at p_expected_revision, as the
 -- caller computed it; the row stores it unless the save is a keyframe.
 create or replace function public.tabletop_commit(p_game uuid, p_expected_revision bigint, p_state jsonb,
-  p_action text default 'save', p_change jsonb default null)
+  p_action text, p_change jsonb)
 returns bigint language plpgsql security definer set search_path = '' as $$
 declare old_game public.tabletop_games%rowtype; new_revision bigint; key boolean;
 begin
@@ -71,8 +71,7 @@ $$;
 revoke all on function public.tabletop_mark_via(jsonb, bigint, text) from public, anon;
 grant execute on function public.tabletop_mark_via(jsonb, bigint, text) to authenticated, service_role;
 
--- The four-argument form is replaced by one whose extra argument has a default, so the existing calls still resolve to it.
-drop function if exists public.tabletop_resolve_proposal(uuid, boolean, bigint, text);
+-- The new form sits beside the old one: p_change has no default, so a call naming it (null included) reaches this form.
 
 -- Approve or reject the caller's proposal.
 --  * Resolving it the way it was already resolved returns that outcome again (already_resolved = true); resolving it
@@ -84,8 +83,8 @@ drop function if exists public.tabletop_resolve_proposal(uuid, boolean, bigint, 
 --  * An approval commits the proposed state, with the proposal's log entry marked with p_via. p_change: what the
 --    proposal changes from the state saved at its revision; it is marked the same way, and dropped (the save becomes a
 --    keyframe) when it lacks a marked entry.
-create or replace function public.tabletop_resolve_proposal(p_proposal uuid, p_approved boolean,
-  p_expected_revision bigint default null, p_via text default 'app', p_change jsonb default null)
+create or replace function public.tabletop_resolve_proposal(p_proposal uuid, p_approved boolean, p_change jsonb,
+  p_expected_revision bigint default null, p_via text default 'app')
 returns jsonb language plpgsql security invoker set search_path = '' as $$
 declare
   p public.tabletop_proposals%rowtype;
@@ -146,12 +145,12 @@ begin
  return jsonb_build_object('proposal_id', p.id, 'game_id', p.game_id, 'status', p.status, 'revision', p.resolved_revision,
    'resolved_via', p.resolved_via, 'resolved_at', p.resolved_at, 'already_resolved', false);
 end $$;
-revoke all on function public.tabletop_resolve_proposal(uuid, boolean, bigint, text, jsonb) from public, anon;
-grant execute on function public.tabletop_resolve_proposal(uuid, boolean, bigint, text, jsonb) to authenticated, service_role;
+revoke all on function public.tabletop_resolve_proposal(uuid, boolean, jsonb, bigint, text) from public, anon;
+grant execute on function public.tabletop_resolve_proposal(uuid, boolean, jsonb, bigint, text) to authenticated, service_role;
 
 -- A branch: a new game whose first state is p_state, the state the caller rebuilt for p_revision of p_game (revision
 -- 0: the state before the first save). Runs as the caller, so row-level security limits it to the caller's own games.
-drop function if exists public.tabletop_branch(uuid, bigint, text);
+-- Beside the old three-argument form, which callers no longer use.
 create or replace function public.tabletop_branch(p_game uuid, p_revision bigint, p_name text, p_state jsonb)
 returns uuid language plpgsql security invoker set search_path = '' as $$
 declare g public.tabletop_games%rowtype; new_id uuid;
@@ -170,3 +169,5 @@ begin
 end $$;
 revoke all on function public.tabletop_branch(uuid, bigint, text, jsonb) from public, anon;
 grant execute on function public.tabletop_branch(uuid, bigint, text, jsonb) to authenticated;
+
+notify pgrst, 'reload schema';

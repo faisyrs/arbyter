@@ -4462,7 +4462,7 @@ Deno.serve(async (req) => {
           const [g] = pr ? await api("tabletop_games?id=eq." + encodeURIComponent(String(pr.game_id)) + "&select=revision,state") : [];
           if (pr && g && Number(pr.based_on_revision) === Number(g.revision) && Number(g.revision) === expected) change = recordChange(g.state, pr.proposed_state);
         }
-        const r = await api("rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: String(a.proposal_id), p_approved: a.approved, p_expected_revision: expected, p_via: "chat", p_change: change }) });
+        const r = await api("rpc/tabletop_resolve_proposal", { method: "POST", body: JSON.stringify({ p_proposal: String(a.proposal_id), p_approved: a.approved, p_expected_revision: expected, p_via: "chat", p_change: change ?? null }) });
         const revision = r.revision == null ? null : Number(r.revision);
         return reply(result({
           game_id: r.game_id,
