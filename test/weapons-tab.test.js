@@ -382,4 +382,6 @@ test("the Movement paths layer shows each route's centre lines over its shadow; 
   assert.match(draw, /if \(all\) \{[\s\S]*shadowOf\(u, v\.routes\)[\s\S]*g\.fill\("nonzero"\)/, "the shadow is drawn only with the layer on");
   assert.match(draw, /if \(!all && !red && !trail\) continue;/, "red legs and the live trail show whatever the layer");
   assert.match(hud, /E\.routeShadow\(u, i, r\)/, "the shadow comes from the engine");
+  assert.match(draw, /globalAlpha = 0\.3; g\.fillStyle = FILL\[u\.side\]/, "the shadow is in the side's strong colour, not its pale tint");
+  assert.match(draw, /strokeStyle = "#1b1b1b"; g\.lineWidth = 4\.5/, "the centre line has a dark edge so it reads on pale ground");
 });

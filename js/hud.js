@@ -939,7 +939,7 @@ window.finishRoute = (d) => {
   }
 };
 /** The routes on the board, under the models: the selected unit's and every unit's moved this phase. With the Movement
-    paths layer on, each model's centre line is drawn faintly in the side's tint with corners as dots, over the route's
+    paths layer on, each model's centre line is drawn in the side's colour with a dark edge and corners as dots, over the route's
     shadow (the ground its bases cover along the way), and a route seen again on a correction visit is dashed. Whatever
     the layer, a leg with a problem is red (with a red ring at the flagged model), and while dragging the path drawn so far
     is a dotted trail. */
@@ -960,7 +960,7 @@ window.drawRoutes = function (g) {
       const stored = Array.isArray(u.routes) && u.routes.length === u.models.length;
       const { v, raw } = routeView(u);
       if (all && Array.isArray(u.priorRoutes)) {
-        g.save(); g.globalAlpha = 0.3; g.strokeStyle = DOT[u.side] || "#ccc"; g.lineWidth = 2; g.setLineDash([6, 5]);
+        g.save(); g.globalAlpha = 0.6; g.strokeStyle = FILL[u.side] || "#888"; g.lineWidth = 2; g.setLineDash([6, 5]);
         for (const r of u.priorRoutes) if (r?.length > 1) { g.beginPath(); r.forEach((p, k) => (k ? g.lineTo(p[0] * Sx, p[1] * Sx) : g.moveTo(p[0] * Sx, p[1] * Sx))); g.stroke(); }
         g.restore();
       }
@@ -969,7 +969,7 @@ window.drawRoutes = function (g) {
       const bad = new Set((chk?.issues || []).filter((i) => i.leg != null).map((i) => i.model + ":" + i.leg));
       if (all) {
         // The shadow: every step's covered ground in one path, filled once, so overlaps don't darken.
-        g.save(); g.globalAlpha = 0.16; g.fillStyle = DOT[u.side] || "#ccc"; g.beginPath();
+        g.save(); g.globalAlpha = 0.3; g.fillStyle = FILL[u.side] || "#888"; g.beginPath();
         for (const poly of shadowOf(u, v.routes)) poly.forEach(([x, y], k) => (k ? g.lineTo(x * Sx, y * Sx) : g.moveTo(x * Sx, y * Sx)));
         g.fill("nonzero"); g.restore();
       }
@@ -978,13 +978,16 @@ window.drawRoutes = function (g) {
         for (let k = 0; k + 1 < r.length; k++) {
           const red = bad.has(i + ":" + k), trail = raw && k >= keep - 1;
           if (!all && !red && !trail) continue;
-          g.save(); g.globalAlpha = red ? 0.9 : trail ? 0.7 : 0.45; g.strokeStyle = red ? ROUTE_RED : DOT[u.side] || "#ccc";
-          g.lineWidth = red ? 2.5 : 2; g.lineCap = "round"; if (trail) g.setLineDash([1, 5]);
-          g.beginPath(); g.moveTo(r[k][0] * Sx, r[k][1] * Sx); g.lineTo(r[k + 1][0] * Sx, r[k + 1][1] * Sx); g.stroke(); g.restore();
+          const seg = () => { g.beginPath(); g.moveTo(r[k][0] * Sx, r[k][1] * Sx); g.lineTo(r[k + 1][0] * Sx, r[k + 1][1] * Sx); g.stroke(); };
+          g.save(); g.lineCap = "round";
+          if (!red && !trail) { g.globalAlpha = 0.55; g.strokeStyle = "#1b1b1b"; g.lineWidth = 4.5; seg(); } // a dark edge, so the line reads on any ground
+          g.globalAlpha = red ? 0.9 : trail ? 0.7 : 0.95; g.strokeStyle = red ? ROUTE_RED : trail ? DOT[u.side] || "#ccc" : FILL[u.side] || "#888";
+          g.lineWidth = 2.5; if (trail) g.setLineDash([1, 5]);
+          seg(); g.restore();
         }
         if (!all) return;
-        g.save(); g.globalAlpha = 0.45; g.fillStyle = DOT[u.side] || "#ccc";
-        for (let k = 1; k < Math.min(keep, r.length - 1); k++) { g.beginPath(); g.arc(r[k][0] * Sx, r[k][1] * Sx, 0.15 * Sx, 0, Math.PI * 2); g.fill(); }
+        g.save(); g.globalAlpha = 0.95; g.fillStyle = FILL[u.side] || "#888"; g.strokeStyle = "#1b1b1b"; g.lineWidth = 1.5;
+        for (let k = 1; k < Math.min(keep, r.length - 1); k++) { g.beginPath(); g.arc(r[k][0] * Sx, r[k][1] * Sx, 0.2 * Sx, 0, Math.PI * 2); g.fill(); g.stroke(); }
         g.restore();
       });
     }
