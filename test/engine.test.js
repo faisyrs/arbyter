@@ -1533,3 +1533,24 @@ test("a saved army keeps the list's text unchanged, and picking it gives the sam
     assert.equal(viaSaved.units.length, parsed.units.length);
   } finally { E.useDatasheets([]); }
 });
+
+test("an army list whose unit gets two same-named rules that read differently is flagged at import; the same rule twice is not", () => {
+  const sheet = (slug, abilities) => ({ slug, name: slug, faction: "grunts", abilities });
+  const boss = sheet("Boss", [{ name: "Big Shout", summary: "Re-roll charge rolls." }, { name: "Tough", summary: "Shrug 5+." }]);
+  const mob = sheet("Mob", [{ name: "Big Shout", summary: "Re-roll advance rolls." }, { name: "Tough", summary: "shrug  5+." }]);
+  const loner = sheet("Loner", [{ name: "Big Shout", summary: "Something else again." }]);
+  const plan = [
+    { roster: { name: "Boss", group: 1 }, sheet: boss },
+    { roster: { name: "Mob", group: 1 }, sheet: mob },
+    { roster: { name: "Loner", group: null }, sheet: loner },
+    { roster: { name: "Missing", group: 1 }, sheet: null },
+  ];
+  const w = E.rosterRuleWarnings(plan, { rules: {}, abilities: {} }, {});
+  assert.equal(w.length, 1, JSON.stringify(w));
+  assert.match(w[0], /Boss \+ Mob/);
+  assert.match(w[0], /Big Shout/);
+  assert.match(w[0], /only one applies/);
+  // A rule from the army or detachment with the same name as a unit's ability, but other words, is flagged too.
+  const lib = { rules: { factions: { grunts: { army: [{ name: "Tough", summary: "Halve damage." }] } } }, abilities: {} };
+  assert.ok(E.rosterRuleWarnings([{ roster: { name: "Loner2", group: null }, sheet: sheet("Loner2", [{ name: "Tough", summary: "Shrug 5+." }]) }], lib, {}).some((x) => /Tough/.test(x) && /Army/.test(x)));
+});

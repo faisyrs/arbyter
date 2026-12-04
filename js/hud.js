@@ -2501,6 +2501,8 @@ function openArmy(initialSide) {
     b.append(el("h3", {}, "Preview · " + SIDE_NAME[side]),
       el("div", { class: "muted" }, [parsed.name, parsed.points && parsed.points + " pts", parsed.faction, parsed.subfaction, parsed.detachments.join(", "), parsed.mission, parsed.size].filter(Boolean).join(" · ")));
     for (const w of parsed.warnings) b.append(el("div", { class: "strat opponents" }, "⚠ " + w));
+    // A same-named rule is one rule and applies once; two that read differently on one unit mean the data needs fixing.
+    if (moveRules.ready) for (const w of E.rosterRuleWarnings(plan, moveRules.lib, { detachment: parsed.detachments.join(", ") || null })) b.append(el("div", { class: "strat opponents" }, "⚠ " + w));
     // Per row: which game unit this entry links to (auto-matched; change it when names differ), new, or skip.
     function linkPicker(p) {
       const sel = el("select", { style: "max-width:100%;font-size:12px" },

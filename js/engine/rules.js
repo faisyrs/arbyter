@@ -484,6 +484,35 @@ export function rulesForUnit(lib, sheets, opts = {}) {
   return out;
 }
 
+/** Rules on one unit (rulesForUnit's list) that share a name but read differently, from different sources. A same-named
+    rule is one rule and applies once, so these are data to fix: [{ name, sources: [source, ...] }]. */
+export function ruleConflicts(rules) {
+  const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
+  const byName = new Map();
+  for (const r of rules || []) {
+    if (r.kind === "weapon" || r.kind === "stratagem" || !norm(r.summary)) continue;
+    const k = norm(r.name);
+    byName.set(k, [...(byName.get(k) || []), r]);
+  }
+  const out = [];
+  for (const list of byName.values()) if (new Set(list.map((r) => norm(r.summary))).size > 1) out.push({ name: list[0].name, sources: [...new Set(list.map((r) => r.source))] });
+  return out;
+}
+
+/** Import-time check of an army list's plan (rosterPlan rows): for each unit as it will be fielded (an attached unit's
+    leaders and bodyguard together), a warning per same-named rule that reads differently. lib as rulesForUnit takes. */
+export function rosterRuleWarnings(plan, lib, opts = {}) {
+  const groups = new Map();
+  plan.forEach((p, i) => { if (!p.sheet || p.skip) return; const k = p.roster?.group != null ? "g" + p.roster.group : "u" + i; groups.set(k, [...(groups.get(k) || []), p]); });
+  const out = [];
+  for (const rows of groups.values()) {
+    const rules = rulesForUnit({ rules: lib?.rules, strats: [], abilities: lib?.abilities }, rows.map((p) => p.sheet), { detachment: opts.detachment || null, faction: opts.faction });
+    for (const c of ruleConflicts(rules))
+      out.push(rows.map((p) => p.roster.name).join(" + ") + ": “" + c.name + "” reads differently in " + c.sources.join(" and ") + "; only one applies, so check the data");
+  }
+  return out;
+}
+
 /** Filter tagged rules. q: { event, phase (phaseOnly: leave out rules for any phase), turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */
 export function queryRules(rules, q = {}) {
   const list = (v) => (v == null ? null : [].concat(v).filter(Boolean));
