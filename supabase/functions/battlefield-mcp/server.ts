@@ -169,6 +169,7 @@ Deno.serve(async (req) => {
     return g;
   };
   const loadNotes = async (gid: string) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
+  let briefWarnings: any[] = []; // set by the brief, read by the readme it is wrapped in
   const finish = async (v: any) => {
     let readme: string[] = [];
     try {
@@ -183,7 +184,7 @@ Deno.serve(async (req) => {
       const side = a.side || (a.attacker != null ? find(a.attacker)?.side : null) || touched[0]?.side || notes.find((n: any) => n.side)?.side || null;
       let cpOffers: any[] = [];
       if (state && side && ["get_turn_brief", "propose_changes"].includes(name)) cpOffers = (await cpOffersFor(state, side).catch(() => [])).filter((o: any) => !o.auto);
-      readme = E.buildReadme({ tool: name, state, side, notes, cpOffers, units: [...touched.map((u: any) => u.name), ...refs.filter((r) => typeof r === "string")] });
+      readme = E.buildReadme({ tool: name, state, side, notes, cpOffers, warnings: name === "get_turn_brief" ? briefWarnings : [], units: [...touched.map((u: any) => u.name), ...refs.filter((r) => typeof r === "string")] });
     } catch { /* guidance is best-effort */ }
     const body = Array.isArray(v) ? { items: v, readme } : v && typeof v === "object" ? { ...v, readme } : { value: v, readme };
     return j({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify(body) }] } });
@@ -305,8 +306,19 @@ Deno.serve(async (req) => {
     return { warnings: r.warnings, applied: r.applied };
   };
 
+  // Every unit's warnings, both sides. The move rows need the map and the units' rules; when either fails to load the
+  // coherency and deployment rows still stand.
+  const warningsFor = async (s: any, m: any, ctx: any) => {
+    const zoneOf = (u: any) => { const role = E.sideRole(s.setup, u.side); return role && m?.features ? E.deploymentZone(m.features, role) : null; };
+    const ruleMap = new Map<any, any[]>();
+    let moves = !!m;
+    if (moves) try { for (const u of s.units) if (u.locationState !== "destroyed" && E.awayFromStart(u)) ruleMap.set(u.id, await rulesForUnit(s, u)); } catch { moves = false; }
+    return E.unitWarnings(s, { ctx: moves ? ctx : null, rulesOf: (u: any) => ruleMap.get(u.id) ?? [], zoneOf });
+  };
+
   const brief = async (game: any, side?: string) => {
-    const s = game.state, { m } = await terrainFor(s);
+    const s = game.state, { m, ctx } = await terrainFor(s);
+    const warnings = briefWarnings = await warningsFor(s, m, ctx);
     const objectives = E.objectivesFromFeatures(m?.features || []);
     const oc = objectives.length ? E.objectiveControl(s, objectives) : null;
     const pending = await api("tabletop_proposals?game_id=eq." + game.id + "&status=eq.pending&select=id,note,based_on_revision&order=created_at.asc").catch(() => []);
@@ -340,6 +352,7 @@ Deno.serve(async (req) => {
           };
         } catch { return { ...numbers, offers: [], costReminders: [] }; } // rules or datasheets didn't load: the numbers still stand
       })(),
+      warnings,
       prompts: E.phasePrompts(s),
       yours: army(me), enemy: army(E.otherSide(me)),
       destroyed: s.units.filter((u: any) => u.locationState === "destroyed").map((u: any) => u.side + ":" + u.name),

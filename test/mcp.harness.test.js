@@ -1072,3 +1072,23 @@ test("the brief still answers when the rules or datasheets don't load: cp keeps 
     } finally { db.contentDown = false; }
   });
 });
+
+test("the brief lists every unit's current warnings with the models concerned, and the readme names the AI's own", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+    db.game.state.units[0].models[0] = { x: -6, y: 0 }; // a Grunts model cut off from the rest
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(b.error, undefined, b.error);
+    const row = b.warnings.find((w) => w.kind === "coherency" && w.units.includes(1));
+    assert.ok(row, JSON.stringify(b.warnings));
+    assert.equal(row.side, "p1"); assert.equal(row.unit, "Grunts"); assert.equal(row.severity, "problem");
+    assert.deepEqual(row.mids[1], [1]);
+    assert.ok(lastReadme.some((l) => /^Your units with warnings: Grunts \(/.test(l)), JSON.stringify(lastReadme));
+    await call("get_turn_brief", { game_id: "g1", side: "p2" });
+    assert.ok(!lastReadme.some((l) => /units with warnings/.test(l)), "the opponent's warnings are in the brief, not in this side's readme");
+    db.game.state.units[0].models[0] = { x: 0, y: 0 };
+    const ok = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.deepEqual(ok.warnings.filter((w) => w.units.includes(1)), []);
+  } finally { db.game = saved; }
+});

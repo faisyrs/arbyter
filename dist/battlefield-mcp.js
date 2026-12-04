@@ -1906,6 +1906,8 @@ function buildReadme(ctx) {
   if (g && (turn || t.active)) lines.push(g[turn || "yours"]);
   const cpo = side && t?.phase === "command" ? (ctx.cpOffers || []).filter((o) => !o.auto) : [];
   if (cpo.length) lines.push("CP rules to consider: " + cpo.map((o) => `${o.rule?.name || o.rule} +${o.cp} CP (${o.reason})`).join("; ") + " \u2014 propose {op:'cp', side, delta, reason, rule, key} if it applies");
+  const mine = side ? (ctx.warnings || []).filter((w) => w.side === side) : [];
+  if (mine.length) lines.push("Your units with warnings: " + mine.map((w) => `${w.unit} (${w.text})`).join("; "));
   if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
   if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");
   return lines;
@@ -2841,6 +2843,17 @@ var turnedFrom = (p, q) => Math.abs((((p[2] ?? 0) - (q[2] ?? 0)) % 360 + 540) % 
 var pt = (p, a) => [p.x, p.y, a];
 var lengthOf = (r) => r.reduce((s, p, i) => i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
 var originAngle = (u) => u.origin?.angle ?? 0;
+function awayFromStart(u, mi = -1) {
+  const o = u?.origin;
+  if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
+  const wrap = (d) => Math.abs((d % 360 + 540) % 360 - 180);
+  const far = (m, i) => {
+    const c = modelCenter(u, m), w = o.models[i];
+    return Math.hypot(c.x - w.x, c.y - w.y) > 0.05 || w.angle != null && wrap((m.angle ?? 0) + (u.angle ?? 0) - w.angle - (o.angle ?? 0)) > 0.5;
+  };
+  if (mi >= 0) return !!u.models[mi] && far(u.models[mi], mi);
+  return wrap((u.angle ?? 0) - (o.angle ?? 0)) > 0.5 || u.models.some(far);
+}
 function routesOf(u) {
   const n = (u.models || []).length;
   if (Array.isArray(u.routes) && u.routes.length === n) return u.routes;
@@ -3261,6 +3274,77 @@ function coherencyAll(state2, side) {
     if (!c.ok) out.push({ unit: unitMembers(state2, u).map((v) => v.name).join(" + "), ...c });
   }
   return out;
+}
+var BLOCKING_MOVE_CHECKS = /* @__PURE__ */ new Set(["pass_models", "cross_dense", "cross_solid", "off_board", "allowance", "end_engaged"]);
+var midOf = (u, i) => Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1;
+function unitWarnings(state2, { ctx = null, rulesOf = () => [], zoneOf = () => null } = {}) {
+  const rows = /* @__PURE__ */ new Map();
+  const row = (u, kind) => {
+    const members = unitMembers(state2, u), key = String(members[0]?.id ?? u.id) + "|" + kind;
+    if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [] });
+    return rows.get(key);
+  };
+  const add = (r, member, mids, line, severity) => {
+    if (mids) {
+      const list = r.mids[member.id] ??= [];
+      for (const mid of mids) if (!list.includes(mid)) list.push(mid);
+      list.sort((a, b) => a - b);
+    }
+    if (!r.lines.includes(line)) r.lines.push(line);
+    if (severity === "problem") r.severity = "problem";
+  };
+  const units = (state2.units || []).filter(isOnTable);
+  const byId = (id) => units.find((v) => String(v.id) === String(id));
+  const dep = deploymentStatus(state2);
+  const seen = /* @__PURE__ */ new Set();
+  for (const u of units) {
+    const root = rootOf(state2, u);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const c = coherency(state2, u);
+    if (c.ok) continue;
+    const r = row(u, "coherency");
+    for (const line of c.issues) add(r, u, null, line, "problem");
+    for (const s of c.stray) {
+      const v = byId(s.unit);
+      if (v) add(r, v, [s.mid], c.issues[0], "problem");
+    }
+    if (!c.stray.length) for (const v of unitMembers(state2, u)) add(r, v, [], c.issues[0], "problem");
+  }
+  if (ctx && !dep.active)
+    for (const u of units) {
+      if (!awayFromStart(u)) continue;
+      const chk = moveCheck(state2, u, ctx, { rules: rulesOf(u) || [] });
+      if (!chk.issues.length) continue;
+      const r = row(u, "move");
+      const groups = /* @__PURE__ */ new Map();
+      for (const is of chk.issues) {
+        const text = is.text.replace(/ \(model \d+(, leg \d+)?\)$/, ""), key = is.check + "|" + text;
+        if (!groups.has(key)) groups.set(key, { check: is.check, text, mids: [] });
+        const g = groups.get(key);
+        if (is.model != null) {
+          const mid = midOf(u, is.model);
+          if (!g.mids.includes(mid)) g.mids.push(mid);
+        }
+      }
+      for (const g of groups.values()) {
+        g.mids.sort((a, b) => a - b);
+        const who = g.mids.length ? u.name + " model " + g.mids.map((m) => "#" + m).join(", ") : u.name;
+        add(r, u, g.mids, who + ": " + g.text, BLOCKING_MOVE_CHECKS.has(g.check) ? "problem" : "caution");
+      }
+    }
+  if (dep.active) {
+    for (const u of units) {
+      const zone = zoneOf(u) || null, problems = deploymentProblems(state2, u, zone, { coherent: false });
+      if (!problems.length) continue;
+      const r = row(u, "deployment");
+      const outside = () => modelPolygons(u).flatMap((poly, i) => polyWithin(poly, zone) ? [] : [midOf(u, i)]);
+      for (const x of problems) add(r, u, x.kind === "zone" ? outside() : [], u.name + ": " + x.text, "problem");
+    }
+    const empty = new Set(Object.values(dep.emptyTransports || {}).flat().map(String));
+    for (const u of units) if (empty.has(String(u.id))) add(row(u, "deployment"), u, [], u.name + ": a dedicated transport with no unit embarked", "caution");
+  }
+  return [...rows.values()].map(({ lines, ...r }) => ({ ...r, lines, text: lines.join("; ") }));
 }
 
 // js/engine/corrections.js
@@ -4458,6 +4542,7 @@ Deno.serve(async (req) => {
     return g;
   };
   const loadNotes = async (gid) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
+  let briefWarnings = [];
   const finish = async (v) => {
     let readme = [];
     try {
@@ -4474,7 +4559,7 @@ Deno.serve(async (req) => {
       const side = a.side || (a.attacker != null ? find(a.attacker)?.side : null) || touched[0]?.side || notes.find((n) => n.side)?.side || null;
       let cpOffers = [];
       if (state2 && side && ["get_turn_brief", "propose_changes"].includes(name)) cpOffers = (await cpOffersFor(state2, side).catch(() => [])).filter((o) => !o.auto);
-      readme = buildReadme({ tool: name, state: state2, side, notes, cpOffers, units: [...touched.map((u) => u.name), ...refs.filter((r) => typeof r === "string")] });
+      readme = buildReadme({ tool: name, state: state2, side, notes, cpOffers, warnings: name === "get_turn_brief" ? briefWarnings : [], units: [...touched.map((u) => u.name), ...refs.filter((r) => typeof r === "string")] });
     } catch {
     }
     const body = Array.isArray(v) ? { items: v, readme } : v && typeof v === "object" ? { ...v, readme } : { value: v, readme };
@@ -4619,8 +4704,23 @@ Deno.serve(async (req) => {
     Object.assign(state2, r.state);
     return { warnings: r.warnings, applied: r.applied };
   };
+  const warningsFor = async (s, m, ctx) => {
+    const zoneOf = (u) => {
+      const role = sideRole(s.setup, u.side);
+      return role && m?.features ? deploymentZone(m.features, role) : null;
+    };
+    const ruleMap = /* @__PURE__ */ new Map();
+    let moves = !!m;
+    if (moves) try {
+      for (const u of s.units) if (u.locationState !== "destroyed" && awayFromStart(u)) ruleMap.set(u.id, await rulesForUnit2(s, u));
+    } catch {
+      moves = false;
+    }
+    return unitWarnings(s, { ctx: moves ? ctx : null, rulesOf: (u) => ruleMap.get(u.id) ?? [], zoneOf });
+  };
   const brief = async (game, side) => {
-    const s = game.state, { m } = await terrainFor(s);
+    const s = game.state, { m, ctx } = await terrainFor(s);
+    const warnings = briefWarnings = await warningsFor(s, m, ctx);
     const objectives = objectivesFromFeatures(m?.features || []);
     const oc = objectives.length ? objectiveControl(s, objectives) : null;
     const pending = await api("tabletop_proposals?game_id=eq." + game.id + "&status=eq.pending&select=id,note,based_on_revision&order=created_at.asc").catch(() => []);
@@ -4674,6 +4774,7 @@ Deno.serve(async (req) => {
           return { ...numbers, offers: [], costReminders: [] };
         }
       })(),
+      warnings,
       prompts: phasePrompts(s),
       yours: army(me),
       enemy: army(other(me)),

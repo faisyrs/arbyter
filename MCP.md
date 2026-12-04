@@ -297,6 +297,15 @@ effects expire) and starts the other player's Command phase. Every command phase
 ends on leaving round 5's last End of turn, and a finished game stays there (`turn.over`, phase `end`).
 `get_applicable_scoring` treats `end` as its `end_of_turn` moment.
 
+`get_turn_brief` carries `warnings`: the table's warnings for both sides, one row per unit and kind, as the app's unit
+warnings list them: `{unit, units, side, kind, severity, text, lines, mids}`. `unit` is the attached unit's name
+(bodyguard first, members joined with " + "), `units` its member ids, `kind` is `coherency`, `move` (the checks on a unit
+that has left its start position, with the units' rules applied) or `deployment` (only while deploying: outside the zone,
+overlap, an empty dedicated transport), `severity` is `problem` or `caution`, `lines` one entry per problem and `text`
+those joined with "; ". `mids` maps each member id to the model numbers the warning concerns; a member with an empty list
+(or no key) is a warning about the unit as a whole. When the map or the rules do not load, the move rows are left out and
+the rest stands. The readme adds "Your units with warnings: ..." when the AI's own side has any.
+
 Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}` (plus `visit
 {from, saved}` during a correction visit, and units' `visitSpent`: the distance already logged for them in the visited phase), `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,
 `log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),
