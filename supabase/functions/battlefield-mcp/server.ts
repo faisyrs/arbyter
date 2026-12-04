@@ -23,7 +23,7 @@ const changeSchema = {
   type: "object",
   required: ["op"],
   properties: {
-    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain"] },
+    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain", "cp"] },
     alone: { type: "boolean", description: "move/pile_in/consolidate: move only this member of a unit with attached leaders (by default the whole unit moves by the same amount)" },
     saves: { type: "array", items: { type: "integer" }, description: "attack (preferred): one save die per attack that wounded. The engine splits the target into allocation groups (one per CHARACTER model; others by W, Sv and InSv), takes them in the defender's usual order and resolves the dice lowest first against the current group (core rules 05.03-05.04). Needs ap and damage; mortal, damage_rolls, ignore_rolls, save_mod and precision as they apply. If dice are missing the change is refused with how many more it needs" },
     ap: { type: "integer", description: "attack with saves: the weapon's AP after modifiers (e.g. -1)" },
@@ -54,7 +54,8 @@ const changeSchema = {
     model: { type: "integer" }, count: { type: "integer" }, indexes: { type: "array", items: { type: "integer" } },
     model_ids: { type: "array", items: { type: "integer" }, description: "remove_models: the models' numbers (#n, from get_unit) to remove" },
     label: { type: "string" }, expires: { type: "string", enum: ["manual", "end_of_phase", "end_of_turn", "end_of_round", "start_of_your_command"] }, remove: { type: "boolean" }, mods: { type: "object" },
-    side: SIDE, kind: { type: "string", enum: ["primary", "secondary", "cp"] }, delta: { type: "number" }, reason: { type: "string" },
+    side: SIDE, kind: { type: "string", enum: ["primary", "secondary", "cp"] }, delta: { type: "number" }, reason: { type: "string", description: "cp: why the CP changed" },
+    rule: { type: "string", description: "cp: the rule that grants it" }, key: { type: "string", description: "cp: the offer's key from get_turn_brief (cp.offers); a key applies once" }, gain: { type: "boolean", description: "cp: true marks the change as CP gained (counts against the per-round cap); a negative change with gain and the key takes that gain back" },
     mission: { type: "string", description: "score: mission card name to mark a condition on the round score sheet" }, index: { type: "integer", description: "score: condition index on that card" }, vp: { type: "number", description: "score: VP per count for that condition" }, n: { type: "integer", description: "score: count (1 for yes/no conditions, 0 clears)" },
     to: { type: "string", description: "phase: 'next' or a phase name" }, round: { type: "integer" }, active: SIDE,
     fields: { type: "object", description: "set: {wounds, oc, keywords, datasheet, loadout, move}" },
@@ -64,9 +65,9 @@ const changeSchema = {
 
 const tools: any[] = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
+  { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -180,7 +181,9 @@ Deno.serve(async (req) => {
       const refs = [a.unit, a.attacker, a.target, a.unit_id, ...(Array.isArray(a.changes) ? a.changes.map((c: any) => c.unit) : [])].filter((x) => x != null);
       const touched = refs.map(find).filter(Boolean);
       const side = a.side || (a.attacker != null ? find(a.attacker)?.side : null) || touched[0]?.side || notes.find((n: any) => n.side)?.side || null;
-      readme = E.buildReadme({ tool: name, state, side, notes, units: [...touched.map((u: any) => u.name), ...refs.filter((r) => typeof r === "string")] });
+      let cpOffers: any[] = [];
+      if (state && side && ["get_turn_brief", "propose_changes"].includes(name)) cpOffers = (await cpOffersFor(state, side)).filter((o: any) => !o.auto);
+      readme = E.buildReadme({ tool: name, state, side, notes, cpOffers, units: [...touched.map((u: any) => u.name), ...refs.filter((r) => typeof r === "string")] });
     } catch { /* guidance is best-effort */ }
     const body = Array.isArray(v) ? { items: v, readme } : v && typeof v === "object" ? { ...v, readme } : { value: v, readme };
     return j({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify(body) }] } });
@@ -223,6 +226,32 @@ Deno.serve(async (req) => {
     const faction = sheets[0] ? E.stratFaction(sheets[0]) : E.sideFaction(state, u.side);
     const detachment = E.playerSetup(state, u.side).detachment || null;
     return E.rulesForUnit({ rules: await contentDoc("rules"), strats: [], abilities: (await contentDoc("abilities")).units || {} }, sheets, { detachment, faction });
+  };
+  /** A side's rules library and sheet lookup for the CP rules: the datasheets of its units are read first, since the lookup is synchronous. */
+  const cpLibFor = async (state: any, side: string) => {
+    const units = state.units.filter((u: any) => u.side === side && u.locationState !== "destroyed");
+    const sheets = new Map(await Promise.all(units.map(async (u: any) => [u.id, [await datasheetFor(u)].filter(Boolean)] as [any, any[]])));
+    return { lib: { rules: await contentDoc("rules"), abilities: (await contentDoc("abilities")).units || {} }, sheetsOf: (u: any) => sheets.get(u.id) || [] };
+  };
+  const cpOffersFor = async (state: any, side: string) => {
+    if (state?.turn?.phase !== "command") return [];
+    const { lib, sheetsOf } = await cpLibFor(state, side);
+    return E.commandCpOffers(state, side, lib, sheetsOf);
+  };
+  /** The cp changes an advance into a command phase carries: what both armies' rules surely grant (the app adds the same). */
+  const withCommandCp = async (state: any, changes: any[]) => {
+    const out = [...changes];
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if ((c?.type ?? c?.op) !== "phase" || c.visit || c.return || !(c.to === "next" || (!c.to && !c.phase && c.round == null))) continue;
+      const probe = structuredClone(state);
+      await applyChanges(probe, out.slice(0, i + 1));
+      const extra: any[] = [];
+      for (const side of E.SIDES) for (const o of await cpOffersFor(probe, side)) if (o.auto) extra.push({ op: "cp", side, delta: o.cp, reason: o.rule.name, source: "rule", rule: o.rule.name, key: o.key });
+      out.splice(i + 1, 0, ...extra);
+      i += extra.length;
+    }
+    return out;
   };
   const compactSheet = (d: any) => d && ({
     name: d.name, faction: d.faction, base: d.base, source: d.source_url,
@@ -286,6 +315,15 @@ Deno.serve(async (req) => {
       muster: (() => { if (!E.musterActive(s)) return undefined; const m = E.musterStatus(s, []); return { armies: m.armies, map: m.map, ready: m.ready }; })(),
       deployment: (() => { const d = E.deploymentStatus(s); if (!d.active) return undefined; const nm = (id: any) => s.units.find((u: any) => u.id === id)?.name; return { attacker: d.attacker, defender: d.defender, next: d.next, yourTurnToPlace: d.next === me, done: d.done, placements: d.placed, remaining: Object.fromEntries(E.SIDES.map((x) => [x, d.remaining[x].map(nm)])), inReserves: Object.fromEntries(E.SIDES.map((x) => [x, d.reserves[x].map(nm)])) }; })(),
       score: Object.fromEntries(E.SIDES.map((x) => [x, { vp: E.vpTotal(s.score[x]), primary: s.score[x].primary, secondary: s.score[x].secondary, cp: s.score[x].cp, secondaries: s.score[x].secondaries }])),
+      cp: await (async () => {
+        const { lib, sheetsOf } = await cpLibFor(s, me);
+        const offers = await cpOffersFor(s, me);
+        return {
+          ...Object.fromEntries(E.SIDES.map((x) => { const c = E.cpStatus(s, x); return [x, { cp: c.cp, gained: c.gained, cap: c.cap }]; })),
+          offers: offers.map((o: any) => ({ rule: o.rule.name, source: o.rule.source, cp: o.cp, key: o.key, auto: o.auto, reason: o.reason, ...(o.when ? { when: o.when } : {}) })),
+          costReminders: E.sideCpRules(s, me, lib, sheetsOf).map((r: any) => ({ r, c: E.cpCostRule(r) })).filter((x: any) => x.c).map((x: any) => ({ rule: x.r.name, source: x.r.source, text: x.c.text })),
+        };
+      })(),
       prompts: E.phasePrompts(s),
       yours: army(me), enemy: army(E.otherSide(me)),
       destroyed: s.units.filter((u: any) => u.locationState === "destroyed").map((u: any) => u.side + ":" + u.name),
@@ -348,7 +386,8 @@ Deno.serve(async (req) => {
         const game = notInMuster(await loadGame(a.game_id));
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
-        const r = await applyChanges(next, a.changes, { allow_overrun: !!a.allow_overrun });
+        // An advance into a command phase also carries the CP the army rules surely grant, as the app would add it.
+        const r = await applyChanges(next, await withCommandCp(game.state, a.changes), { allow_overrun: !!a.allow_overrun });
         const note = (a.note ? a.note + " · " : "") + r.applied.map((x: any) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + (r.warnings.length ? " · ⚠ " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));

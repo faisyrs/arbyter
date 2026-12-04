@@ -13,6 +13,10 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
 ## Playing against an AI opponent
 
 1. `get_turn_brief(game_id, side)` — one compact call per phase: turn, VP/CP, both armies, objective control, threats, pending proposals.
+   `cp` gives each side's `{cp, gained, cap}` (CP gained this round against the per-round cap), `offers` (in a command phase, the
+   extra CP your army's rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain and the app adds them) and
+   `costReminders` (rules that change stratagem costs; nothing is enforced). In a command phase the `readme` names the offers that
+   are not automatic.
 2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
    `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).
 3. Stage everything for the phase in one `propose_changes` call (move, advance, charge, pile_in, consolidate, location, deploy, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
@@ -52,6 +56,10 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.
    `charge` takes `roll` or the two `dice`, and an optional declared `target` (default: the nearest enemy). `stratagem` takes `side`, `name`,
    `cp` and an optional `unit`; it spends the CP (rejected when the side has too few) and logs the use.
+   `cp` changes a side's CP: `side`, `delta`, `reason`, and optionally `rule`, `key` (an offer's key from the brief: a key applies once, so
+   the same occasion is never added twice) and `gain: true` (counts as CP gained; a negative change with `gain` and the key takes it back).
+   A `phase` change with `to: "next"` that enters a command phase also adds the CP both armies' rules surely grant (the `auto` offers),
+   as `cp` changes in the same proposal.
    `secondary` records the side's own secondary mission cards: `name` (as `list_secondary_missions` gives it) with `mode`
    `tactical` or `fixed` draws or chooses a card (fixed only where the catalog allows), `done` marks it achieved or not, `discard`
    discards it (it stays listed) or takes the discard back, and `remove` puts back a card picked by mistake. The approval panel lists the side's cards, and the log records each draw, completion and discard.

@@ -927,3 +927,74 @@ test("the rule and stratagem filters accept the End of turn phase", async () => 
   const r = await call("get_stratagems", { side: "p1", phase: "end" });
   assert.equal(r.error, undefined, r.error);
 });
+
+/* ---------- Command Points ---------- */
+// The army's rules with CP in them, added to the content for the length of one test.
+const withCpRules = async (fn) => {
+  const saved = db.contentDocuments, rules = structuredClone(db.contentDocuments.find((d) => d.key === "rules").body);
+  rules.factions.marauders.army.push(
+    { name: "Drum Roll", summary: "Gain 1CP at the start of each battle round." },
+    { name: "Hail Mary", summary: "While you control the middle objective, gain 1CP at the start of each battle round." },
+    { name: "Thrift", summary: "Your first stratagem each phase costs 1CP less." });
+  rules.factions.wardens.army.push({ name: "Drum Roll", summary: "Gain 1CP at the start of each battle round." });
+  db.contentDocuments = [{ key: "rules", body: rules }, db.contentDocuments.find((d) => d.key === "abilities")];
+  const turn = structuredClone(db.game.state.turn), state = structuredClone(db.game.state);
+  db.game.state.rosters = { p1: { faction: "Marauders", units: [] }, p2: { faction: "Wardens", units: [] } }; // earlier tests leave their own
+  try { await fn(); } finally { db.contentDocuments = saved; db.game.state = state; db.game.state.turn = turn; }
+};
+
+test("the brief shows each side's CP against the cap, the CP its rules offer at the command phase and the cost rules", async () => {
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "command", started: true };
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(b.error, undefined, b.error);
+    for (const x of ["p1", "p2"]) assert.deepEqual(Object.keys(b.cp[x]).sort(), ["cap", "cp", "gained"]);
+    assert.equal(b.cp.p1.cap, 3);
+    const drum = b.cp.offers.find((o) => o.rule === "Drum Roll"), hail = b.cp.offers.find((o) => o.rule === "Hail Mary");
+    assert.deepEqual([drum.cp, drum.auto, drum.key], [1, true, "1/p1/Drum Roll"]);
+    assert.equal(hail.auto, false); assert.match(hail.reason, /middle objective/);
+    assert.ok(b.cp.costReminders.some((r) => r.rule === "Thrift" && /1CP less/.test(r.text)), JSON.stringify(b.cp.costReminders));
+    assert.ok(lastReadme.some((l) => /^CP rules to consider: Hail Mary \+1 CP \(.*middle objective.*\)/.test(l) && /op:'cp'/.test(l) && !/Drum Roll/.test(l)), JSON.stringify(lastReadme));
+    db.game.state.turn.phase = "movement";
+    const m = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.deepEqual(m.cp.offers, [], "offers come only at a command phase");
+    assert.ok(!lastReadme.some((l) => /CP rules to consider/.test(l)));
+  });
+});
+
+test("a cp change is proposed with its reason and key, and a key applies once", async () => {
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "command", started: true };
+    const base = E.upgradeState(structuredClone(db.game.state)).score;
+    const ch = { op: "cp", side: "p1", delta: 1, reason: "Hail Mary", rule: "Hail Mary", key: "1/p1/Hail Mary" };
+    const r = await call("propose_changes", { game_id: "g1", changes: [ch] });
+    assert.equal(r.error, undefined, r.error);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.deepEqual(st.score.p1.cpRulesApplied, ["1/p1/Hail Mary"]);
+    assert.equal(st.score.p1.cp, base.p1.cp + 1);
+    assert.match((await call("propose_changes", { game_id: "g1", changes: [ch, ch] })).error, /already applied/);
+    db.game.state = structuredClone(st);
+    assert.match((await call("propose_changes", { game_id: "g1", changes: [ch] })).error, /already applied/);
+  });
+});
+
+test("an AI advance into a command phase carries the CP its rules surely grant, for both sides", async () => {
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p2", first: "p1", phase: "end", started: true };
+    const base = E.upgradeState(structuredClone(db.game.state)).score;
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "phase", to: "next" }] });
+    assert.equal(r.error, undefined, r.error);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.equal(st.turn.phase, "command"); assert.equal(st.turn.round, 2);
+    for (const x of ["p1", "p2"]) {
+      assert.deepEqual(st.score[x].cpRulesApplied, ["2/p1/Drum Roll"], x);
+      assert.equal(st.score[x].cp, base[x].cp + 2, x + ": the command phase's 1 and the rule's 1");
+    }
+    assert.ok(r.applied.filter((x) => x.op === "cp").length === 2);
+    // Advancing within a round with no round-start rule adds nothing extra.
+    db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "end", started: true };
+    const q = await call("propose_changes", { game_id: "g1", changes: [{ op: "phase", to: "next" }] });
+    assert.equal(q.error, undefined, q.error);
+    assert.deepEqual(db.proposals.at(-1).proposed_state.score.p1.cpRulesApplied || [], []);
+  });
+});
