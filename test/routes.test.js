@@ -587,7 +587,9 @@ test("the move's problems name each model and leg", () => {
   u.routes = [[[10, 10, 0], [12, 10, 0], [19, 12, 0]]];
   const pass = E.moveCheck(s, u, E.terrainContext([])).issues.filter((i) => i.check === "pass_models");
   assert.equal(pass[0].text, "passes through Squad A (model 1, leg 2)");
-  assert.ok(Array.isArray(pass[0].at), "the check keeps where it touches");
+  assert.equal("at" in pass[0], false, "contact points only when asked for");
+  const placed = E.moveCheck(s, u, E.terrainContext([]), { where: true }).issues.find((i) => i.check === "pass_models");
+  assert.ok(Array.isArray(placed.at) && placed.text === pass[0].text, JSON.stringify(placed));
   const at = [14, 11];
   const issue = (model, leg) => ({ check: "pass_models", model, leg, against: "Squad A", text: `passes through Squad A (model ${model + 1}, leg ${leg + 1})`, at });
   assert.deepEqual(E.issueLines({ issues: [issue(2, 1)] }), ["passes through Squad A (model 3, leg 2)"]);
@@ -596,4 +598,14 @@ test("the move's problems name each model and leg", () => {
   const wall = (against) => ({ check: "cross_dense", model: 0, leg: 0, against, text: "crosses a dense wall (model 1, leg 1)", at });
   assert.deepEqual(E.issueLines({ issues: [wall("dense a"), wall("dense b")] }), ["crosses 2 dense walls (model 1, leg 1)"]);
   assert.deepEqual(E.issueLines({ issues: [{ check: "end_engaged", model: 1, against: "Squad A", text: "ends within 1″ of Squad A (model 2)" }] }), ["ends within 1″ of Squad A (model 2)"]);
+});
+test("without `where`, a leg has the same problems, with no contact points", () => {
+  const tank = inf(1, "p1", 5, 10, 3, { vehicle: true, keywords: ["VEHICLE"], baseSize: 25.4 });
+  const foe = inf(2, "p2", 25, 10, 3, { baseSize: 25.4 });
+  const ctx = E.terrainContext([poly("a", "dense", sq(10, 0, 11, 20)), poly("b", "dense", sq(15, 0, 16, 20))], [{ kind: "solid", polygon: sq(20, 0, 21, 20) }]);
+  const s = game([tank, foe]), leg = [[5, 10, 0], [38, 10, 0]];
+  const full = E.legIssues(s, tank, 0, ...leg, ctx), bare = E.legIssues(s, tank, 0, ...leg, ctx, new Set(), { where: false });
+  assert.deepEqual(full.map((i) => i.check).sort(), ["cross_dense", "cross_dense", "cross_solid", "pass_models"]);
+  assert.ok(full.every((i) => Array.isArray(i.at)));
+  assert.deepEqual(bare, full.map(({ at, ...rest }) => rest));
 });

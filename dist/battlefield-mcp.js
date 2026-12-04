@@ -2912,7 +2912,8 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
   if (!lifted.has("pass_models"))
     for (const e of state2.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
-      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em)).filter(meets);
+      const all = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
+      const bases = where ? all.filter(meets) : all.some(meets) ? all : [];
       if (!bases.length) continue;
       const is = { check: "pass_models", model: mi, text: `passes through ${e.name}`, against: e.name };
       if (where) {
@@ -2925,7 +2926,15 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
     const pts = [[0, 0], ...outlinePoints(local, 0.25)], pos = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
     pcs.forEach((pc, n) => {
+      const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
       for (let i = 0; i + 1 < pos.length; i++) {
+        if (!where) {
+          if (pos[i].some((p, k) => bboxHit(pc.b, p, pos[i + 1][k]) && wallRuns(pc, p, pos[i + 1][k]).length)) {
+            out.push(is);
+            break;
+          }
+          continue;
+        }
         const entries = pos[i].flatMap((p, k) => {
           const q = pos[i + 1][k];
           if (!bboxHit(pc.b, p, q)) return [];
@@ -2933,8 +2942,7 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
           return r.length ? [[r[0][0] * Math.hypot(q[0] - p[0], q[1] - p[1]), [p[0] + (q[0] - p[0]) * r[0][0], p[1] + (q[1] - p[1]) * r[0][0]]]] : [];
         });
         if (!entries.length) continue;
-        const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
-        if (where) is.at = midpoint(entries);
+        is.at = midpoint(entries);
         out.push(is);
         break;
       }
@@ -3071,14 +3079,14 @@ function moveLifts(rules, kind, ticks = []) {
   }
   return { lifted, applied, reminders };
 }
-function moveCheck(state2, u, ctx, { rules = [] } = {}) {
+function moveCheck(state2, u, ctx, { rules = [], where = false } = {}) {
   const kind = moveType(state2, u), { lifted, applied, reminders } = moveLifts(rules, kind, u.moveTicks || []);
   const mc = moveCost(state2, u, ctx, lifted), routes = routesOf(u), issues = [];
   mc.models.forEach((m, i) => {
     if (m.used === "straight") return;
     const r = routes[i];
     for (let k = 0; k + 1 < r.length; k++)
-      for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
+      for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted, { where })) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
   if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
     (u.models || []).forEach((m, i) => {

@@ -358,6 +358,8 @@ test("a flagged model's red ring is drawn over the models; the info chip and sta
   const rings = src.slice(src.indexOf("window.drawRouteRings = "), src.indexOf("window.moveUsed = "));
   assert.match(rings, /if \(!show\("paths"\)\) return;[\s\S]*g\.arc\(x \* Sx, y \* Sx, MARK_R \* Sx[\s\S]*fillText\("!"/, "the warning marks are drawn only with the Movement paths layer on");
   assert.match(rings, /Array\.isArray\(x\.at\)/, "a mark at each problem's point of contact");
+  assert.match(src, /where = show\("paths"\), key = checkKey\(st, u, rules\) \+ where/, "contact points are asked for only with the layer on, and the memo knows which");
+  assert.match(src, /E\.moveCheck\(st, u, terrain\(\), \{ rules, where \}\)/);
   assert.match(src, /const chk = movedCheck\(u\);\n\s+const bad = /, "every drawn route is checked, not just the selected unit's");
 });
 

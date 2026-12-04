@@ -84,7 +84,9 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set(), { where =
   if (!lifted.has("pass_models"))
     for (const e of state.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
-      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em)).filter(meets);
+      const all = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
+      // Without `where`, the first base met is enough; with it, every base met, to find the one reached first.
+      const bases = where ? all.filter(meets) : all.some(meets) ? all : [];
       if (!bases.length) continue;
       const is = { check: "pass_models", model: mi, text: `passes through ${e.name}`, against: e.name };
       // The base first touched: the one the sweep reaches soonest.
@@ -101,7 +103,13 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set(), { where =
     // One problem per wall crossed, each named by its piece (its id, else its place in the list), so tidying never trades
     // one wall for another. Where: the first point of the base to run into the wall, at the first step that does.
     pcs.forEach((pc, n) => {
+      const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
       for (let i = 0; i + 1 < pos.length; i++) {
+        // Without `where`, the first outline point found entering the wall is enough.
+        if (!where) {
+          if (pos[i].some((p, k) => bboxHit(pc.b, p, pos[i + 1][k]) && wallRuns(pc, p, pos[i + 1][k]).length)) { out.push(is); break; }
+          continue;
+        }
         const entries = pos[i].flatMap((p, k) => {
           const q = pos[i + 1][k];
           if (!bboxHit(pc.b, p, q)) return [];
@@ -109,8 +117,7 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set(), { where =
           return r.length ? [[r[0][0] * Math.hypot(q[0] - p[0], q[1] - p[1]), [p[0] + (q[0] - p[0]) * r[0][0], p[1] + (q[1] - p[1]) * r[0][0]]]] : [];
         });
         if (!entries.length) continue;
-        const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
-        if (where) is.at = midpoint(entries);
+        is.at = midpoint(entries);
         out.push(is);
         break;
       }
@@ -288,15 +295,16 @@ export function moveLifts(rules, kind, ticks = []) {
   return { lifted, applied, reminders };
 }
 
-/** The whole check of a unit's move: its type, cost against the allowance, and every problem with its model and leg. */
-export function moveCheck(state, u, ctx, { rules = [] } = {}) {
+/** The whole check of a unit's move: its type, cost against the allowance, and every problem with its model and leg.
+    With `where: true`, each leg problem also carries `at`, where the model first touches what it runs into. */
+export function moveCheck(state, u, ctx, { rules = [], where = false } = {}) {
   const kind = moveType(state, u), { lifted, applied, reminders } = moveLifts(rules, kind, u.moveTicks || []);
   const mc = moveCost(state, u, ctx, lifted), routes = routesOf(u), issues = [];
   mc.models.forEach((m, i) => {
     if (m.used === "straight") return;
     const r = routes[i];
     for (let k = 0; k + 1 < r.length; k++)
-      for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
+      for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted, { where })) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
   if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
     (u.models || []).forEach((m, i) => {

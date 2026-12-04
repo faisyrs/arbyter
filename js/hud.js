@@ -925,11 +925,12 @@ function checkKey(st, u, rules) {
     E.moveType(st, u), u.moveTicks || [], E.allowance(u), u.moveCost, rules.length, enemies, (st.obstacles || []).length, activeCatalogMap?.map?.id ?? null]);
 }
 function checkOf(u) {
-  const st = gs(), rules = unitRules(u), key = checkKey(st, u, rules), hit = checkMemo.get(u.id);
+  // Contact points (`at`) are worked out only while the Movement paths layer shows them.
+  const st = gs(), rules = unitRules(u), where = show("paths"), key = checkKey(st, u, rules) + where, hit = checkMemo.get(u.id);
   if (hit?.key === key) return hit.value;
   const dragging = drag?.type === "move" && drag.raw;
   if (dragging && frameBusy.has(u.id)) { frameStale = true; return hit?.value ?? null; }
-  const value = E.moveCheck(st, u, terrain(), { rules });
+  const value = E.moveCheck(st, u, terrain(), { rules, where });
   checkMemo.set(u.id, { key, value });
   if (dragging) {
     frameBusy.add(u.id);
