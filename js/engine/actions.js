@@ -505,13 +505,16 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       }
       case "cp": {
         // A change to a side's CP with its reason. key names a rule's occasion (from commandCpOffers): it is recorded,
-        // so the same occasion is never applied twice, whoever applies it.
+        // so the same occasion is never applied twice, whoever applies it. gain: true on a negative change undoes a gain.
         if (!E.SIDES.includes(c.side)) fail("side required");
         if (!Number.isFinite(Number(c.delta)) || !Number(c.delta)) fail("delta required");
         const sc = state.score[c.side];
-        if (c.key != null && (sc.cpRulesApplied || []).includes(String(c.key))) fail("already applied: " + c.key);
-        const r = E.cpChange(state, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule });
-        if (c.key != null) (sc.cpRulesApplied ??= []).push(String(c.key));
+        // A take-back (negative, gain: true) with a key undoes that occasion: the key is dropped, so it is offered again.
+        const takeBack = Number(c.delta) < 0 && c.gain === true, key = c.key != null ? String(c.key) : null;
+        if (key && !takeBack && (sc.cpRulesApplied || []).includes(key)) fail("already applied: " + key);
+        const r = E.cpChange(state, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule, ...(c.gain != null ? { gain: !!c.gain } : {}) });
+        if (key && takeBack) sc.cpRulesApplied = (sc.cpRulesApplied || []).filter((k) => k !== key);
+        else if (key) (sc.cpRulesApplied ??= []).push(key);
         applied.push({ op: "cp", side: c.side, delta: Number(c.delta), ...r, ...(c.key != null ? { key: String(c.key) } : {}) });
         break;
       }

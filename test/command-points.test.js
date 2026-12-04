@@ -246,3 +246,25 @@ test("a gain that needs a roll, a choice or a trailing condition is not automati
   assert.equal(t.when, "other");
   assert.equal(E.cpRule({ name: "e", summary: "Gain 1CP at the start of each battle round." }).condition, null);
 });
+
+test("taking a rule's CP back with gain and its key lowers gained and offers the rule again", () => {
+  const s0 = cpGame(), g0 = E.cpGained(s0, "p1");
+  const o = E.commandCpOffers(s0, "p1", cpLib(), sheetsOf).find((x) => x.rule.name === "Loud Drums");
+  const { state: s1 } = E.apply(s0, { type: "cp", side: "p1", delta: 1, reason: o.rule.name, rule: o.rule.name, key: o.key });
+  assert.equal(E.cpGained(s1, "p1"), g0 + 1);
+  const { state: s2 } = E.apply(s1, { type: "cp", side: "p1", delta: -1, reason: "undo " + o.rule.name, rule: o.rule.name, key: o.key, gain: true });
+  assert.equal(E.cpGained(s2, "p1"), g0);
+  assert.deepEqual(s2.score.p1.cpRulesApplied, []);
+  assert.ok(E.commandCpOffers(s2, "p1", cpLib(), sheetsOf).some((x) => x.key === o.key));
+});
+
+test("a Warlord rule that also needs a roll is not automatic; regain reads as a gain", () => {
+  const r = E.cpRule({ name: "a", summary: "If your Warlord has this ability, at the start of each battle round roll a D6: on a 4+, gain 1CP." });
+  assert.notEqual(r.condition, "warlord_has"); assert.ok(r.condition);
+  const g = E.cpRule({ name: "b", summary: "At the start of each battle round, regain 1CP." });
+  assert.deepEqual([g.cp, g.when, g.condition], [1, "round_start", null]);
+});
+
+test("commandCpOffers on a state without a turn returns nothing", () => {
+  assert.deepEqual(E.commandCpOffers({ units: [], score: {}, setup: { deployed: true } }, "p1", cpLib(), sheetsOf), []);
+});

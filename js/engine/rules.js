@@ -516,7 +516,7 @@ export function rosterRuleWarnings(plan, lib, opts = {}) {
 
 /* ---------- command-point rules ---------- */
 const CP_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3 };
-const CP_GAIN = /\bgains?\s+(?:an?\s+(?:additional|extra)\s+)?(\d+|one|two|three|an|a)\s?(?:additional\s+|extra\s+)?(?:CP|command\s+points?)\b/i;
+const CP_GAIN = /\b(?:re)?gains?\s+(?:an?\s+(?:additional|extra)\s+)?(\d+|one|two|three|an|a)\s?(?:additional\s+|extra\s+)?(?:CP|command\s+points?)\b/i;
 const ruleText = (rule) => String(rule?.summary || rule?.text || "");
 /** What a rule says about gaining command points, or null: { cp, when, condition, text }. when is "round_start" (the
     start of each battle round), "your_command" (that army's own command phase) or "other"; condition is "warlord_has"
@@ -540,12 +540,14 @@ export function cpRule(rule) {
     : /\b(?:your|each of your) command phases?\b/i.test(timing) ? "your_command" : "other";
   const before = sentence.slice(0, at), lead = before.slice(before.lastIndexOf("; ") + 1), after = sentence.slice(at + m[0].length);
   let condition = null;
-  if (/\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i.test(lead)) condition = "warlord_has";
+  // A roll, a choice ("can", "may") or a clause after the gain ("if ...", "for each ...") is the player's to judge,
+  // with or without a Warlord condition: the whole sentence is then the condition.
+  const judged = /\bD\d\b|\broll\b|\bon an? \d\+|\b(?:can|may)\b/i.test(sentence) || /\b(?:if|while|when(?:ever)?|for each|each time|provided|unless)\b/i.test(after);
+  if (judged) condition = sentence;
+  else if (/\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i.test(lead)) condition = "warlord_has";
   else {
     const c = lead.match(/\b(?:if|while|when(?:ever)?|each time|provided)\b[^,;]*/i);
     if (c) condition = c[0].trim().replace(/^./, (x) => x.toUpperCase());
-    // A roll, a choice ("can", "may") or a clause after the gain ("if ...", "for each ...") is the player's to judge.
-    else if (/\bD\d\b|\broll\b|\bon an? \d\+|\b(?:can|may)\b/i.test(sentence) || /\b(?:if|while|when(?:ever)?|for each|each time|provided|unless)\b/i.test(after)) condition = sentence;
   }
   // A once-per-battle gain is not due every round: it is a condition the player keeps track of.
   if (!condition && /\bonce per (?:battle|game)\b/i.test(text)) condition = "Once per battle";
@@ -560,7 +562,8 @@ export function cpCostRule(rule) {
   return hit ? { text } : null;
 }
 /** The rules a side's army carries that could change its CP: army rules, the detachment rule(s), the enhancements its
-    units carry, and the abilities of its units on the table or in reserve, each tagged with its source; once by name.
+    units carry, and the abilities of its units on the table or in reserve, each tagged with its source; once by name,
+    so a CP ability several units carry is one rule and one offer (it applies once, not once per unit).
     lib as rulesForUnit takes ({ rules, abilities }); sheetsOf(unit) gives the unit's datasheet(s). */
 export function sideCpRules(state, side, lib, sheetsOf) {
   const out = [], seen = new Set();
