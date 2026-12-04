@@ -436,3 +436,7 @@ test("taking back a rule's CP with a key from an earlier round is a plain -1", (
   assert.equal(s.score.p1.cpLog.at(-1).gain, false);
   assert.deepEqual(s.score.p1.cpRulesApplied, []);
 });
+test("a rule with a second CP gain is not automatic", () => {
+  const c = E.cpRule({ name: "r", summary: "Gain 1CP at the start of each battle round. Gain 2CP in your Command phase." });
+  assert.ok(c); assert.equal(typeof c.condition, "string");
+});

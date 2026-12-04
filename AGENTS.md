@@ -28,7 +28,8 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
   `test/fixtures/engine-exports.json`).
   - `vocabulary.js`: the content's names (keywords, labels, factions, aliases, phrases).
   - `state.js`: state version, players, the log entry, effects, models and rosters in a game, deployment.
-  - `turns.js`: advancing and setting the phase, and correction visits to an earlier phase.
+  - `turns.js`: finishing deployment into the first command phase, advancing and setting the phase, the command phase's
+    CP offers, and correction visits to an earlier phase.
   - `geometry.js`: footprints, distances, sight lines, terrain under a model.
   - `board.js`: deployment zones, placement checks, objectives, coherency.
   - `firing.js`: who can shoot and fight a target, and the weapons each model brings.

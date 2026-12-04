@@ -560,14 +560,14 @@ export function cpRule(rule) {
   if (!condition && /\bonce per (?:battle|game)\b(?!\s+round)/i.test(text)) condition = "Once per battle";
   // Fail closed: a gain is certain (no condition, or only the Warlord one) only when the whole text is a known-safe shape.
   // The gain's sentence holds nothing but the gain, its timing, "you" and that Warlord clause, and no other sentence
-  // has a conditional word. Anything else is the player's to judge: the text is the condition.
+  // has a conditional word or mentions CP. Anything else is the player's to judge: the text is the condition.
   if (condition === null || condition === "warlord_has") {
     let own = before + " " + after;
     if (condition === "warlord_has") own = own.replace(CP_WARLORD, " ");
     own = own.replace(CP_TIMING, " ");
     const rest = text.slice(0, from) + " " + text.slice(from + sentence.length);
     if (!/^[\s,.;:]*(?:you\b)?[\s,.;:]*$/i.test(own)) condition = sentence.trim();
-    else if (CP_CONDITIONAL.test(rest)) condition = text.trim();
+    else if (CP_CONDITIONAL.test(rest) || CP_GAIN.test(rest) || /\bCP\b|command points?/i.test(rest)) condition = text.trim(); // a condition, or more CP, elsewhere
   }
   return { cp, when, condition, text };
 }

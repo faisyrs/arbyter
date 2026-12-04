@@ -2681,7 +2681,7 @@ function cpRule(rule) {
     own = own.replace(CP_TIMING, " ");
     const rest = text.slice(0, from) + " " + text.slice(from + sentence.length);
     if (!/^[\s,.;:]*(?:you\b)?[\s,.;:]*$/i.test(own)) condition = sentence.trim();
-    else if (CP_CONDITIONAL.test(rest)) condition = text.trim();
+    else if (CP_CONDITIONAL.test(rest) || CP_GAIN.test(rest) || /\bCP\b|command points?/i.test(rest)) condition = text.trim();
   }
   return { cp, when, condition, text };
 }

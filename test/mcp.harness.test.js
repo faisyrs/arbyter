@@ -487,6 +487,21 @@ test("the AI records its own secondary missions, checked against the catalog, an
   assert.match(fixed.error, /can't be held as a fixed mission/);
 });
 
+test("a discard the AI proposes says the CP it earned, or why none", async () => {
+  const turn = structuredClone(db.game.state.turn);
+  try {
+    const draw = { op: "secondary", side: "p2", name: "Overwhelming Force", mode: "tactical" }, discard = { op: "secondary", side: "p2", name: "Overwhelming Force", discard: true };
+    db.game.state.turn = { round: 3, active: "p2", first: "p1", phase: "movement", started: true };
+    const early = await call("propose_changes", { game_id: "g1", changes: [draw, discard] });
+    assert.equal(early.error, undefined, early.error);
+    assert.deepEqual([early.applied[1].cp, early.applied[1].notEndOfTurn], [0, true]);
+    db.game.state.turn = { round: 3, active: "p2", first: "p1", phase: "end", started: true };
+    const end = await call("propose_changes", { game_id: "g1", changes: [draw, discard] });
+    assert.equal(end.error, undefined, end.error);
+    assert.equal(end.applied[1].cp, 1); assert.equal(end.applied[1].notEndOfTurn, undefined);
+  } finally { db.game.state.turn = turn; }
+});
+
 test("commit_move resolves the proposal the player approved or rejected in chat, once, at the revision they saw", async () => {
   const saved = structuredClone(db.game);
   try {
