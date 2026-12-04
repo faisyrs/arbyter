@@ -33,16 +33,20 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    removed drops out, and the survivors stay one unit; a nerve test covers every member, with the best Leadership.
    During deployment a `move` repositions a unit with no movement budget; it is checked instead for its deployment zone,
    more than 8″ from enemy models, overlaps and coherency (warnings).
-   A `move` (and `propose_move`) can carry the way the unit goes. `route` is `[[x, y], ...]`, the corners the unit's centre
-   takes between its start and `x`/`y`; each model follows them, shifted by its offset from the unit's centre.
+   A `move` (and `propose_move`) can carry the way the unit goes. `route` is `[[x, y], ...]`, the corners the unit's
+   centre takes between its start and `x`/`y`; each model follows them, shifted by its offset from the unit's centre.
    `model_routes` is `[[[x, y], ...], ...]`: each model's own corners, in model order (an empty or missing list is a
-   straight line). Corners are kept as given. Without either, each model goes straight (and the route is tidied). A later
-   move of the same unit in the same phase continues its route, as on the board: its cost is the route so far plus the new
-   leg when the straight line from the start is blocked; otherwise the straight line is the cost. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's. Each model's legs are checked the
-   way the board checks a drawn route (`E.moveCheck`, with the unit's rules lifting what they allow): passing through enemy
-   models, crossing dense or solid terrain a model may not cross, ending within 2″ of an enemy (move, advance, fall back),
-   ending on terrain it can't. These are warnings, as `Unit: leg 2 passes through Riflemen`. A move costs the straight line
-   when that is clear, else its route, and that cost is the one checked against the allowance and logged.
+   straight line). Corners are kept as given. Without either, or with only empty lists, each model goes straight and the
+   route is tidied. A later move of the same unit in the same phase continues its route, as on the board: its cost is
+   the route so far plus the new leg when the straight line from the start is blocked; otherwise the straight line is
+   the cost. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's. Each
+   model's legs are checked the way the board checks a drawn route (`E.moveCheck`, with the unit's rules lifting what
+   they allow): passing through enemy models, crossing dense or solid terrain a model may not cross, leaving the
+   battlefield, ending within 2″ of an enemy (move, advance, fall back), ending on terrain it can't. Each leg problem
+   carries `at`, the point where the model first touches what it runs into; the board marks it when the Movement paths
+   layer is on. These are warnings, one line per problem naming its models and legs (`E.issueLines`), as `Unit: passes
+   through Squad A (models 1–3, leg 2)` or `Unit: crosses 2 dense walls (model 1, leg 1)`. A move costs the straight
+   line when that is clear, else its route, and that cost is the one checked against the allowance and logged.
    Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules). Hard errors reject the batch; warnings are returned.
    `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in
    the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.

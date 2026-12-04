@@ -34,39 +34,110 @@ function legSteps(a, b) {
   return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n, (a[2] ?? 0) + (turn * i) / n]);
 }
 
+/** The point of `poly` nearest the convex shape `shape` (the midpoint of the nearest points when several are as near,
+    so a flat base against a flat face is marked in the middle of their contact). */
+function nearestOn(poly, shape) {
+  const cands = [], closest = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return [a[0] + t * dx, a[1] + t * dy];
+  };
+  for (const p of shape) for (let j = 0; j < poly.length; j++) { const q = closest(p, poly[j], poly[(j + 1) % poly.length]); cands.push([Math.hypot(q[0] - p[0], q[1] - p[1]), q]); }
+  for (const v of poly) for (let j = 0; j < shape.length; j++) { const q = closest(v, shape[j], shape[(j + 1) % shape.length]); cands.push([Math.hypot(q[0] - v[0], q[1] - v[1]), v]); }
+  return midpoint(cands);
+}
+/** The mean of the points of [distance, point] pairs within 0.01 of the smallest distance. */
+function midpoint(cands) {
+  const best = Math.min(...cands.map((c) => c[0])), pts = cands.filter((c) => c[0] <= best + 0.01).map((c) => c[1]);
+  return [round2(pts.reduce((a, p) => a + p[0], 0) / pts.length), round2(pts.reduce((a, p) => a + p[1], 0) / pts.length)];
+}
+const CONTACT_SPLITS = 10; // halvings of a sweep step when finding where it first touches something
+
 /** Why model `mi` of unit u may not travel from a to b ([x, y, angle] of the model's centre): which of pass_models,
-    cross_dense and cross_solid the leg breaks. `lifted` is a Set of checks that do not apply. */
-export function legIssues(state, u, mi, a, b, ctx, lifted = new Set()) {
+    cross_dense, cross_solid and off_board the leg breaks, each with `at`, the point where the model first touches what it
+    runs into (a point of the wall, solid piece, enemy base or board edge). `lifted` is a Set of checks that do not apply;
+    `where: false` leaves out `at` when only the problems matter. */
+export function legIssues(state, u, mi, a, b, ctx, lifted = new Set(), { where = true } = {}) {
   const m = u.models?.[mi];
   if (!m) return [];
   const out = [], steps = legSteps(a, b), local = localBase(u, m);
   const polys = steps.map(([x, y, ang]) => place(local, m, x, y, ang));
   const hulls = polys.slice(1).map((p, i) => convexHull([...polys[i], ...p])), hb = hulls.map(boundsOf);
+  const touches = (h, hbox, poly, pb) => near(hbox, pb) && polyDistance(h, poly) < EPS;
   // Does any step's swept hull meet poly? Bounds first, so only the hulls near it pay for the exact test.
-  const meets = (poly) => { const pb = boundsOf(poly); return hulls.some((h, i) => near(hb[i], pb) && polyDistance(h, poly) < EPS); };
+  const meets = (poly) => { const pb = boundsOf(poly); return hulls.some((h, i) => touches(h, hb[i], poly, pb)); };
+  // The ground swept from the start of step i to the fraction s of it.
+  const sweep = (i, s) => {
+    const p = steps[i], q = steps[i + 1];
+    return convexHull([...polys[i], ...place(local, m, p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, p[2] + (q[2] - p[2]) * s)]);
+  };
+  // The first step whose sweep `hit`s, and the sweep there just short of the hit (the start of the step's sweep when it
+  // starts hit).
+  const firstHit = (hit) => {
+    const i = hulls.findIndex(hit);
+    if (i < 0) return null;
+    let lo = 0, hi = 1;
+    for (let k = 0; k < CONTACT_SPLITS; k++) { const s = (lo + hi) / 2; if (hit(sweep(i, s))) hi = s; else lo = s; }
+    return { order: i + hi, clear: lo ? sweep(i, lo) : polys[i], hit: sweep(i, hi) };
+  };
+  const reach = (poly) => { const pb = boundsOf(poly); return firstHit((h) => touches(h, boundsOf(h), poly, pb)); };
+  const contact = (poly, f = reach(poly)) => (f ? nearestOn(poly, f.clear) : [round2(a[0]), round2(a[1])]);
   if (!lifted.has("pass_models"))
     for (const e of state.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
-      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
-      if (bases.some(meets)) out.push({ check: "pass_models", model: mi, text: `leg {leg} passes through ${e.name}`, against: e.name });
+      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em)).filter(meets);
+      if (!bases.length) continue;
+      const is = { check: "pass_models", model: mi, text: `passes through ${e.name}`, against: e.name };
+      // The base first touched: the one the sweep reaches soonest.
+      if (where) {
+        const [p, f] = bases.map((p) => [p, reach(p)]).reduce((x, y) => ((y[1]?.order ?? Infinity) < (x[1]?.order ?? Infinity) ? y : x));
+        is.at = contact(p, f);
+      }
+      out.push(is);
     }
   if (!lifted.has("cross_dense") && !canCrossDense(u)) {
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
     // Outline points are made once in the model's own frame and placed at each end, so point k at one end is point k at the other.
-    const pts = [[0, 0], ...outlinePoints(local, 0.25)], at = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
-    // One problem per wall crossed, each named by its piece, so tidying never trades one wall for another.
+    const pts = [[0, 0], ...outlinePoints(local, 0.25)], pos = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
+    // One problem per wall crossed, each named by its piece (its id, else its place in the list), so tidying never trades
+    // one wall for another. Where: the first point of the base to run into the wall, at the first step that does.
     pcs.forEach((pc, n) => {
-      const hit = steps.slice(1).some((_, i) => at[i].some((p, k) => bboxHit(pc.b, p, at[i + 1][k]) && wallRuns(pc, p, at[i + 1][k]).length));
-      if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall", against: "dense " + (pc.id ?? n) });
+      for (let i = 0; i + 1 < pos.length; i++) {
+        const entries = pos[i].flatMap((p, k) => {
+          const q = pos[i + 1][k];
+          if (!bboxHit(pc.b, p, q)) return [];
+          const r = wallRuns(pc, p, q);
+          return r.length ? [[r[0][0] * Math.hypot(q[0] - p[0], q[1] - p[1]), [p[0] + (q[0] - p[0]) * r[0][0], p[1] + (q[1] - p[1]) * r[0][0]]]] : [];
+        });
+        if (!entries.length) continue;
+        const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
+        if (where) is.at = midpoint(entries);
+        out.push(is);
+        break;
+      }
     });
   }
   if (!lifted.has("cross_solid") && !canCrossSolid(u))
     (ctx.solid || []).forEach((poly, n) => {
-      if (meets(poly)) out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain", against: "solid " + n });
+      if (!meets(poly)) return;
+      const is = { check: "cross_solid", model: mi, text: "crosses solid terrain", against: "solid " + n };
+      if (where) is.at = contact(poly);
+      out.push(is);
     });
+  const W = Number(state.board?.width), H = Number(state.board?.height);
+  if (!lifted.has("off_board") && W > 0 && H > 0) {
+    const off = (h) => h.some(([x, y]) => x < -EPS || y < -EPS || x > W + EPS || y > H + EPS);
+    if (hulls.some(off)) {
+      const is = { check: "off_board", model: mi, text: "leaves the battlefield", against: "edge" };
+      if (where) {
+        // The edge point beside the part of the base furthest over it, just after the sweep first crosses.
+        const f = firstHit(off), over = ([x, y]) => Math.max(-x, -y, x - W, y - H);
+        is.at = midpoint(f.hit.map((p) => [-over(p), [Math.max(0, Math.min(W, p[0])), Math.max(0, Math.min(H, p[1]))]]));
+      }
+      out.push(is);
+    }
+  }
   return out;
 }
-
 /** The ground model `mi`'s full base covers along a route ([x, y, angle] points, angle the unit heading): one convex
     shape per step of each leg, turns stepped as the leg test steps them. A route of one point is the base itself. Drawn
     together they are the route's shadow. */
@@ -83,7 +154,7 @@ export function routeShadow(u, mi, route) {
   return out;
 }
 
-export const legLegal = (state, u, mi, a, b, ctx, lifted) => legIssues(state, u, mi, a, b, ctx, lifted).length === 0;
+export const legLegal = (state, u, mi, a, b, ctx, lifted) => legIssues(state, u, mi, a, b, ctx, lifted, { where: false }).length === 0;
 
 /* ---------- routes ---------- */
 
@@ -136,7 +207,7 @@ export function tidyPath(state, u, mi, path, ctx, lifted = new Set()) {
     if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
   }
   pts.push(last);
-  const problems = (a, b) => new Set(legIssues(state, u, mi, a, b, ctx, lifted).map((i) => i.check + "|" + (i.against ?? "")));
+  const problems = (a, b) => new Set(legIssues(state, u, mi, a, b, ctx, lifted, { where: false }).map((i) => i.check + "|" + (i.against ?? "")));
   const out = [pts[0]];
   let anchor = 0;
   while (anchor < pts.length - 1) {
@@ -225,7 +296,7 @@ export function moveCheck(state, u, ctx, { rules = [] } = {}) {
     if (m.used === "straight") return;
     const r = routes[i];
     for (let k = 0; k + 1 < r.length; k++)
-      for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: is.text.replace("{leg}", k + 1) });
+      for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
   if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
     (u.models || []).forEach((m, i) => {
@@ -233,7 +304,7 @@ export function moveCheck(state, u, ctx, { rules = [] } = {}) {
       for (const e of state.units || []) {
         if (e.side === u.side || !isOnTable(e)) continue;
         if ((e.models || []).some((em) => !em.slain && polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS))
-          issues.push({ check: "end_engaged", model: i, text: `model ${i + 1} ends within ${ENGAGEMENT_RANGE}″ of ${e.name}`, against: e.name });
+          issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}″ of ${e.name} (model ${i + 1})`, against: e.name });
       }
     });
   for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
@@ -241,6 +312,39 @@ export function moveCheck(state, u, ctx, { rules = [] } = {}) {
   if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}″ is over the ${al}″ allowance` });
   return { kind, allowance: al, cost: mc.cost, left: al == null ? null : round2(al - mc.cost), used: mc.models.some((m) => m.used === "route") ? "route" : "straight",
     legs: Math.max(1, ...mc.models.map((m) => m.legs)), models: mc.models, issues, applied, reminders };
+}
+
+/** A move check's problems as lines: the same problem (a check and what it runs into; for walls and solid terrain, the
+    kind) on several models or legs is one line, naming them: "passes through X (models 1–3, leg 2)". */
+export function issueLines(chk) {
+  const groups = new Map();
+  for (const i of chk?.issues || []) {
+    const text = i.text.replace(/ \(model \d+(, leg \d+)?\)$/, ""), wall = i.check.startsWith("cross_");
+    const key = i.check + "|" + (wall ? "" : i.against ?? "") + "|" + text;
+    if (!groups.has(key)) groups.set(key, { check: i.check, text, against: new Set(), legs: new Map() });
+    const g = groups.get(key);
+    g.against.add(i.against);
+    if (i.model == null) continue;
+    const leg = i.leg == null ? "" : i.leg + 1;
+    if (!g.legs.has(leg)) g.legs.set(leg, new Set());
+    g.legs.get(leg).add(i.model + 1);
+  }
+  const list = (word, set) => {
+    const l = [...set].sort((a, b) => a - b), run = l.length > 2 && l[l.length - 1] - l[0] === l.length - 1;
+    return l.length === 1 ? word + " " + l[0] : word + "s " + (run ? l[0] + "–" + l[l.length - 1] : l.join(", "));
+  };
+  const WALLS = { cross_dense: (n) => `crosses ${n} dense walls`, cross_solid: (n) => `crosses ${n} pieces of solid terrain` };
+  return [...groups.values()].map(({ check, text, against, legs }) => {
+    // Legs with the same models read as one place: "model 1, legs 1, 2".
+    const byModels = new Map();
+    for (const [leg, models] of legs) {
+      const k = list("model", models);
+      if (!byModels.has(k)) byModels.set(k, []);
+      if (leg !== "") byModels.get(k).push(leg);
+    }
+    const where = [...byModels].map(([models, ls]) => models + (ls.length ? ", " + list("leg", ls) : "")).join("; ");
+    return (against.size > 1 && WALLS[check] ? WALLS[check](against.size) : text) + (where ? " (" + where + ")" : "");
+  });
 }
 
 /* ---------- terrain movement validation ---------- */

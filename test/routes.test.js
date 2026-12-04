@@ -247,7 +247,7 @@ test("the full check lists each problem once, with its leg and model", () => {
   assert.equal(pass.length, 1);
   assert.equal(pass[0].leg, 1);
   assert.equal(pass[0].model, 0);
-  assert.match(pass[0].text, /^leg 2 passes through/);
+  assert.equal(pass[0].text, "passes through U2 (model 1, leg 2)");
   assert.equal(c.issues.filter((i) => i.check === "end_engaged").length, 1);
   assert.equal(c.kind, "move");
   s.turn.phase = "charge"; u.moveKind = "charge";
@@ -544,4 +544,56 @@ test("an origin without an angle gives the same start heading in routesOf, start
   assert.equal(same(10, 14.5), a); assert.equal(same(14.5, 10), b);
   const ctx = E.terrainContext([]), s = game([tank]);
   assert.equal(E.moveCost(s, tank, ctx).models[0].used, "straight");
+});
+
+/* ---------- where a leg runs into something, and the move's problems as lines ---------- */
+const near1 = (a, b, tol = 0.25) => Math.abs(a - b) <= tol;
+test("a leg's problem says where the model first touches what it runs into", () => {
+  const tank = inf(1, "p1", 25, 10, 1, { vehicle: true, keywords: ["VEHICLE"], baseSize: 50.8, models: [{ x: 0, y: 0 }] }); // radius 1
+  const s = game([tank]);
+  const wall = E.terrainContext([poly("w", "dense", sq(30, 0, 32, 20))]);
+  const [d] = E.legIssues(s, tank, 0, [25, 10, 0], [35, 10, 0], wall);
+  assert.equal(d.check, "cross_dense");
+  assert.ok(Array.isArray(d.at) && near1(d.at[0], 30) && near1(d.at[1], 10), JSON.stringify(d.at));
+  const solid = E.terrainContext([], [{ kind: "solid", polygon: sq(30, 0, 32, 20) }]);
+  const [o] = E.legIssues(s, tank, 0, [25, 10, 0], [35, 10, 0], solid);
+  assert.ok(o.check === "cross_solid" && near1(o.at[0], 30, 0.1) && near1(o.at[1], 10, 0.1), JSON.stringify(o.at));
+  const foe = inf(2, "p2", 31, 10, 1, { baseSize: 25.4 }); // radius 0.5: its near side at x = 30.5
+  const [p] = E.legIssues(game([tank, foe]), tank, 0, [25, 10, 0], [35, 10, 0], E.terrainContext([]));
+  assert.ok(p.check === "pass_models" && near1(p.at[0], 30.5, 0.1) && near1(p.at[1], 10, 0.1), JSON.stringify(p.at));
+  const [e] = E.legIssues(s, tank, 0, [3, 10, 0], [-2, 10, 0], E.terrainContext([]));
+  assert.ok(e.check === "off_board" && near1(e.at[0], 0, 0.01) && near1(e.at[1], 10, 0.1), JSON.stringify(e));
+  assert.deepEqual(E.legIssues(s, tank, 0, [3, 10, 0], [1, 10, 0], E.terrainContext([])), [], "the base's edge on the board edge is not off it");
+});
+test("a leg into two walls has two problems, each at its own wall", () => {
+  const tank = inf(1, "p1", 25, 10, 1, { vehicle: true, keywords: ["VEHICLE"], baseSize: 50.8, models: [{ x: 0, y: 0 }] });
+  const ctx = E.terrainContext([poly("a", "dense", sq(30, 0, 31, 20)), poly("b", "dense", sq(36, 0, 37, 20))]);
+  const is = E.legIssues(game([tank]), tank, 0, [25, 10, 0], [40, 10, 0], ctx);
+  assert.equal(is.length, 2);
+  assert.deepEqual(is.map((i) => Math.round(i.at[0])), [30, 36], JSON.stringify(is));
+});
+test("a piece with id 2 and the third piece without an id are different walls", () => {
+  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], baseSize: 25.4, models: [{ x: 0, y: 0 }] });
+  const anon = { ...poly(null, "dense", sq(30, 0, 31, 20)) }; delete anon.feature_id;
+  const ctx = E.terrainContext([poly("a", "dense", sq(10, 0, 11, 20)), poly(2, "dense", sq(20, 0, 21, 20)), anon]);
+  const against = E.legIssues(game([tank]), tank, 0, [5, 10, 0], [40, 10, 0], ctx).map((i) => i.against);
+  assert.equal(against.length, 3);
+  assert.equal(new Set(against).size, 3, JSON.stringify(against));
+});
+test("the move's problems name each model and leg", () => {
+  const u = inf(1, "p1", 10, 10, 1, { baseSize: 25.4, move: 30, name: "Mine" }), a = inf(2, "p2", 14.5, 11, 1, { baseSize: 25.4, name: "Squad A" });
+  const s = game([u, a]); s.turn.phase = "movement";
+  E.resetOrigin(u); u.x = 19; u.y = 12;
+  u.routes = [[[10, 10, 0], [12, 10, 0], [19, 12, 0]]];
+  const pass = E.moveCheck(s, u, E.terrainContext([])).issues.filter((i) => i.check === "pass_models");
+  assert.equal(pass[0].text, "passes through Squad A (model 1, leg 2)");
+  assert.ok(Array.isArray(pass[0].at), "the check keeps where it touches");
+  const at = [14, 11];
+  const issue = (model, leg) => ({ check: "pass_models", model, leg, against: "Squad A", text: `passes through Squad A (model ${model + 1}, leg ${leg + 1})`, at });
+  assert.deepEqual(E.issueLines({ issues: [issue(2, 1)] }), ["passes through Squad A (model 3, leg 2)"]);
+  assert.deepEqual(E.issueLines({ issues: [issue(0, 1), issue(1, 1), issue(2, 1)] }), ["passes through Squad A (models 1–3, leg 2)"]);
+  assert.deepEqual(E.issueLines({ issues: [issue(0, 0), issue(0, 1), issue(3, 2)] }), ["passes through Squad A (model 1, legs 1, 2; model 4, leg 3)"]);
+  const wall = (against) => ({ check: "cross_dense", model: 0, leg: 0, against, text: "crosses a dense wall (model 1, leg 1)", at });
+  assert.deepEqual(E.issueLines({ issues: [wall("dense a"), wall("dense b")] }), ["crosses 2 dense walls (model 1, leg 1)"]);
+  assert.deepEqual(E.issueLines({ issues: [{ check: "end_engaged", model: 1, against: "Squad A", text: "ends within 1″ of Squad A (model 2)" }] }), ["ends within 1″ of Squad A (model 2)"]);
 });

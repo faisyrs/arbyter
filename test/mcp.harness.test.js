@@ -581,7 +581,7 @@ test("propose_move with route returns the route's issues, and the event feed rep
   for (const u of st.units) E_reset(u);
   try {
     const bare = await call("propose_move", { game_id: "g1", unit: "Truck", x: 15, y: 50 });
-    assert.match(bare.warning || "", /Truck: leg 1 passes through Blocker/, JSON.stringify(bare));
+    assert.match(bare.warning || "", /Truck: passes through Blocker \(model 1, leg 1\)/, JSON.stringify(bare));
     const r = await call("propose_move", { game_id: "g1", unit: "Truck", x: 15, y: 50, route: [[10, 54]] });
     assert.equal(r.error, undefined, r.error);
     assert.ok(!/passes through/.test(r.warning || ""), JSON.stringify(r));

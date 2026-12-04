@@ -176,7 +176,7 @@ test("a move with corners around an enemy is checked along the corners and costs
   assert.equal(around.applied[0].moved, E.round2(2 * Math.hypot(2, 2)));
   assert.equal(around.state.units[0].routes[0].length, 3, "the given corner is kept as given");
   const straight = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10 });
-  assert.ok(straight.warnings.some((w) => /^U1: leg 1 passes through U2/.test(w)), JSON.stringify(straight.warnings));
+  assert.ok(straight.warnings.some((w) => /^U1: passes through U2 \(model 1, leg 1\)$/.test(w)), JSON.stringify(straight.warnings));
 });
 
 test("model_routes give each model its own corners; unit corners shift by the model's offset", () => {
@@ -320,4 +320,36 @@ test("back to start for a turned vehicle unit restores each model's angle", () =
   const back = E.apply(r, { type: "move_reset", unit: "U1" }).state.units[0];
   assert.equal(back.angle, o.angle);
   back.models.forEach((m, i) => assert.ok(wrapDiff(m.angle, o.models[i].angle) < 1e-9, "model " + i));
+});
+
+test("a move with an empty route is tidied like a move with none", () => {
+  const s = started([inf(1, "p1", 10, 10, 1, { move: 20 })]);
+  const one = E.apply(s, { type: "move", unit: "U1", x: 14, y: 10, route: [[12, 13]] }).state;
+  const none = E.apply(one, { type: "move", unit: "U1", x: 16, y: 10 }, {}, { allow_overrun: true });
+  assert.equal(none.state.units[0].routes[0].length, 2, "nothing is in the way, so the route tidies to one leg");
+  for (const empty of [{ route: [] }, { model_routes: [] }, { model_routes: [[]] }]) {
+    const r = E.apply(one, { type: "move", unit: "U1", x: 16, y: 10, ...empty }, {}, { allow_overrun: true });
+    assert.deepEqual(r.state.units[0].routes, none.state.units[0].routes, JSON.stringify(empty));
+    assert.deepEqual(r.applied, none.applied);
+  }
+});
+
+test("the AI's warnings name both dense walls a leg crosses", () => {
+  const sq = (x0, x1) => ({ feature_id: "w" + x0, feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [[[x0, 0], [x1, 0], [x1, 20], [x0, 20], [x0, 0]]] } });
+  const s = started([inf(1, "p1", 10, 10, 1, { vehicle: true, keywords: ["VEHICLE"], move: 12 })]);
+  const r = E.apply(s, { type: "move", unit: "U1", x: 20, y: 10 }, { terrain: E.terrainContext([sq(13, 14), sq(16, 17)]) });
+  assert.ok(r.warnings.some((w) => /^U1: crosses 2 dense walls \(model 1, leg 1\)$/.test(w)), JSON.stringify(r.warnings));
+});
+
+test("a move works out its cost once", () => {
+  // Every sweep of a vehicle's leg reads the terrain's solid pieces once, and so does the end-of-move terrain test.
+  const ctx = E.terrainContext([]), solid = ctx.solid;
+  let reads = 0;
+  Object.defineProperty(ctx, "solid", { get() { reads++; return solid; } });
+  const s = started([inf(1, "p1", 10, 10, 1, { vehicle: true, move: 12 })]);
+  E.apply(s, { type: "move", unit: "U1", x: 16, y: 10 }, { terrain: ctx });
+  assert.equal(reads, 3, "one sweep to tidy the route, one to cost it, one end-of-move terrain test");
+  reads = 0;
+  E.apply(s, { type: "move", unit: "U1", x: 16, y: 10, route: [[13, 12]] }, { terrain: ctx });
+  assert.equal(reads, 2, "with corners: the straight line (clear, so it is the cost), the end-of-move terrain test");
 });

@@ -807,11 +807,12 @@ function applyAll(input, actions, world = {}, opts = {}) {
     if (!per && !unit) return null;
     const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
     if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
-    return u.models.map((mm, i) => {
+    const corners = u.models.map((mm, i) => {
       const from = o.models[i];
       const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
       return mine.map((p) => [Number(p[0]), Number(p[1]), oa]);
     });
+    return corners.some((l) => l.length) ? corners : null;
   };
   const relocate = (u, c, op, fail) => {
     if (u.locationState !== "deployed") fail("unit is off-board; use location");
@@ -840,14 +841,13 @@ function applyAll(input, actions, world = {}, opts = {}) {
       const corners = modelCorners(u, c, fail);
       if (!(Array.isArray(u.routes) && u.routes.length === u.models.length)) delete u.routes;
       extendRoutes(u, corners || []);
-      if (corners) {
-        u.moveCost = moveCost(state2, u, ctx, lifted).cost;
-        u.moveCostAt = centresOf(u);
-      } else tidyRoutes(state2, u, ctx, lifted);
+      if (!corners) u.routes = u.routes.map((r, i) => tidyPath(state2, u, i, r, ctx, lifted));
       const chk = moveCheck(state2, u, ctx, { rules });
+      u.moveCost = chk.cost;
+      u.moveCostAt = centresOf(u);
       used = chk.cost;
       allow = chk.allowance;
-      for (const t of new Set(chk.issues.filter((is) => is.check !== "allowance").map((is) => is.text))) warnings.push(u.name + ": " + t);
+      for (const t of issueLines({ issues: chk.issues.filter((is) => is.check !== "allowance") })) warnings.push(u.name + ": " + t);
       if (allow != null && used > allow + 1e-6) {
         const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
         if (opts.allow_overrun) warnings.push(t);
@@ -2858,37 +2858,110 @@ function legSteps(a, b) {
   const n = Math.max(1, Math.ceil(Math.abs(turn) / SWEEP_TURN_STEP - 1e-9));
   return Array.from({ length: n + 1 }, (_, i) => [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, (a[2] ?? 0) + turn * i / n]);
 }
-function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set()) {
+function nearestOn(poly, shape) {
+  const cands = [], closest = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return [a[0] + t * dx, a[1] + t * dy];
+  };
+  for (const p of shape) for (let j2 = 0; j2 < poly.length; j2++) {
+    const q = closest(p, poly[j2], poly[(j2 + 1) % poly.length]);
+    cands.push([Math.hypot(q[0] - p[0], q[1] - p[1]), q]);
+  }
+  for (const v of poly) for (let j2 = 0; j2 < shape.length; j2++) {
+    const q = closest(v, shape[j2], shape[(j2 + 1) % shape.length]);
+    cands.push([Math.hypot(q[0] - v[0], q[1] - v[1]), v]);
+  }
+  return midpoint(cands);
+}
+function midpoint(cands) {
+  const best = Math.min(...cands.map((c) => c[0])), pts = cands.filter((c) => c[0] <= best + 0.01).map((c) => c[1]);
+  return [round2(pts.reduce((a, p) => a + p[0], 0) / pts.length), round2(pts.reduce((a, p) => a + p[1], 0) / pts.length)];
+}
+var CONTACT_SPLITS = 10;
+function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(), { where = true } = {}) {
   const m = u.models?.[mi];
   if (!m) return [];
   const out = [], steps = legSteps(a, b), local = localBase(u, m);
   const polys = steps.map(([x, y, ang]) => place(local, m, x, y, ang));
   const hulls = polys.slice(1).map((p, i) => convexHull([...polys[i], ...p])), hb = hulls.map(boundsOf);
+  const touches = (h, hbox, poly, pb) => near(hbox, pb) && polyDistance(h, poly) < EPS;
   const meets = (poly) => {
     const pb = boundsOf(poly);
-    return hulls.some((h, i) => near(hb[i], pb) && polyDistance(h, poly) < EPS);
+    return hulls.some((h, i) => touches(h, hb[i], poly, pb));
   };
+  const sweep = (i, s) => {
+    const p = steps[i], q = steps[i + 1];
+    return convexHull([...polys[i], ...place(local, m, p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, p[2] + (q[2] - p[2]) * s)]);
+  };
+  const firstHit = (hit) => {
+    const i = hulls.findIndex(hit);
+    if (i < 0) return null;
+    let lo = 0, hi = 1;
+    for (let k = 0; k < CONTACT_SPLITS; k++) {
+      const s = (lo + hi) / 2;
+      if (hit(sweep(i, s))) hi = s;
+      else lo = s;
+    }
+    return { order: i + hi, clear: lo ? sweep(i, lo) : polys[i], hit: sweep(i, hi) };
+  };
+  const reach = (poly) => {
+    const pb = boundsOf(poly);
+    return firstHit((h) => touches(h, boundsOf(h), poly, pb));
+  };
+  const contact = (poly, f = reach(poly)) => f ? nearestOn(poly, f.clear) : [round2(a[0]), round2(a[1])];
   if (!lifted.has("pass_models"))
     for (const e of state2.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
-      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
-      if (bases.some(meets)) out.push({ check: "pass_models", model: mi, text: `leg {leg} passes through ${e.name}`, against: e.name });
+      const bases = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em)).filter(meets);
+      if (!bases.length) continue;
+      const is = { check: "pass_models", model: mi, text: `passes through ${e.name}`, against: e.name };
+      if (where) {
+        const [p, f] = bases.map((p2) => [p2, reach(p2)]).reduce((x, y) => (y[1]?.order ?? Infinity) < (x[1]?.order ?? Infinity) ? y : x);
+        is.at = contact(p, f);
+      }
+      out.push(is);
     }
   if (!lifted.has("cross_dense") && !canCrossDense(u)) {
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
-    const pts = [[0, 0], ...outlinePoints(local, 0.25)], at2 = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
+    const pts = [[0, 0], ...outlinePoints(local, 0.25)], pos = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
     pcs.forEach((pc, n) => {
-      const hit = steps.slice(1).some((_, i) => at2[i].some((p, k) => bboxHit(pc.b, p, at2[i + 1][k]) && wallRuns(pc, p, at2[i + 1][k]).length));
-      if (hit) out.push({ check: "cross_dense", model: mi, text: "leg {leg} crosses a dense wall", against: "dense " + (pc.id ?? n) });
+      for (let i = 0; i + 1 < pos.length; i++) {
+        const entries = pos[i].flatMap((p, k) => {
+          const q = pos[i + 1][k];
+          if (!bboxHit(pc.b, p, q)) return [];
+          const r = wallRuns(pc, p, q);
+          return r.length ? [[r[0][0] * Math.hypot(q[0] - p[0], q[1] - p[1]), [p[0] + (q[0] - p[0]) * r[0][0], p[1] + (q[1] - p[1]) * r[0][0]]]] : [];
+        });
+        if (!entries.length) continue;
+        const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
+        if (where) is.at = midpoint(entries);
+        out.push(is);
+        break;
+      }
     });
   }
   if (!lifted.has("cross_solid") && !canCrossSolid(u))
     (ctx.solid || []).forEach((poly, n) => {
-      if (meets(poly)) out.push({ check: "cross_solid", model: mi, text: "leg {leg} crosses solid terrain", against: "solid " + n });
+      if (!meets(poly)) return;
+      const is = { check: "cross_solid", model: mi, text: "crosses solid terrain", against: "solid " + n };
+      if (where) is.at = contact(poly);
+      out.push(is);
     });
+  const W = Number(state2.board?.width), H = Number(state2.board?.height);
+  if (!lifted.has("off_board") && W > 0 && H > 0) {
+    const off = (h) => h.some(([x, y]) => x < -EPS || y < -EPS || x > W + EPS || y > H + EPS);
+    if (hulls.some(off)) {
+      const is = { check: "off_board", model: mi, text: "leaves the battlefield", against: "edge" };
+      if (where) {
+        const f = firstHit(off), over = ([x, y]) => Math.max(-x, -y, x - W, y - H);
+        is.at = midpoint(f.hit.map((p) => [-over(p), [Math.max(0, Math.min(W, p[0])), Math.max(0, Math.min(H, p[1]))]]));
+      }
+      out.push(is);
+    }
+  }
   return out;
 }
-var legLegal = (state2, u, mi, a, b, ctx, lifted) => legIssues(state2, u, mi, a, b, ctx, lifted).length === 0;
+var legLegal = (state2, u, mi, a, b, ctx, lifted) => legIssues(state2, u, mi, a, b, ctx, lifted, { where: false }).length === 0;
 var MIN_STEP = 0.25;
 var pt = (p, a) => [p.x, p.y, a];
 var lengthOf = (r) => r.reduce((s, p, i) => i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
@@ -2925,7 +2998,7 @@ function tidyPath(state2, u, mi, path, ctx, lifted = /* @__PURE__ */ new Set()) 
     if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
   }
   pts.push(last);
-  const problems = (a, b) => new Set(legIssues(state2, u, mi, a, b, ctx, lifted).map((i) => i.check + "|" + (i.against ?? "")));
+  const problems = (a, b) => new Set(legIssues(state2, u, mi, a, b, ctx, lifted, { where: false }).map((i) => i.check + "|" + (i.against ?? "")));
   const out = [pts[0]];
   let anchor = 0;
   while (anchor < pts.length - 1) {
@@ -3005,7 +3078,7 @@ function moveCheck(state2, u, ctx, { rules = [] } = {}) {
     if (m.used === "straight") return;
     const r = routes[i];
     for (let k = 0; k + 1 < r.length; k++)
-      for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: is.text.replace("{leg}", k + 1) });
+      for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted)) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
   if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
     (u.models || []).forEach((m, i) => {
@@ -3013,7 +3086,7 @@ function moveCheck(state2, u, ctx, { rules = [] } = {}) {
       for (const e of state2.units || []) {
         if (e.side === u.side || !isOnTable(e)) continue;
         if ((e.models || []).some((em) => !em.slain && polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS))
-          issues.push({ check: "end_engaged", model: i, text: `model ${i + 1} ends within ${ENGAGEMENT_RANGE}\u2033 of ${e.name}`, against: e.name });
+          issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}\u2033 of ${e.name} (model ${i + 1})`, against: e.name });
       }
     });
   for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
@@ -3031,6 +3104,35 @@ function moveCheck(state2, u, ctx, { rules = [] } = {}) {
     applied,
     reminders
   };
+}
+function issueLines(chk) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const i of chk?.issues || []) {
+    const text = i.text.replace(/ \(model \d+(, leg \d+)?\)$/, ""), wall = i.check.startsWith("cross_");
+    const key = i.check + "|" + (wall ? "" : i.against ?? "") + "|" + text;
+    if (!groups.has(key)) groups.set(key, { check: i.check, text, against: /* @__PURE__ */ new Set(), legs: /* @__PURE__ */ new Map() });
+    const g = groups.get(key);
+    g.against.add(i.against);
+    if (i.model == null) continue;
+    const leg = i.leg == null ? "" : i.leg + 1;
+    if (!g.legs.has(leg)) g.legs.set(leg, /* @__PURE__ */ new Set());
+    g.legs.get(leg).add(i.model + 1);
+  }
+  const list = (word, set) => {
+    const l = [...set].sort((a, b) => a - b), run = l.length > 2 && l[l.length - 1] - l[0] === l.length - 1;
+    return l.length === 1 ? word + " " + l[0] : word + "s " + (run ? l[0] + "\u2013" + l[l.length - 1] : l.join(", "));
+  };
+  const WALLS = { cross_dense: (n) => `crosses ${n} dense walls`, cross_solid: (n) => `crosses ${n} pieces of solid terrain` };
+  return [...groups.values()].map(({ check, text, against, legs }) => {
+    const byModels = /* @__PURE__ */ new Map();
+    for (const [leg, models] of legs) {
+      const k = list("model", models);
+      if (!byModels.has(k)) byModels.set(k, []);
+      if (leg !== "") byModels.get(k).push(leg);
+    }
+    const where = [...byModels].map(([models, ls]) => models + (ls.length ? ", " + list("leg", ls) : "")).join("; ");
+    return (against.size > 1 && WALLS[check] ? WALLS[check](against.size) : text) + (where ? " (" + where + ")" : "");
+  });
 }
 function canCrossDense(u) {
   const k = unitKeywords(u);

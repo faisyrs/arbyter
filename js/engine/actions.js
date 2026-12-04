@@ -51,17 +51,19 @@ export function applyAll(input, actions, world = {}, opts = {}) {
   const touched = new Set();
   const unitOf = (ref, fail) => E.findUnit(state, ref) || fail("Unit not found: " + ref);
   /** The corners each model takes, in board inches, from the action: `model_routes` are per model; `route` is the unit
-      centre's corners, shifted by the model's offset from the unit's start. Null when the action gives none. */
+      centre's corners, shifted by the model's offset from the unit's start. Null when the action gives none (empty
+      lists give none). */
   const modelCorners = (u, c, fail) => {
     const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
     if (!per && !unit) return null;
     const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
     if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
-    return u.models.map((mm, i) => {
+    const corners = u.models.map((mm, i) => {
       const from = o.models[i];
       const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
       return mine.map((p) => [Number(p[0]), Number(p[1]), oa]);
     });
+    return corners.some((l) => l.length) ? corners : null;
   };
   /** Move a deployed unit to x/y (and optional per-model offsets), counting it against its current allowance. */
   const relocate = (u, c, op, fail) => {
@@ -81,16 +83,17 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       E.resetOrigin(u);
     } else {
       // The route is the player's: given corners are kept as given. A later move of the same unit in the phase continues its
-      // route; with no route yet, it starts at the unit's origin. Without corners the route is tidied.
+      // route; with no route yet, it starts at the unit's origin. Without corners the route is tidied. The check then costs
+      // the move once, and that is the stored cost.
       const rules = world.rules?.(u) ?? [], { lifted } = E.moveLifts(rules, E.moveType(state, u), u.moveTicks);
       const corners = modelCorners(u, c, fail);
       if (!(Array.isArray(u.routes) && u.routes.length === u.models.length)) delete u.routes;
       E.extendRoutes(u, corners || []);
-      if (corners) { u.moveCost = E.moveCost(state, u, ctx, lifted).cost; u.moveCostAt = E.centresOf(u); }
-      else E.tidyRoutes(state, u, ctx, lifted);
+      if (!corners) u.routes = u.routes.map((r, i) => E.tidyPath(state, u, i, r, ctx, lifted));
       const chk = E.moveCheck(state, u, ctx, { rules });
+      u.moveCost = chk.cost; u.moveCostAt = E.centresOf(u);
       used = chk.cost; allow = chk.allowance;
-      for (const t of new Set(chk.issues.filter((is) => is.check !== "allowance").map((is) => is.text))) warnings.push(u.name + ": " + t);
+      for (const t of E.issueLines({ issues: chk.issues.filter((is) => is.check !== "allowance") })) warnings.push(u.name + ": " + t);
       if (allow != null && used > allow + 1e-6) { /* no allowance (Move "-", e.g. AIRCRAFT): no check */ const t = u.name + " moves " + used.toFixed(2) + "″ > allowance " + allow.toFixed(2) + "″"; if (opts.allow_overrun) warnings.push(t); else fail(t); }
     }
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];

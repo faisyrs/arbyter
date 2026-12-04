@@ -1020,10 +1020,12 @@ window.drawRoutes = function (g) {
     }
   } catch (e) { console.warn("routes", e); }
 };
-/** Over the models: a red ring round each model a move check flags, outside the selection outline. */
+/** Over the models: a red ring round each model a move check flags, outside the selection outline. With the Movement
+    paths layer on, a small red mark with a white "!" where each leg first runs into what it may not (the problem's `at`). */
+const MARK_R = 0.175; // inches: the warning mark is about 0.35″ across
 window.drawRouteRings = function (g) {
   try {
-    const Sx = 20;
+    const Sx = 20, marks = [];
     for (const u of units) {
       if (u.locationState !== "deployed") continue;
       const chk = movedCheck(u);
@@ -1034,6 +1036,15 @@ window.drawRouteRings = function (g) {
         g.save(); g.globalAlpha = 0.95; g.strokeStyle = ROUTE_RED; g.lineWidth = 3;
         g.beginPath(); g.arc(c.x * Sx, c.y * Sx, (Math.max(d.w, d.h) / 2 + 0.25) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
       }
+      for (const x of chk?.issues || []) if (Array.isArray(x.at)) marks.push(x.at);
+    }
+    if (!show("paths")) return;
+    // After every ring, so no ring covers a mark.
+    for (const [x, y] of marks) {
+      g.save(); g.fillStyle = ROUTE_RED; g.strokeStyle = "#1b1b1b"; g.lineWidth = 1;
+      g.beginPath(); g.arc(x * Sx, y * Sx, MARK_R * Sx, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = "#fff"; g.font = "bold " + Math.round(MARK_R * 1.7 * Sx) + "px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText("!", x * Sx, y * Sx + 0.5); g.restore();
     }
   } catch (e) { console.warn("routes", e); }
 };
@@ -1041,23 +1052,6 @@ window.drawRouteRings = function (g) {
     and the status line show these. */
 window.moveUsed = (u) => movedCheck(u)?.cost ?? null;
 window.moveLeft = (u) => movedCheck(u)?.left ?? null;
-/** The move check's problems as lines: the same problem (a check and what it runs into) on several legs or models is
-    one line, naming them. */
-function issueLines(chk) {
-  const groups = new Map();
-  for (const i of chk?.issues || []) {
-    const text = i.text.replace(/^(leg|model) \d+ /, ""), key = i.check + "|" + (i.check.startsWith("cross_") ? "" : i.against ?? "") + "|" + text; // walls of a kind read as one line
-    if (!groups.has(key)) groups.set(key, { text, legs: new Set(), models: new Set() });
-    if (i.leg != null) groups.get(key).legs.add(i.leg + 1);
-    else if (/^model \d+ /.test(i.text)) groups.get(key).models.add(i.model + 1);
-  }
-  const list = (word, set) => {
-    const l = [...set].sort((a, b) => a - b), run = l.length > 2 && l[l.length - 1] - l[0] === l.length - 1;
-    return l.length === 1 ? word + " " + l[0] : word + "s " + (run ? l[0] + "–" + l[l.length - 1] : l.join(", "));
-  };
-  return [...groups.values()].map(({ text, legs, models }) => text + (legs.size ? " (" + list("leg", legs) + ")" : models.size ? " (" + list("model", models) + ")" : ""));
-}
-
 /* The move readout: above the mode chip, while the selected unit has moved 0.05″ or more this phase, or while dragging. */
 document.head.append(el("style", {}, `
 #moveReadout{position:absolute;left:8px;bottom:44px;z-index:5;max-width:min(440px,calc(100% - 32px));max-height:45%;overflow:auto;background:#14242df0;border:1px solid #4e6878;border-radius:10px;padding:6px 9px;font-size:12px;line-height:1.35;color:#eef5f8;box-shadow:0 6px 18px #0008}
@@ -1117,7 +1111,7 @@ function updateReadout() {
   const head = u.name + " · " + KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″") + " · used " + format(chk.cost) + "″ ("
     + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + format(Math.max(0, chk.left)) + "″ left");
   const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, head)];
-  for (const text of issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
+  for (const text of E.issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
   const labelOf = (checks) => checks.map((c) => LIFT_LABEL[c] || c).join(" and ");
   const box = (rule, checks, on, when) => {
     const cb = el("input", { type: "checkbox" });
@@ -1242,7 +1236,7 @@ function updateCard() {
   {
     // The move's problems, as the move readout lists them.
     const chk = movedCheck(u);
-    const issues = chk ? issueLines(chk) : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0) : [];
+    const issues = chk ? E.issueLines(chk) : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0) : [];
     if (issues.length) head.append(el("span", { title: issues.join("; "), style: "color:#ff8a65" }, "⚠"));
     if (issues.length) body.append(el("div", { style: "color:#ff8a65" }, ruleText(issues.join("; "))));
   }

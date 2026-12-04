@@ -118,6 +118,7 @@
  "isDestroyed",
  "isLeading",
  "isOnTable",
+ "issueLines",
  "keywordEffect",
  "label",
  "labelGroups",

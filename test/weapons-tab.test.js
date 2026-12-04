@@ -354,7 +354,10 @@ test("a flagged model's red ring is drawn over the models; the info chip and sta
   assert.match(up, /finishRoute\?\.\(drag\);[^}]*moveStatus\(gu\)/, "the status line is written again once the route is tidied");
   assert.match(html, /'″ left'/);
   assert.match(html, /window\.moveLeft\?\.\(u\)\?\?\(allowOf\(u\)-u\.spent\)\)\)\+'″ left'/, "the info chip shows the move check's left");
-  assert.match(src, /function issueLines\(/, "one line per problem and target, with its legs");
+  assert.match(src, /E\.issueLines\(chk\)/, "the readout's problem lines are the engine's, as the AI's warnings are");
+  const rings = src.slice(src.indexOf("window.drawRouteRings = "), src.indexOf("window.moveUsed = "));
+  assert.match(rings, /if \(!show\("paths"\)\) return;[\s\S]*g\.arc\(x \* Sx, y \* Sx, MARK_R \* Sx[\s\S]*fillText\("!"/, "the warning marks are drawn only with the Movement paths layer on");
+  assert.match(rings, /Array\.isArray\(x\.at\)/, "a mark at each problem's point of contact");
   assert.match(src, /const chk = movedCheck\(u\);\n\s+const bad = /, "every drawn route is checked, not just the selected unit's");
 });
 
