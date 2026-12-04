@@ -320,7 +320,8 @@ Deno.serve(async (req) => {
           const rows = await api("tabletop_events?game_id=eq." + gid + "&revision=gt." + since + "&select=revision,action,created_at,change,prior_state,next_state,log_seq,turn,setup&order=revision.asc&limit=20");
           // Most rows hold only their change: its log part gives the entries the revision added or changed (the game as it
           // is now names the units), and its e the events describeChanges gave when it was saved. A game's first save holds
-          // the states before and after it, which are compared; any other keyframe reports its phase change.
+          // the states before and after it, which are compared (unless the state before is in Muster, which has no
+          // history); any other keyframe reports its phase change.
           const now = rows.some((r: any) => !r.next_state) ? (await api("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state : null;
           let seq = Number(sinceRow?.log_seq) || 0, turn = sinceRow?.turn ?? null;
           const phaseOnly = (r: any) => E.describeChanges({ turn: turn || {} }, { turn: r.turn ?? {}, setup: r.setup });
@@ -329,7 +330,7 @@ Deno.serve(async (req) => {
           const took = (r: any) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it, and log lines marked restored are entries put back as they were." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : undefined;
           events = rows.map((r: any) => {
             let entries: any[], changes: any[], names: any;
-            if (r.prior_state && r.next_state) { entries = E.revisionEntries(r.prior_state, r.next_state); changes = E.describeChanges(r.prior_state, r.next_state); names = r.next_state; }
+            if (r.prior_state && r.next_state && !E.musterActive(r.prior_state)) { entries = E.revisionEntries(r.prior_state, r.next_state); changes = E.describeChanges(r.prior_state, r.next_state); names = r.next_state; }
             else if (r.next_state) { entries = (r.next_state.log || []).filter((e: any) => !(Number(e.seq) <= seq)); changes = phaseOnly(r); names = r.next_state; }
             else { entries = E.changeEntries(r.change, seq); changes = Array.isArray(r.change?.e) ? r.change.e : phaseOnly(r); names = now; }
             seq = Number(r.log_seq) || seq;

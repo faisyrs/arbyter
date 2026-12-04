@@ -64,3 +64,29 @@ test("a copied game with Muster keeps its own map, and a map roll lands only on 
   assert.match(muster, /if \(gid !== cloudGameId \|\| !E\.musterActive\(gs\(\)\)\) \{ rb\(\); return; \} setMap\(/);
   assert.match(muster, /act\(\{ type: "muster_clear_army", side: x \}\)/);
 });
+
+test("saved undo makes no request during Muster, and doesn't step back into Muster from the first save after it", async () => {
+  const E = await import("../js/engine.js");
+  const game = (muster) => ({ version: 2, board: { width: 44, height: 60 }, units: [], log: [], setup: { muster } });
+  const make = ({ table, rows, hasStart }) => {
+    const calls = [];
+    const env = {
+      E, online: () => true, toast: (m) => calls.push("toast " + m), gs: () => table, savedBaseline: () => table,
+      cloudRevision: rows.at(-1)?.revision ?? 0, cloudGameId: "g1", cloudState: () => table, proposalBaseline: JSON.stringify(table), confirm: () => true,
+      savedHist: () => h, eventRows: async () => { calls.push("rows"); return rows; },
+      reader: { hasStart: async () => { calls.push("hasStart"); return hasStart; } }, reloadLatest: async () => calls.push("reload"),
+      selected: null, units: [], savedRedo: null, rings: false, losTarget: null, render: () => {}, $: () => ({}),
+      cloudLoadState: async () => calls.push("load"),
+      window: { saveChange: () => null, saveGameState: async (g, base, st, kind) => { calls.push("save " + kind); return base + 1; }, noteSaved: () => {} },
+    };
+    const h = E.historyCache({ load: async (rev) => [{ revision: rev, keyframe: true, next_state: game({ done: true }) }] });
+    const src = "let undoing = false;\n" + sourceOf("const inMuster =") + "\n" + sourceOf("const musterNoHistory =") + "\n" + sourceOf("async function savedStep(") + "\nreturn savedStep;";
+    return { fn: new Function(...Object.keys(env), src)(...Object.values(env)), calls };
+  };
+  const during = make({ table: game({}), rows: [], hasStart: true }); await during.fn("undo");
+  assert.deepEqual(during.calls, ["toast Muster has no history yet: undo and replay start at deployment."], "no request in Muster");
+  const first = make({ table: game({ done: true }), rows: [{ revision: 1, action: "save" }], hasStart: false }); await first.fn("undo");
+  assert.deepEqual(first.calls, ["rows", "hasStart", "toast Nothing earlier to undo."], "nothing saved back into Muster");
+  const copy = make({ table: game({ done: true }), rows: [{ revision: 1, action: "save" }], hasStart: true }); await copy.fn("undo");
+  assert.ok(copy.calls.includes("save undo"), "a game with a real start undoes its first save: " + copy.calls.join(", "));
+});

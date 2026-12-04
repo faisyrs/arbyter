@@ -4375,7 +4375,7 @@ Deno.serve(async (req) => {
           const took = (r) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it, and log lines marked restored are entries put back as they were." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : void 0;
           events = rows.map((r) => {
             let entries, changes, names;
-            if (r.prior_state && r.next_state) {
+            if (r.prior_state && r.next_state && !musterActive(r.prior_state)) {
               entries = revisionEntries(r.prior_state, r.next_state);
               changes = describeChanges(r.prior_state, r.next_state);
               names = r.next_state;

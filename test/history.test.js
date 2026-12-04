@@ -278,3 +278,22 @@ test("the first saved revision after Muster can't be undone, but later ones can"
   assert.deepEqual(E.savedStepTarget(ev([5, "save"], [6, "move"], [7, "undo"], [8, "undo"]), "redo", 8), { revision: 5 });
   assert.deepEqual(E.savedStepTarget(ev([1, "save"]), "undo", 1), { revision: 1 }, "a game with no Muster saves still undoes revision 1");
 });
+
+test("a game whose Muster ended at its first save replays from that save, and its first save can't be undone", async () => {
+  const done = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30)]);
+  done.setup.muster = { done: true, map: { id: null, how: "preset" } };
+  const inMuster = structuredClone(done); inMuster.setup.muster = { map: { id: null, how: "preset" } }; delete inMuster.turn;
+  // Rows saved before the commit stopped keeping a Muster state as revision 1's prior state, and rows saved after.
+  for (const prior of [inMuster, null]) {
+    const r = E.historyReader(async (p) => p.startsWith("tabletop_events") ? [{ prior_state: prior, next_state: done }] : []);
+    assert.deepEqual(await r.start("g"), done, "the replay starts at the first save, not in Muster");
+    assert.equal(await r.hasStart("g"), false, "no state before the first save");
+  }
+  const ev = [{ revision: 1, action: "save" }];
+  assert.deepEqual(E.savedStepTarget(ev, "undo", 1, { noStart: true }), { error: "nothing" });
+  assert.deepEqual(E.savedStepTarget([...ev, { revision: 2, action: "move" }], "undo", 2, { noStart: true }), { revision: 2 });
+  // A copy of a deployment carries a finished Muster from the start: the state before its first save is real.
+  const copy = E.historyReader(async () => [{ prior_state: done, next_state: done }]);
+  assert.equal(await copy.hasStart("g"), true);
+  assert.deepEqual(E.savedStepTarget(ev, "undo", 1, { noStart: false }), { revision: 1 });
+});

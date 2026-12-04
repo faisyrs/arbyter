@@ -142,6 +142,13 @@ export function historyPoint(r) {
   return { revision: Number(r.revision), action: r.action, turn: r.turn ?? null, logSeq: r.log_seq ?? null, setup: r.setup ?? null };
 }
 
+/* A history row's state before it, unless that state is in Muster (a muster record not done): Muster has no history,
+   so nothing replays or undoes back into it. (The same test as the engine's musterActive, which sits above this file.) */
+const priorOf = (row) => {
+  const p = row?.prior_state, m = p?.setup?.muster;
+  return p && !(m && typeof m === "object" && !m.done) ? p : null;
+};
+
 /* Reading a game's history through PostgREST. request(path) returns the parsed rows for a path under /rest/v1/ (the
    app's cloudRequest, the server's api). gid is the URL-encoded game id. */
 export function historyReader(request) {
@@ -151,12 +158,15 @@ export function historyReader(request) {
     for (let k = from; k <= to; k += 1000) out.push(...await request("tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + k + ",revision.lte." + Math.min(to, k + 999) + ")&select=" + select + "&order=revision.asc"));
     return out;
   };
-  /** The state before the first save (revision 0): kept with the first save; when it keeps none (the first save
-      after Muster, whose earlier saves aren't history) the first save's own state; else the game's state. */
+  const first = async (gid) => (await request("tabletop_events?game_id=eq." + gid + "&select=prior_state,next_state&order=revision.asc&limit=1"))[0];
+  /** The state before the first save (revision 0): kept with the first save; when it keeps none, or keeps a state in
+      Muster (whose saves aren't history), the first save's own state; with no saves, the game's state. */
   const start = async (gid) => {
-    const [first] = await request("tabletop_events?game_id=eq." + gid + "&select=prior_state,next_state&order=revision.asc&limit=1");
-    return first ? first.prior_state ?? first.next_state : (await request("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
+    const row = await first(gid);
+    return row ? priorOf(row) ?? row.next_state : (await request("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
   };
+  /** Whether the game's history keeps a state before its first save, one an undo of that save can go back to. */
+  const hasStart = async (gid) => !!priorOf(await first(gid));
   /** historyCache's load: rows from `from` when given, else from the nearest keyframe at or before rev, up to upTo. */
   const load = async (gid, rev, upTo, from) => {
     if (rev <= 0) return [{ revision: 0, next_state: await start(gid) }];
@@ -166,7 +176,7 @@ export function historyReader(request) {
     if (!key) throw Error("No saved state at or before revision " + rev);
     return rows(gid, Number(key.revision), to);
   };
-  return { rows, start, load };
+  return { rows, start, hasStart, load };
 }
 
 /* The app's memory of one game's saved history: each known revision as a whole state (a keyframe) or as its change,

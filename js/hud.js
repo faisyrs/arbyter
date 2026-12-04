@@ -392,7 +392,9 @@ async function savedStep(kind) {
     if (JSON.stringify(cloudState()) !== proposalBaseline && !confirm((kind === "undo" ? "Undo" : "Redo") + " the last save? Unsaved changes on the table will be lost.")) return;
     const h = savedHist(), game = cloudGameId;
     const rows = h.rowsAt(base) ?? h.setRows(await eventRows(gid));
-    const t = E.savedStepTarget(rows, kind, base);
+    // Undoing the first saved revision asks whether the history keeps a state before it (not one in Muster).
+    const first = kind === "undo" && E.savedHistory(rows).effective.at(-1) === Number(rows[0]?.revision);
+    const t = E.savedStepTarget(rows, kind, base, { noStart: first && !(await reader.hasStart(gid)) });
     if (t.error === "nothing") return toast(kind === "undo" ? "Nothing earlier to undo." : "Nothing to redo.");
     if (t.error === "stale" || cloudRevision !== base) { toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest(); }
     const after = await h.state(t.revision), before = await h.state(t.revision - 1);

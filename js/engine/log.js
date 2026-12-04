@@ -354,14 +354,15 @@ export function savedHistory(events) {
 
 /* Which revision a saved undo ("undo") or redo ("redo") applies to, given the game's events and the revision the
    table shows. The list must end at that revision: if it doesn't, the game moved on (or the list was cut short), and
-   acting on it would write over a newer change. */
-export function savedStepTarget(events, kind, baseRevision) {
+   acting on it would write over a newer change. noStart: the history keeps no state before its first row (the game
+   was in Muster then), so that row can't be undone. */
+export function savedStepTarget(events, kind, baseRevision, { noStart = false } = {}) {
   const last = events?.length ? Number(events.at(-1).revision) : 0;
   if (last !== Number(baseRevision)) return { error: "stale" };
   const h = savedHistory(events), revision = kind === "undo" ? h.effective.at(-1) : h.redoable.at(-1);
-  // A history whose first row is past revision 1 starts at a keyframe with no state before it (the saves before it
-  // were Muster saves, kept without history): there is nothing to go back to from that first row.
-  if (kind === "undo" && revision != null && revision === Number(events[0].revision) && revision > 1) return { error: "nothing" };
+  // A history whose first row is past revision 1, or that keeps no state before it, starts at a keyframe with nothing
+  // before it (the saves before it were Muster saves, kept without history): there is nothing to go back to.
+  if (kind === "undo" && revision != null && revision === Number(events[0].revision) && (revision > 1 || noStart)) return { error: "nothing" };
   return revision == null ? { error: "nothing" } : { revision };
 }
 
