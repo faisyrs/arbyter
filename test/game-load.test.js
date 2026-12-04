@@ -1,0 +1,133 @@
+// Opening a game while the board is read-only: the page's own loadGame (index.html) and the HUD's load wrapper, save
+// and refused-save handling (js/hud.js), evaluated together with stubs for the network and the table.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as E from "../js/engine.js";
+import { rulesGate } from "../js/ui/rulesGate.js";
+
+const hud = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8");
+const page = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+/** The source of one function (or assignment) from `start` to the brace that closes its body. */
+function sourceOf(text, start) {
+  const i = text.indexOf(start);
+  assert.ok(i >= 0, "found " + start);
+  let k = text.indexOf("(", i), depth = 0;
+  for (let j = k; j < text.length; j++) {
+    if (text[j] === "(") depth++;
+    else if (text[j] === ")" && --depth === 0) { k = text.indexOf("{", j); break; }
+  }
+  for (let j = k; j < text.length; j++) {
+    if (text[j] === "{") depth++;
+    else if (text[j] === "}" && --depth === 0) return text.slice(i, j + 1);
+  }
+  throw Error("unclosed " + start);
+}
+const line = (text, start) => { const i = text.indexOf(start); assert.ok(i >= 0, "found " + start); return text.slice(i, text.indexOf("\n", i)); };
+
+const tableOf = (name, x) => ({ version: 2, board: { width: 44, height: 60 }, name, units: [{ id: name + "1", name: name + " squad", x, y: 10, side: "p1" }] });
+
+/** Game A is open with an unsaved change, its rules still loading; a save is refused. Opening game B releases the
+    rules part-way through the load (once B's units are on the table). */
+function world() {
+  const A = tableOf("A", 5), B = tableOf("B", 30);
+  const commits = [], ensureSeen = [], hooks = {};
+  let release;
+  const holder = { saveRefused() {} };
+  const gate = rulesGate(() => new Promise((r) => { release = r; }), () => holder.saveRefused());
+  gate.ensure();
+  const stubs = {
+    E, gate, commits, ensureSeen, hooks, A, B,
+    cloudRequest: async (path, opts) => {
+      await null;
+      if (/rpc\/tabletop_commit/.test(path)) { commits.push(opts.body); return 99; }
+      if (/tabletop_games\?id=eq\.B/.test(path)) return [{ id: "B", name: "Game B", revision: 9, state: structuredClone(B) }];
+      throw Error("unexpected request " + path);
+    },
+    baseLoad: async (state) => { await null; holder.table = structuredClone(state); hooks.onTable?.(); await null; },
+    holder,
+  };
+  const src = `
+    let cloudSession = {}, cloudGameId = "A", cloudRevision = 5, proposalGame = "A", pendingPreviews = [], loadedMetadata = { journal: [] };
+    let units = [], gameMapId = null, losTarget = null, sheetsRaw = null, replay = null, saving = false, history = [], savedRedo = null;
+    holder.table = structuredClone(A);
+    const savedStates = E.historyCache({ load: async () => [] });
+    window.noteSaved = undefined;
+    let proposalBaseline = JSON.stringify(A);
+    holder.table.units[0].x = 7; // the unsaved change
+    const online = () => !!(cloudSession && cloudGameId && cloudRevision !== null);
+    const cloudState = () => holder.table;
+    const gs = () => holder.table;
+    const render = () => { if (online()) savedHist(); }; // the redraw reads the game's saved history (syncRedo)
+    const moveRules = gate, refuseMove = () => !gate.ready;
+    const toast = () => {}, applySheets = () => {}, loadSheets = async () => null, clearLocalHistory = () => {}, reloadLatest = async () => {};
+    const $ = () => ({ value: "", textContent: "" });
+    const confirm = () => true, cloudMessage = () => {}, localStorage = { setItem() {} };
+    const location = { href: "https://example.test/" };
+    function ensureMoveRules() { ensureSeen.push({ gid: cloudGameId, rev: cloudRevision, baseline: proposalBaseline, table: holder.table.name }); return gate.ensure(); }
+    window.ensureMoveRules = ensureMoveRules;
+    window.history = { replaceState() {} };
+    window.beforeSave = () => {};
+    ${line(hud, "const savedHist = ")}
+    ${line(hud, "window.noteSaved = ")}
+    ${sourceOf(hud, "window.saveChange = ")};
+    ${sourceOf(hud, "async function commit(")}
+    ${hud.slice(hud.indexOf("let refusedSave = null;"), hud.indexOf("let refusedSave = null;") + 23)}
+    ${sourceOf(hud, "function saveRefused(")}
+    holder.saveRefused = saveRefused;
+    ${sourceOf(hud, "window.cloudLoadState = async function")};
+    const cloudLoadState = (s) => window.cloudLoadState(s);
+    ${sourceOf(page, "async function loadGame(")}
+    return { commit, loadGame, saveRefused, get: () => ({ cloudGameId, cloudRevision, proposalBaseline, refusedSave }), set: (v) => { if ("cloudRevision" in v) cloudRevision = v.cloudRevision; } };`;
+  const window = {};
+  const api = new Function("window", ...Object.keys(stubs), src)(window, ...Object.values(stubs));
+  return { ...api, window, stubs, release: (lib) => release(lib) };
+}
+
+test("a save refused while the rules load is not made into another game opened before they arrive", async () => {
+  const w = world();
+  await w.commit("score", "VP");
+  assert.ok(w.get().refusedSave, "the save was refused and kept for later");
+  w.stubs.hooks.onTable = () => w.release({ rules: [], abilities: {} }); // the rules arrive once B is on the table
+  assert.equal(await w.loadGame("B"), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(w.stubs.commits.map((c) => c.p_game), [], "nothing was saved: not B's table into game A");
+  assert.equal(w.get().refusedSave, null, "loading a game drops the refused save");
+  assert.ok(w.stubs.ensureSeen.length >= 1, "loading the game waits for its rules");
+  const seen = w.stubs.ensureSeen.at(-1);
+  assert.deepEqual([seen.gid, seen.rev, seen.table], ["B", 9, "B"], "the rules are awaited with B's ids over B's table");
+  assert.equal(seen.baseline, JSON.stringify(w.stubs.B), "and B's saved state as the baseline");
+  const edited = structuredClone(w.stubs.B); edited.units[0].x = 31;
+  assert.ok(w.window.saveChange(edited), "B's saved state is still known, so its next save is a change, not a keyframe");
+});
+
+test("a refused save is made only into the game and revision it was refused at", () => {
+  const w = world();
+  return (async () => {
+    await w.commit("score", "VP");
+    const r = w.get().refusedSave;
+    assert.equal(r.gid, "A"); assert.equal(r.rev, 5);
+    w.set({ cloudRevision: 6 }); // the same game reloaded at a newer revision
+    w.release({ rules: [], abilities: {} });
+    await new Promise((res) => setTimeout(res, 0));
+    assert.deepEqual(w.stubs.commits, [], "not saved over the newer revision");
+    assert.equal(w.get().refusedSave, null);
+  })();
+});
+
+test("a refused save is made once the rules come in, at the game and revision it was refused at", async () => {
+  const w = world();
+  await w.commit("score", "VP");
+  w.release({ rules: [], abilities: {} });
+  await new Promise((res) => setTimeout(res, 0));
+  assert.deepEqual(w.stubs.commits.map((c) => [c.p_game, c.p_expected_revision, c.p_action]), [["A", 5, "score"]]);
+});
+
+test("every path that puts a different table up waits for the rules after the game's ids are set", () => {
+  const load = sourceOf(page, "async function loadGame(");
+  assert.doesNotMatch(sourceOf(hud, "window.cloudLoadState = async function"), /ensureMoveRules/, "the load wrapper doesn't wait (the ids are not set yet)");
+  assert.ok(load.indexOf("ensureMoveRules") > load.indexOf("proposalBaseline="), "loadGame waits after the baseline is set");
+  assert.ok(load.indexOf("ensureMoveRules") > load.indexOf("cloudGameId=id"), "and after the game's id is set");
+  assert.match(page, /await cloudLoadState\(obj\);[^\n]{0,40}ensureMoveRules/, "the page's JSON import waits too");
+  assert.match(hud, /await cloudLoadState\(obj\);[^\n]{0,40}ensureMoveRules/, "the HUD's file import waits too");
+});

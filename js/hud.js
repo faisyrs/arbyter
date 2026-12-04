@@ -282,7 +282,7 @@ window.saveChange = (state) => {
 window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
 async function commit(action = "turn", why = "") {
   if (replay) { toast("Close the replay to change the game."); return; }
-  if (refuseMove()) { refusedSave ??= [action, why]; return; }
+  if (refuseMove()) { refusedSave ??= { action, why, gid: cloudGameId, rev: cloudRevision }; return; }
   render();
   if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return; }
   if (saving) return;
@@ -956,12 +956,14 @@ function lockedSnap() {
   return baseSnap();
 }
 window.snap = lockedSnap;
-/** A save refused while the board was read-only is made once the rules are in, if the table still has unsaved changes. */
+/** A save refused while the board was read-only is made once the rules are in, if the table still has unsaved changes
+    and still shows the game and revision the save was refused at. Loading any state onto the table drops it. */
 let refusedSave = null;
 function saveRefused() {
   if (!moveRules.ready || !refusedSave) return;
-  const [action, why] = refusedSave;
+  const { action, why, gid, rev } = refusedSave;
   refusedSave = null;
+  if (gid !== cloudGameId || rev !== cloudRevision) return;
   if (online() && proposalBaseline !== JSON.stringify(cloudState())) commit(action, why);
 }
 /* The controls that change the game without going through act() (saves, undo, set-up, the drawer's unit edits, the unit
@@ -1222,15 +1224,20 @@ window.render = function () { labelBoxes = []; syncCorrections(); baseRender(); 
 const baseLoad = window.cloudLoadState;
 let gameMapId = null;
 window.cloudLoadState = async function (state) {
+  refusedSave = null; // a save refused for the table being replaced is never made
   gameMapId = state?.map_id || null;
   await baseLoad(state);
+  refusedSave = null;
   for (const u of units) if (E.isOnTable(u) && u.models?.length === 1) E.recentreUnit(u); // a lone model is the unit: its centre sits on it
   gs();
   if (sheetsRaw) applySheets(); else loadSheets().then(() => render());
   losTarget = null;
   render();
-  await ensureMoveRules(); // the board takes moves once the game's rules are in (a failure leaves it read-only, with Retry)
 };
+/* Opening a game (index.html's loadGame) waits for the rules once the game's id, revision and saved baseline are set,
+   so nothing the rules' arrival triggers (a refused save, a redraw) sees one game's ids over another's table. Until they
+   are in, the board is read-only; a failure leaves it read-only, with Retry. */
+window.ensureMoveRules = ensureMoveRules;
 
 /* ---------- top bar ---------- */
 function updateTop() {
@@ -3305,7 +3312,7 @@ function openGames() {
     file.onchange = () => run(async () => {
       const obj = JSON.parse(await file.files[0].text());
       if (!Array.isArray(obj.units) || obj.board?.width !== 44 || obj.board?.height !== 60) throw Error("That file isn't a " + E.APP_NAME + " game.");
-      await cloudLoadState(obj); closeStart(); return "Loaded " + file.files[0].name + ". Create a game or Save to keep it in the cloud.";
+      await cloudLoadState(obj); await ensureMoveRules(); closeStart(); return "Loaded " + file.files[0].name + ". Create a game or Save to keep it in the cloud.";
     });
     box.append(el("details", {}, el("summary", { class: "muted" }, "Files (offline backup)"),
       el("div", { class: "btns", style: "margin-top:6px" },

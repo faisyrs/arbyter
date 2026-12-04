@@ -453,7 +453,7 @@ test("the move rules lock: loading refuses moves with the notice, a failed load 
 test("move rules load as part of loading a game; until they are in, no move is taken and no check answers", async () => {
   const hud = hudText(), html = pageText();
   assert.doesNotMatch(hud, /primeMoveRules|resetMoveRules/, "no lazy load on first use");
-  assert.match(sourceOf(hud, "window.cloudLoadState = async function"), /await ensureMoveRules\(/, "loading a game waits for its rules");
+  assert.match(sourceOf(html, "async function loadGame("), /await window\.ensureMoveRules\?\.\(\)/, "loading a game waits for its rules (test/game-load.test.js: after its ids are set)");
   assert.match(hud, /\nensureMoveRules\(\);/, "the offline board loads them as it starts");
   const { rulesGate } = await import("../js/ui/rulesGate.js");
   const gate = rulesGate(async () => ({ rules: [], abilities: {} }));
@@ -692,10 +692,10 @@ test("read-only, round 2: the score panel, snapshots and refused actions change 
 
 test("a save refused while locked is made once the rules are in, when there are unsaved changes", () => {
   const hud = hudText();
-  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) \{ refusedSave \?\?= \[action, why\]; return; \}/);
+  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) \{ refusedSave \?\?= \{ action, why, gid: cloudGameId, rev: cloudRevision \}; return; \}/);
   const run = (state, ready = true) => {
     const calls = [];
-    const f = bind("let refusedSave = [\"score\", \"VP\"];\n" + sourceOf(hud, "function saveRefused("), "saveRefused", { moveRules: { ready }, online: () => true, proposalBaseline: "saved", cloudState: () => state, JSON: { stringify: (x) => x }, commit: (a, w) => calls.push([a, w]) });
+    const f = bind("let refusedSave = { action: \"score\", why: \"VP\", gid: \"g\", rev: 3 };\n" + sourceOf(hud, "function saveRefused("), "saveRefused", { moveRules: { ready }, online: () => true, cloudGameId: "g", cloudRevision: 3, proposalBaseline: "saved", cloudState: () => state, JSON: { stringify: (x) => x }, commit: (a, w) => calls.push([a, w]) });
     f(); f();
     return calls;
   };

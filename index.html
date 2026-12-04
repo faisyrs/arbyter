@@ -226,7 +226,7 @@ rebaseDrag(drag.lastP||drag.pointerStart);drag.rotated=true;if(drag.raw)recordRa
 function rotateUnit(angle){const u=unit();measureOrigin(u);const p=rotationPose(u);snap();if(!applyRotation(u,p,angle)){applyRotation(u,p,p.angle);history.pop();$('status').textContent='Formation rotation would exceed model center movement allowance.'}render()}$('rotateLeft').onclick=()=>rotateUnit((unit().angle-15+360)%360);$('rotateRight').onclick=()=>rotateUnit((unit().angle+15)%360);$('rotateReset').onclick=()=>rotateUnit(0);
 function roll(n){const dice=Array.from({length:n},()=>{const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]%6+1});lastRoll=dice.reduce((a,b)=>a+b,0);window.logDice?.(dice);$('diceResult').textContent=n===1?String(lastRoll):dice.join(' + ')+' = '+lastRoll};$('d6').onclick=()=>roll(1);$('twoD6').onclick=()=>roll(2);
 $('topUndo').onclick=()=>$('undo').click();$('topRedo').onclick=()=>$('redo').click();$('undo').onclick=()=>localUndo();$('redo').onclick=()=>localRedo();
-$('save').onclick=()=>{localStorage.setItem('gdb-table',JSON.stringify(units));$('status').textContent='Saved to this browser.'};$('export').onclick=()=>{let j=JSON.stringify(cloudState(),null,2);$('json').style.display='block';$('json').value=j;$('json').select();$('status').textContent='JSON ready to copy.'};$('import').onclick=async()=>{const t=$('json');t.style.display='block';if(!t.value){$('status').textContent='Paste exported JSON into the box, then press Import again.';return}try{const obj=JSON.parse(t.value);if(!Array.isArray(obj.units)||obj.board?.width!==44||obj.board?.height!==60)throw Error('Unexpected game format');await cloudLoadState(obj);$('status').textContent='Imported positions.'}catch(e){$('status').textContent='Import error: '+e.message}};
+$('save').onclick=()=>{localStorage.setItem('gdb-table',JSON.stringify(units));$('status').textContent='Saved to this browser.'};$('export').onclick=()=>{let j=JSON.stringify(cloudState(),null,2);$('json').style.display='block';$('json').value=j;$('json').select();$('status').textContent='JSON ready to copy.'};$('import').onclick=async()=>{const t=$('json');t.style.display='block';if(!t.value){$('status').textContent='Paste exported JSON into the box, then press Import again.';return}try{const obj=JSON.parse(t.value);if(!Array.isArray(obj.units)||obj.board?.width!==44||obj.board?.height!==60)throw Error('Unexpected game format');await cloudLoadState(obj);await window.ensureMoveRules?.();$('status').textContent='Imported positions.'}catch(e){$('status').textContent='Import error: '+e.message}};
 canvas.addEventListener('wheel',e=>{e.preventDefault();if(drag?.type==='move'){const now=Date.now();if((e.deltaY||e.deltaX)&&now-(drag.wheelAt||0)>=60){drag.wheelAt=now;rotateDuringDrag((e.shiftKey?1:15)*Math.sign(e.deltaY||e.deltaX))}return}const r=canvas.getBoundingClientRect();zoomAt(e.deltaY<0?1.16:1/1.16,e.clientX-r.left,e.clientY-r.top);clearTimeout(canvas._snapT);canvas._snapT=setTimeout(maybeSnapView,250)},{passive:false});
 canvas.addEventListener('pointerleave',()=>{if(hover){hover=null;render()}});
 // Caps Lock switches Unit and Model mode. A Mac sends keydown when Caps Lock comes on and keyup when it goes off; elsewhere each press sends keydown.
@@ -367,12 +367,14 @@ async function loadGame(id){
  if(cloudRevision!==null&&!confirm('Load saved game? Unsaved local changes will be discarded.'))return false;
  const d=await cloudRequest('/rest/v1/tabletop_games?id=eq.'+encodeURIComponent(id)+'&select=id,name,revision,state');
  if(d.length!==1)throw Error('Game not found or not authorized.');
- window.noteSaved?.(id,Number(d[0].revision),d[0].state);
  await cloudLoadState(d[0].state);cloudGameId=id;cloudRevision=Number(d[0].revision);
+ window.noteSaved?.(id,cloudRevision,d[0].state);// once the id is set: a redraw during the load reads the history of the game still open
  localStorage.setItem('gdb-cloud-game-id',id);
  const url=new URL(location.href);url.searchParams.set('game',id);window.history.replaceState(null,'',url);
  window.cloudGameName=d[0].name;$('cloudGameSelect').value=id;$('cloudGameId').textContent=d[0].name+' · revision '+cloudRevision;
- proposalBaseline=JSON.stringify(cloudState());proposalGame=id;pendingPreviews=[];cloudMessage('Cloud game loaded (revision '+cloudRevision+').');return true;
+ proposalBaseline=JSON.stringify(cloudState());proposalGame=id;pendingPreviews=[];cloudMessage('Cloud game loaded (revision '+cloudRevision+').');
+ await window.ensureMoveRules?.();// read-only until the rules are in, awaited with this game's ids and baseline set
+ return true;
 }
 $('cloudRefreshGames').onclick=()=>runCloud(refreshGames);
 $('cloudConfirmGame').onclick=()=>runCloud(async()=>{await loadGame($('cloudGameSelect').value)});
