@@ -81,7 +81,7 @@ function world() {
     ${sourceOf(hud, "window.cloudLoadState = async function")};
     const cloudLoadState = (s) => window.cloudLoadState(s);
     ${sourceOf(page, "async function loadGame(")}
-    let commitTimer = null, commitPending = null;
+    let commitTimer = null, commitPending = null, cpCheckTimer = null;
     return { commit, loadGame, saveRefused, get: () => ({ cloudGameId, cloudRevision, proposalBaseline, refusedSave }), set: (v) => { if ("cloudRevision" in v) cloudRevision = v.cloudRevision; } };`;
   const window = {};
   const api = new Function("window", ...Object.keys(stubs), src)(window, ...Object.values(stubs));
@@ -142,8 +142,14 @@ test("the score panel's manual adjustment, command points, painted box and first
     { setCondition: () => calls.push("set") }, {}, "p1", 1, () => calls.push("save"), () => calls.push("rebuild"), () => true);
   setAdj("primary", 2);
   assert.deepEqual(calls, [], "a refused adjustment neither changes the score nor saves");
-  assert.match(hud, /btn\("−", \(\) => \{ if \(refuseMove\(\)\) return; E\.addVP\(st, side, "cp", -1/, "CP −");
-  assert.match(hud, /btn\("\+", \(\) => \{ if \(refuseMove\(\)\) return; E\.addVP\(st, side, "cp", 1/, "CP +");
+  // Command points (the Objectives row and the CP panel) change through cpStep, which refuses first.
+  assert.match(hud, /btn\("−", \(\) => cpStep\(side, -1, rebuild\)/, "CP −");
+  assert.match(hud, /btn\("\+", \(\) => cpStep\(side, 1, rebuild\)/, "CP +");
+  const acts = [];
+  const cpStep = new Function("refuseMove", "snap", "act", "history", "toast", "commitSoon", sourceOf(hud, "function cpStep(") + ";\nreturn cpStep;")(
+    () => true, () => acts.push("snap"), () => acts.push("act"), [], () => {}, () => acts.push("save"));
+  cpStep("p1", 1);
+  assert.deepEqual(acts, [], "a refused CP change neither snaps, acts nor saves");
   assert.match(hud, /pb\.onchange = \(\) => \{ if \(refuseMove\(\)\) \{ pb\.checked = !!sc\.painted; return; \}/, "the painted box goes back as it was");
   assert.match(hud, /btn\("First: " \+ SIDE_NAME\[t\.first\], \(\) => \{ if \(refuseMove\(\)\) return;/, "first turn");
 });

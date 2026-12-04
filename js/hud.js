@@ -8,6 +8,7 @@ import { openRule, ruleText, ruleLink } from "./card/popups.js";
 import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { tapTarget } from "./ui/targeting.js";
+import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText } from "./ui/cp.js";
 import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
 import { idlePoller } from "./ui/idle.js";
@@ -134,6 +135,8 @@ dialog.hud .cond{display:flex;align-items:center;gap:8px;padding:7px 2px;border-
 dialog.hud .cond.got{background:#1e4a3a55}dialog.hud .cond .vp{min-width:44px;font-weight:700;color:#ffe080;font-size:12px}
 dialog.hud .cond .txt{flex:1}dialog.hud .cond .when{font-size:11px;color:#9fb6c3;margin-top:2px}dialog.hud .cond .when.now{color:#ffe080;font-weight:700}dialog.hud .cond.nowc{box-shadow:inset 3px 0 #ffe080}dialog.hud .cond input[type=checkbox]{width:24px;height:24px}
 dialog.hud .ctr{display:inline-flex;gap:6px;align-items:center}dialog.hud .ctr button{min-width:34px;padding:6px}dialog.hud .ctr b{min-width:18px;text-align:center}
+dialog.hud .cpside{border-left:5px solid;padding:6px 10px;margin:10px 0;background:#1c2f3a;border-radius:6px}dialog.hud .cpside .cph{display:flex;align-items:center;gap:8px;font-size:15px}dialog.hud .cpover{color:#ff7a70;font-weight:600}
+dialog.hud .cplog{margin:4px 0;padding-left:18px;font-size:13px}dialog.hud .cplog li{margin:2px 0}dialog.hud .cplog button{font-size:11px;padding:2px 6px;margin-left:6px}dialog.hud .cprem{font-size:12px;color:#9fb6c3;margin:4px 0}
 dialog.hud .totals{position:sticky;bottom:-12px;background:#16242e;padding:8px;margin-top:10px;border-top:1px solid #36505f;font-size:13px}
 dialog.hud .sumcard{background:#f2f2f2;color:#111;border-radius:10px;overflow:hidden;margin:10px 0}
 dialog.hud .sumh{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-left:6px solid;font-size:16px;background:#fff;color:#111}
@@ -170,7 +173,7 @@ dialog.hud .die.roll{animation:dieRoll .65s cubic-bezier(.2,.7,.3,1) both}
 /* ---------- DOM ---------- */
 const header = document.querySelector("header");
 const turnBtn = el("button", { id: "hudTurn", title: "Turn and phase" });
-const scoreBtn = el("button", { id: "hudScore", title: "Victory points and CP" });
+const scoreBtn = el("button", { id: "hudScore", title: "Command points (and victory points)" });
 
 /* The turn button: a tap opens the log; a swipe right goes to the next phase and a swipe left goes back (a correction
    visit). The scroll wheel over it, and the ] and [ keys, do the same. */
@@ -180,9 +183,9 @@ const phaseStep = async (dir) => {
   if (phaseBusy || replay || !gs().turn?.started) return;
   phaseBusy = true;
   try {
-    await (dir > 0 ? nextPhase() : prevPhase());
+    const cpSaid = await (dir > 0 ? nextPhase() : prevPhase());
     const t = gs().turn;
-    toast(posLabel(t) + (t.visit ? " · correcting" : ""), 1500);
+    toast(posLabel(t) + (t.visit ? " · correcting" : "") + (typeof cpSaid === "string" && cpSaid ? " · " + cpSaid : ""), cpSaid ? 5000 : 1500);
   } finally { phaseBusy = false; }
 };
 turnBtn.style.touchAction = "none";
@@ -243,7 +246,7 @@ function backspaceReset(e) {
   window.resetToStart(u, modelMode ? hover.mi : -1);
 }
 document.addEventListener("keydown", backspaceReset);
-scoreBtn.onclick = () => openSummary();
+scoreBtn.onclick = () => openCommandPoints();
 const phaseBar = el("div", { id: "phaseBar", role: "toolbar", "aria-label": "Phase actions" });
 $("bottom-bar").before(phaseBar);
 const card = el("div", { id: "unitCard" });
@@ -1286,6 +1289,7 @@ let gameMapId = null;
 window.cloudLoadState = async function (state) {
   refusedSave = null; // a save refused for the table being replaced is never made
   clearTimeout(commitTimer); commitPending = null; // nor one that was about to be made (it would save the new table)
+  clearTimeout(cpCheckTimer); cpCheckTimer = null; // nor CP rules added for the table being replaced
   gameMapId = state?.map_id || null;
   await baseLoad(state);
   refusedSave = null;
@@ -1481,6 +1485,9 @@ function updatePhaseBar() {
   if (t.phase === "command") {
     kids.push(btn(E.label("nerveTest"), () => { nerveTest(u); ruleEvent("nerve_test", u); }, { disabled: !u || !onTable, title: "Roll 2D6 vs Leadership for the selected unit" }));
     kids.push(btn("Objectives", () => openObjectives()));
+    const n = E.SIDES.reduce((a, x) => { const o = cpSplit(st, x); return a + o.buttons.length + o.reminders.length; }, 0);
+    if (n) kids.push(btn("CP rules (" + n + ")", openCommandPoints, { title: "Command points your armies' rules may grant this phase" }));
+    if (cpCanApply() && E.SIDES.some((x) => cpSplit(st, x).auto.length)) cpCheckSoon(); // a game opened (or the rules arrived) in a command phase
   }
   if (t.phase === "movement") {
     kids.push(btn("Advance", () => advanceUnit(u), { disabled: !mine || !onTable || E.hasEffect(u, "Advanced") }));
@@ -1637,11 +1644,13 @@ async function nextPhase() {
   snap();
   r = act({ type: "phase", to: "next" }).applied[0];
   rings = false; losTarget = null;
-  await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : ""));
+  const cpSaid = applyCommandCp(); // the CP the armies' rules surely grant at this command phase, in the same save
+  await commit("turn", "Now: R" + r.to.round + " " + SIDE_SHORT[r.to.active] + " " + E.PHASE_LABEL[r.to.phase] + (r.expired.length ? " · " + r.expired.length + " effect(s) expired" : "") + (cpSaid ? " · " + cpSaid : ""));
   if (!r.gameOver) phaseRules(r.to.phase, r.to.active);
   if (r.gameOver) { toast("Game over! " + E.SIDES.map((s) => SIDE_SHORT[s] + " " + E.vpTotal(st.score[s])).join(" – "), 10000); openSummary(); return; }
-  if (r.to.phase === "end") openObjectives({ prompt: "End of " + SIDE_SHORT[r.to.active] + " turn: score end-of-turn conditions" + (r.to.active !== r.to.first ? " and end-of-round ones" : "") + "; you may discard secondary missions for 1 CP each.", side: r.to.active, round: r.to.round });
-  else if (r.to.phase === "command") openObjectives({ prompt: "Command phase: score command-phase conditions.", side: r.to.active, round: r.to.round });
+  if (r.to.phase === "end") openObjectives({ prompt: "End of " + SIDE_SHORT[r.to.active] + " turn: score end-of-turn conditions" + (r.to.active !== r.to.first ? " and end-of-round ones" : "") + ".", side: r.to.active, round: r.to.round });
+  else if (r.to.phase === "command") openObjectives({ prompt: "Command phase: score command-phase conditions." + (cpSaid ? " Added " + cpSaid + "." : ""), side: r.to.active, round: r.to.round });
+  return cpSaid;
 }
 
 /* ---------- sheets ---------- */
@@ -1731,7 +1740,7 @@ function fullSheet(title, build) {
 function openObjectives(ctx = {}) {
   const st0 = gs();
   const m0 = E.moment(st0);
-  let side = ctx.side || m0.active, round = ctx.round || m0.round;
+  let side = ctx.side || m0.active, round = ctx.round || m0.round, note = null;
   fullSheet("Objectives", async (b, rebuild) => {
     const st = gs(), sc = st.score[side];
     b.append(el("div", { class: "tabs" },
@@ -1739,6 +1748,8 @@ function openObjectives(ctx = {}) {
       el("span", { style: "flex:1" }),
       [1, 2, 3, 4, 5].map((r) => btn("R" + r, () => { round = r; rebuild(); }, { cls: (r === round ? "on" : "") + (r === E.moment(st).round ? " now" : "") }))));
     if (ctx.prompt) b.append(el("p", { class: "muted" }, ctx.prompt));
+    if (note) { b.append(el("p", { style: "color:#ffe080" }, note)); note = null; } // the toast is under the sheet
+    if (E.moment(st).phase === "end") b.append(el("p", { class: "muted" }, "You may discard secondaries for 1 CP each (3 per round)."));
     try { await loadMissions(); } catch (e) { b.append(el("p", { class: "muted" }, "Sign in to load mission cards (" + e.message + "). Manual adjustments still work.")); }
     const oc = E.objectiveControl(st, objectives());
     const held = oc.objectives.filter((o) => o.controller === side);
@@ -1767,7 +1778,12 @@ function openObjectives(ctx = {}) {
     }
     b.append(el("h3", {}, "Secondary", el("span", { class: "tot" }, sc.secondary + "/" + E.CAPS.secondary)));
     // Each card: its rules (tap the name), Scored, Discard, and × to put it back if it was picked by mistake.
-    const sec = (c) => { if (refuseMove()) return; snap(); E.setSecondary(st, side, c); commitSoon(); rebuild(); };
+    const sec = (c) => { if (refuseMove()) return; snap();
+      const e = E.setSecondary(st, side, c);
+      note = c.discard === true && e ? "Discarded " + c.name + ": " + (e.cp ? "+1 CP" : "no CP: the round's cap is reached") : null;
+      if (note) toast(note, 5000);
+      commitSoon(); rebuild();
+    };
     const nowM = E.moment(st), lastRound = Math.max(1, Number(nowM.round) || 1);
     for (const card of sc.secondaries || []) {
       const m = missionData?.secondary.find((x) => x.mission_name === card.name);
@@ -1814,7 +1830,7 @@ function openObjectives(ctx = {}) {
     for (const kind of ["primary", "secondary"]) b.append(el("div", { class: "cond" }, el("span", { class: "vp" }, ""), el("span", { class: "txt" }, "Manual " + kind + " adjustment (R" + round + ")"),
       el("span", { class: "ctr" }, btn("−", () => setAdj(kind, adj(kind) - 1), { disabled: !adj(kind) }), el("b", {}, adj(kind)), btn("+", () => setAdj(kind, adj(kind) + 1)))));
     b.append(el("div", { class: "cond" }, el("span", { class: "vp" }, ""), el("span", { class: "txt" }, "Command points"),
-      el("span", { class: "ctr" }, btn("−", () => { if (refuseMove()) return; E.addVP(st, side, "cp", -1, "spent"); commitSoon(); rebuild(); }, { disabled: !sc.cp }), el("b", {}, sc.cp), btn("+", () => { if (refuseMove()) return; E.addVP(st, side, "cp", 1, "gained"); commitSoon(); rebuild(); }))));
+      el("span", { class: "ctr" }, btn("−", () => cpStep(side, -1, rebuild), { disabled: !sc.cp }), el("b", {}, sc.cp), btn("+", () => cpStep(side, 1, rebuild))), btn("Details", () => openCommandPoints(), { title: "Each army's CP: this round's changes, the cap and the rules that grant CP" })));
     const pb = el("input", { type: "checkbox" }); pb.checked = !!sc.painted; pb.onchange = () => { if (refuseMove()) { pb.checked = !!sc.painted; return; } E.setPainted(st, side, pb.checked); commitSoon(); rebuild(); };
     b.append(el("div", { class: "cond" }, el("span", { class: "vp" }, "10 VP"), el("span", { class: "txt" }, "Painted battle-ready"), pb));
     b.append(el("div", { class: "totals" }, "Primary " + sc.primary + "/45 · Secondary " + sc.secondary + "/45 · Painted " + (sc.painted ? 10 : 0) + "/10 · ", el("b", {}, E.vpTotal(sc) + " VP"), " ", btn("Round summary", () => openSummary())));
@@ -1836,6 +1852,111 @@ function renameSide(side) {
   });
   d.addEventListener("close", () => openSummary());
 }
+/* ---------- command points: the panel (a tap on the score), the rules that grant CP at a command phase ---------- */
+const cpSheetsOf = (u) => [sheetFor(u)].filter(Boolean);
+const cpLib = () => (moveRules.ready ? { rules: moveRules.lib.rules, abilities: moveRules.lib.abilities } : null);
+// Offers are worked out on every redraw of the phase bar, so they are kept until the turn, the side's CP rows, its
+// units, the rules or the datasheets change.
+const cpOfferMemo = new Map();
+const cpAutoDone = new Set(); // the occasions added on opening a game: one undone (a saved-history undo) is not added again
+function cpOffers(st, side) {
+  const lib = cpLib();
+  if (!lib) return [];
+  const t = st.turn || {}, sc = st.score[side];
+  const key = [E.playerSetup(st, side).detachment, t.round, t.active, t.phase, !!t.visit, !!t.over, !!t.started, !!st.setup?.deployed, (sc.cpRulesApplied || []).join(","), (sc.cpLog || []).length,
+    st.units.filter((u) => u.side === side && u.locationState !== "destroyed").map((u) => u.id + (u.warlord ? "*" : "") + (u.enhancement || "")).join(",")].join("|");
+  const hit = cpOfferMemo.get(side);
+  if (hit && hit.key === key && hit.lib === moveRules.lib && hit.sheets === sheets) return hit.offers;
+  const offers = E.commandCpOffers(st, side, lib, cpSheetsOf);
+  cpOfferMemo.set(side, { key, lib: moveRules.lib, sheets, offers });
+  return offers;
+}
+/** A side's offers split into those the page adds itself, "+N CP" buttons and reminders. */
+function cpSplit(st, side) {
+  const o = splitCpOffers(cpOffers(st, side), st.score[side].cpLog, E.moment(st).round);
+  // Rules the page can't add now (no datasheets, recording at an earlier moment) are offered rather than hidden.
+  const undone = cpCanApply() ? o.auto.filter((x) => cpAutoDone.has(x.key)) : o.auto;
+  return undone.length ? { auto: o.auto.filter((x) => !cpAutoDone.has(x.key)), buttons: [...undone, ...o.buttons], reminders: o.reminders } : o;
+}
+/** Adds the CP each army's rules surely grant at this command phase, once per occasion (the key), and says what was
+    added ("" for nothing). Only on the live table, with the rules and the datasheets in. remember: an undo of these
+    isn't added again (an advance into the phase is undone with the phase, and a new advance adds them afresh). */
+const cpCanApply = () => !replay && moveRules.ready && !!sheets && !loadedMetadata.asOf && !window.editingProposal?.() && gs().turn?.phase === "command";
+function applyCommandCp(remember = false) {
+  if (!cpCanApply()) return "";
+  const said = [];
+  for (const side of E.SIDES) for (const o of cpSplit(gs(), side).auto) {
+    if (remember) cpAutoDone.add(o.key);
+    try {
+      const r = act({ type: "cp", side, delta: o.cp, reason: o.rule.name, source: "rule", rule: o.rule.name, key: o.key }).applied[0];
+      said.push("+" + o.cp + " CP: " + o.rule.name + " (" + SIDE_SHORT[side] + (r.over ? ", over the cap" : "") + ")");
+    } catch (e) { if (!/already applied/.test(e.message)) console.warn("CP rule", e); }
+  }
+  return said.join(" · ");
+}
+/** A game opened, or the rules or datasheets arrived, in a command phase whose rules have CP still to add: added and
+    saved once nothing else is saving (never inside a load, whose game id and revision are set after it). */
+let cpCheckTimer = null;
+function cpCheckSoon() {
+  if (cpCheckTimer) return;
+  cpCheckTimer = setTimeout(async () => {
+    cpCheckTimer = null;
+    if (saving || commitPending || drag || placement) return cpCheckSoon();
+    // Only on a table that is as saved: not mid-load (another game's id and revision), and never sweeping edits into the save.
+    if (online() && proposalBaseline !== JSON.stringify(cloudState())) return;
+    const st = gs();
+    if (!cpCanApply() || !E.SIDES.some((x) => cpSplit(st, x).auto.length)) return;
+    snap();
+    const said = applyCommandCp(true);
+    if (said) await commit("score", said); else history.pop();
+  }, 500);
+}
+/** Spend (−) or gain (+) one CP by hand. */
+function cpStep(side, d, after) {
+  if (refuseMove()) return;
+  snap();
+  try { act({ type: "cp", side, delta: d, reason: d < 0 ? "spent" : "gained", source: "manual" }); }
+  catch (e) { history.pop(); if (!e.rulesLocked) toast(e.message.replace(/^#\d+ \S+: /, "")); return; }
+  commitSoon(); after?.();
+}
+/** Take a rule's CP (an offer), or take an added rule's CP back. */
+function cpRuleChange(side, action, why, after) {
+  if (refuseMove()) return;
+  snap();
+  let r;
+  try { r = act({ type: "cp", side, source: "rule", ...action }).applied[0]; }
+  catch (e) { history.pop(); if (!e.rulesLocked) toast(e.message.replace(/^#\d+ \S+: /, "")); return; }
+  commit("score", why + (r.over ? " · over the " + r.cap + "-per-round cap" : ""));
+  after?.();
+}
+function openCommandPoints() {
+  sheet("Command points", (b, rebuild) => {
+    const st = gs(), round = E.moment(st).round;
+    for (const side of E.SIDES) {
+      const sc = st.score[side], g = cpGainedText(E.cpStatus(st, side)), offers = cpSplit(st, side);
+      const rows = cpRoundRows(sc.cpLog, round);
+      // A rule's CP still counted this round can be taken back (on its latest row).
+      const lastGain = new Map();
+      rows.forEach((r, i) => { if (r.source === "rule" && r.delta > 0) lastGain.set(r.rule || r.reason, i); });
+      const back = (r, i) => {
+        const name = r.rule || r.reason, key = r.source === "rule" && lastGain.get(name) === i ? appliedRuleKey(sc.cpRulesApplied, round, name) : null;
+        return key ? btn("Take back", () => cpRuleChange(side, { delta: -r.delta, gain: true, key, rule: name, reason: name }, SIDE_SHORT[side] + " −" + r.delta + " CP: " + name + " taken back", rebuild), { title: "This rule's CP didn't apply: take it back (it is offered again)" }) : "";
+      };
+      b.append(el("div", { class: "cpside", style: "border-color:" + SIDE_COLOR[side] },
+        el("div", { class: "cph" }, el("b", {}, SIDE_NAME[side]), el("span", { style: "flex:1" }),
+          el("span", { class: "ctr" }, btn("−", () => cpStep(side, -1, rebuild), { disabled: !sc.cp, title: "Spend 1 CP" }), el("b", {}, sc.cp + " CP"), btn("+", () => cpStep(side, 1, rebuild), { title: "Gain 1 CP" }))),
+        el("div", { class: g.over ? "cpover" : "muted" }, g.text, g.warning ? ": " + g.warning : ""),
+        rows.length ? el("ul", { class: "cplog" }, rows.map((r, i) => el("li", { class: r.over ? "cpover" : "" }, r.text, r.over ? " (over the cap)" : "", back(r, i))))
+          : el("p", { class: "muted" }, "No CP changes in round " + round + "."),
+        offers.buttons.map((o) => el("div", { class: "cond" }, el("span", { class: "txt" }, el("b", {}, o.rule.name), el("div", { class: "when" }, o.reason)),
+          btn("+" + o.cp + " CP", () => cpRuleChange(side, { delta: o.cp, key: o.key, rule: o.rule.name, reason: o.rule.name }, SIDE_SHORT[side] + " +" + o.cp + " CP: " + o.rule.name, rebuild), { title: "This rule applies: gain its CP" }))),
+        offers.reminders.map((o) => el("div", { class: "cprem" }, "⏱ ", el("b", {}, o.rule.name), " (+" + o.cp + " CP): " + o.reason + ". ", el("span", {}, ruleText(o.rule.summary || ""))))));
+    }
+    if (!moveRules.ready) b.append(el("p", { class: "muted" }, "The armies' CP rules show once the rules are loaded."));
+    b.append(el("div", { class: "btns" }, btn("Victory points", () => openObjectives()), btn("Round summary", () => openSummary())));
+  });
+}
+
 function openSummary() {
   fullSheet("Score summary", (b) => {
     const st = gs(), rnow = st.turn.round;
@@ -1922,6 +2043,9 @@ function drawStrats(b, u, s, rebuild) {
   b.append(el("div", { class: "btns", style: "margin:6px 0" }, pick, ...E.STRAT_TAGS.map(tagBtn), q),
     el("div", { class: "legend" }, el("span", { style: "color:#3fbf5f" }, "■ your turn"), el("span", { style: "color:#e0524a" }, "■ opponent's turn"), el("span", { style: "color:#4a8fe0" }, "■ either"), el("span", { style: "color:#ffe080" }, "□ usable now")));
   if (!s) b.append(el("p", { class: "muted" }, "No datasheet linked, so keyword restrictions aren't checked."));
+  // Rules that make stratagems cost more or less CP, this army's and the opponent's: reminders, nothing is enforced.
+  const costs = moveRules.ready ? [u.side, E.otherSide(u.side)].flatMap((x) => E.sideCpRules(st, x, cpLib(), cpSheetsOf).filter((r) => E.cpCostRule(r)).map((r) => ({ x, r }))) : [];
+  for (const { x, r } of costs) b.append(el("div", { class: "cprem", style: "border-left:3px solid " + SIDE_COLOR[x] + ";padding-left:6px" }, "CP cost (" + SIDE_SHORT[x] + (x === u.side ? "" : ", opponent") + "): ", el("b", {}, r.name), " · " + r.source + ": ", el("span", {}, ruleText(E.cpCostRule(r).text))));
   const list = E.filterStratagems(strats, { sheet: s, unit: u, faction, detachment: cur || null, tags: [...stratTags], q: stratQ });
   const myTurn = E.stratTurnFor(st, u.side), phase = st.turn?.phase;
   const nowOk = (x) => (x.phases.includes(phase) || x.phases.includes("any")) && (x.turn === "either" || x.turn === myTurn);
@@ -3368,7 +3492,8 @@ function startBattle() {
     snap();
     act({ type: "finish_deployment", firstSide: first, rolloff });
     lastDeployNext = undefined;
-    await commit("turn", "Battle begins · " + SIDE_NAME[first] + " takes the first turn" + (rolloff?.p1 ? " (" + E.SIDES.map((x) => SIDE_SHORT[x] + " " + rolloff[x]).join(" vs ") + ")" : ""));
+    const cpSaid = applyCommandCp();
+    await commit("turn", "Battle begins · " + SIDE_NAME[first] + " takes the first turn" + (rolloff?.p1 ? " (" + E.SIDES.map((x) => SIDE_SHORT[x] + " " + rolloff[x]).join(" vs ") + ")" : "") + (cpSaid ? " · " + cpSaid : ""));
     phaseRules("command", first);
   }
 }
