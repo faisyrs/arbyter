@@ -42,9 +42,11 @@ export function appliedRuleKey(applied, round, ruleName) {
   return (applied || []).find((k) => k.startsWith(pre) && k.slice(k.indexOf("/", pre.length) + 1) === ruleName) || null;
 }
 
-/** The panel's line for the CP gained this round against the cap. */
-export function cpGainedText({ gained, cap }) {
-  return { text: "Gained this round " + gained + "/" + cap, over: gained > cap, warning: gained > cap ? "over the " + cap + "-per-round cap (only if a rule allows it)" : null };
+/** The panel's line for the CP gained this round against the cap, and the command-phase CP still held for this round
+    (cpStatus's held), which counts toward the cap once it arrives. */
+export function cpGainedText({ gained, cap, held = 0 }) {
+  const over = gained + held > cap;
+  return { text: "Gained this round " + gained + "/" + cap + (held ? " · " + held + " held for the next command phase" : ""), over, warning: over ? "over the " + cap + "-per-round cap (only if a rule allows it)" : null };
 }
 
 /** The Discard button's words, from E.discardCpNow: whether a discard now earns CP, and why not. */

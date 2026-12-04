@@ -65,6 +65,7 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    `cp` changes a side's CP: `side`, `delta`, `reason`, and optionally `rule`, `key` (an offer's key from the brief: a key applies once, so
    the same occasion is never added twice) and `gain: true` (counts as CP gained; a negative change with `gain` and the key takes it back,
    lowering the CP gained this round only when the key is this round's; an earlier round's take-back is a plain −CP).
+   Its applied entry gives `cp`, `gained`, `cap`, `held` (command-phase CP still due this round) and `over` (gained plus held past the cap).
    A `phase` change with `to: "next"` that enters a command phase also adds the CP both armies' rules surely grant (the `auto` offers),
    as `cp` changes in the same proposal.
    `secondary` records the side's own secondary mission cards: `name` (as `list_secondary_missions` gives it) with `mode`

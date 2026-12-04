@@ -3397,25 +3397,28 @@ function cpStillDue(state2, round) {
   return started && !at2.over && at2.active === at2.first && Number(at2.round) === Number(round ?? moment(state2).round) ? RULESET.cpPerCommandPhase : 0;
 }
 function cpStatus(state2, side) {
-  const cap = RULESET.cpPerRoundCap, gained = cpGained(state2, side);
-  return { cp: Number(state2.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained - cpStillDue(state2)) };
+  const cap = RULESET.cpPerRoundCap, gained = cpGained(state2, side), held = cpStillDue(state2);
+  return { cp: Number(state2.score[side].cp || 0), gained, cap, held, room: Math.max(0, cap - gained - held) };
 }
 function cpChange(state2, side, delta, { reason, source = "manual", rule, gain } = {}) {
   upgradeState(state2);
   if (!SIDES.includes(side)) throw Error("Unknown side");
   if (!CP_SOURCES.includes(source)) throw Error("Unknown CP source " + source);
   const sc = state2.score[side], d = Number(delta) || 0, m = moment(state2);
-  if (!d) return { ...cpStatus(state2, side), over: cpGained(state2, side) > RULESET.cpPerRoundCap };
+  if (!d) {
+    const st = cpStatus(state2, side);
+    return { ...st, over: st.gained + st.held > st.cap };
+  }
   sc.cp = Math.max(0, Number(sc.cp || 0) + d);
   sc.cpByRound[state2.turn.round] = sc.cp;
   const row = { round: m.round, phase: m.phase, delta: d, reason: reason ? String(reason).slice(0, 120) : void 0, source, ...rule ? { rule: String(rule).slice(0, 120) } : {}, gain: gain ?? d > 0 };
   sc.cpLog.push(row);
   if (sc.cpLog.length > 200) sc.cpLog.splice(0, sc.cpLog.length - 200);
   if (source !== "command" && source !== "stratagem") log(state2, { kind: "score", side, score: "cp", delta: d, reason });
-  const { cp, gained, cap } = cpStatus(state2, side);
-  const over = gained > cap;
-  if (over && row.gain && d > 0) row.over = true;
-  return { cp, gained, cap, over };
+  const { cp, gained, cap, held } = cpStatus(state2, side);
+  const over = gained + held > cap;
+  if (over && row.gain && d > 0 && source !== "command") row.over = true;
+  return { cp, gained, cap, held, over };
 }
 function addVP(state2, side, kind, delta, reason) {
   upgradeState(state2);

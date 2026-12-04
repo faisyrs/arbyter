@@ -53,29 +53,31 @@ function cpStillDue(state, round) {
   const started = t.started || state?.setup?.deployed;
   return started && !at.over && at.active === at.first && Number(at.round) === Number(round ?? moment(state).round) ? RULESET.cpPerCommandPhase : 0;
 }
-/** Where a side stands against the per-round gain cap. room is what it may still gain this round without passing the
-    cap, holding back the command-phase CP still due. */
+/** Where a side stands against the per-round gain cap. held is the command-phase CP still due this round; room is what
+    the side may still gain without passing the cap once that arrives. */
 export function cpStatus(state, side) {
-  const cap = RULESET.cpPerRoundCap, gained = cpGained(state, side);
-  return { cp: Number(state.score[side].cp || 0), gained, cap, room: Math.max(0, cap - gained - cpStillDue(state)) };
+  const cap = RULESET.cpPerRoundCap, gained = cpGained(state, side), held = cpStillDue(state);
+  return { cp: Number(state.score[side].cp || 0), gained, cap, held, room: Math.max(0, cap - gained - held) };
 }
-/** The one way CP changes. Appends a ledger row; a gain past the cap is allowed and reported as `over`. */
+/** The one way CP changes. Appends a ledger row; a gain past the cap (counting the command-phase CP still held for this
+    round) is allowed and reported as `over`, and its row is marked. The command phase's own CP never marks its row: the
+    gain that went past the room is the one marked. */
 export function cpChange(state, side, delta, { reason, source = "manual", rule, gain } = {}) {
   upgradeState(state);
   if (!SIDES.includes(side)) throw Error("Unknown side");
   if (!CP_SOURCES.includes(source)) throw Error("Unknown CP source " + source);
   const sc = state.score[side], d = Number(delta) || 0, m = moment(state);
-  if (!d) return { ...cpStatus(state, side), over: cpGained(state, side) > RULESET.cpPerRoundCap }; // nothing changed: no row, no log
+  if (!d) { const st = cpStatus(state, side); return { ...st, over: st.gained + st.held > st.cap }; } // nothing changed: no row, no log
   sc.cp = Math.max(0, Number(sc.cp || 0) + d);
   sc.cpByRound[state.turn.round] = sc.cp;
   const row = { round: m.round, phase: m.phase, delta: d, reason: reason ? String(reason).slice(0, 120) : undefined, source, ...(rule ? { rule: String(rule).slice(0, 120) } : {}), gain: gain ?? d > 0 };
   sc.cpLog.push(row);
   if (sc.cpLog.length > 200) sc.cpLog.splice(0, sc.cpLog.length - 200);
   if (source !== "command" && source !== "stratagem") log(state, { kind: "score", side, score: "cp", delta: d, reason }); // those two have their own log lines
-  const { cp, gained, cap } = cpStatus(state, side);
-  const over = gained > cap;
-  if (over && row.gain && d > 0) row.over = true;
-  return { cp, gained, cap, over };
+  const { cp, gained, cap, held } = cpStatus(state, side);
+  const over = gained + held > cap;
+  if (over && row.gain && d > 0 && source !== "command") row.over = true;
+  return { cp, gained, cap, held, over };
 }
 
 /** Manual adjustment (also used by the MCP 'score' op without a mission). */

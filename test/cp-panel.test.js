@@ -73,3 +73,24 @@ test("the Discard button says whether the discard earns CP, from the engine's di
   E.cpChange(s, "p1", 1, { reason: "x", source: "manual" });
   assert.equal(discardLabel(E.discardCpNow(s, "p1")), "Discard (no CP: cap reached)");
 });
+
+test("in the round's first turn the panel says what is held for the next command phase, and a gain past the room is over on its own row", () => {
+  assert.equal(cpGainedText({ gained: 2, cap: 3, held: 1 }).text, "Gained this round 2/3 · 1 held for the next command phase");
+  assert.equal(cpGainedText({ gained: 2, cap: 3, held: 1 }).over, false);
+  assert.equal(cpGainedText({ gained: 2, cap: 3, held: 0 }).text, "Gained this round 2/3");
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [] });
+  E.finishDeployment(s, { firstSide: "p1" });
+  assert.equal(E.cpStatus(s, "p1").held, 1);
+  let r = E.apply(s, { type: "cp", side: "p1", delta: 1, reason: "Rule A", rule: "Rule A", key: "1/p1/Rule A" });
+  assert.equal(r.applied[0].over, false, "within the room");
+  r = E.apply(r.state, { type: "cp", side: "p1", delta: 1, reason: "Rule B", rule: "Rule B", key: "1/p1/Rule B" });
+  assert.equal(r.applied[0].over, true, "past the room: over");
+  const st = r.state;
+  assert.equal(st.score.p1.cpLog.at(-1).over, true, "the gain that went past is marked");
+  const g = cpGainedText(E.cpStatus(st, "p1"));
+  assert.equal(g.text, "Gained this round 3/3 · 1 held for the next command phase"); assert.equal(g.over, true);
+  while (!(st.turn.active === "p2" && st.turn.phase === "command")) E.advancePhase(st);
+  const cmd = st.score.p1.cpLog.at(-1);
+  assert.equal(cmd.source, "command"); assert.equal(cmd.over, undefined, "the command phase's own CP is not the one marked");
+  assert.equal(E.cpStatus(st, "p1").held, 0);
+});
