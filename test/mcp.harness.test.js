@@ -24,11 +24,13 @@ db.contentDocuments = ["rules", "abilities"].map((key) => ({ key, body: loadFixt
 db.game.state.setup.players.p1.detachment = "Test Horde";
 db.datasheets[0].faction_keywords = ["MARAUDERS"];
 // tabletop_commit, as the migration defines it: the game row takes the whole state; the history row keeps it only at a
-// keyframe (the game's first save, or a save sent without a change), otherwise the change the caller sent.
+// keyframe (the game's first save, or a save sent without a change), otherwise the change the caller sent. The first
+// save keeps the state before it, unless that state is in Muster.
 function commitStub(state, action, change) {
-  const prior = db.game.state, rev = db.game.revision + 1;
+  const prior = db.game.state, rev = db.game.revision + 1, m = prior?.setup?.muster;
+  const inMuster = !!m && typeof m === "object" && !m.done; // Muster has no history: a state in it is never kept as prior_state
   const key = !change || db.game.revision === 0;
-  db.events.push({ revision: rev, action, created_at: new Date().toISOString(), prior_state: db.game.revision === 0 ? structuredClone(prior) : null,
+  db.events.push({ revision: rev, action, created_at: new Date().toISOString(), prior_state: db.game.revision === 0 && !inMuster ? structuredClone(prior) : null,
     next_state: key ? structuredClone(state) : null, change: key ? null : structuredClone(change), keyframe: key,
     turn: state.turn ?? null, log_seq: typeof state.logSeq === "number" ? Math.floor(state.logSeq) : null, setup: state.setup ?? null });
   db.game.state = structuredClone(state); db.game.revision = rev;
@@ -39,6 +41,8 @@ globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: "https://x.supabase.co",
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url), p = u.pathname.replace("/rest/v1/", ""), q = u.searchParams, body = init.body ? JSON.parse(init.body) : null;
   const ok = (v, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { "content-type": "application/json" } });
+  if (p === "/auth/v1/user") return ok({ id: "u1" });
+  if (p === "tabletop_games" && init.method === "POST") { db.created = body; return ok([{ id: "g-new", revision: 0, name: body.name }], 201); }
   if (p === "tabletop_games") return ok(q.get("select")?.startsWith("revision") && !q.get("select").includes("state") ? [{ revision: db.game.revision }] : [structuredClone(db.game)]);
   if (p === "battlefield_maps") return ok([{ id: "m1", status: "verified", board_width: 44, board_height: 60 }]);
   if (p === "battlefield_map_features") return ok(db.features);
@@ -871,5 +875,30 @@ test("get_events_since marks the entries an undo restores as restored, not as ne
     assert.equal(r.status, 200);
     const e = await call("get_events_since", { game_id: "g1", since_revision: 2, wait_seconds: 0 });
     assert.deepEqual(e.events.map((x) => [x.action, x.log]), [["undo", ["restored: Dice: D6 = 1"]]], JSON.stringify(e));
+  } finally { db.game = saved; db.events = events; }
+});
+
+test("create_game makes a game that starts at deployment, with no Muster", async () => {
+  const r = await call("create_game", { name: "AI game", map_id: "m1", setup: { muster: {}, players: { p1: { disposition: "Take and Hold" } } },
+    units: [{ id: 1, name: "Grunts", side: "p1", move: 6, models: [{ x: 0, y: 0 }] }] });
+  assert.equal(r.id, "g-new");
+  assert.equal(db.created.state.setup.muster, undefined, "no Muster stage");
+  assert.equal(db.created.state.setup.players.p1.disposition, "Take and Hold");
+  assert.equal(db.created.state.map_id, "m1");
+});
+
+test("get_events_since doesn't compare a first save with a Muster state kept before it", async () => {
+  const saved = structuredClone(db.game), events = db.events;
+  try {
+    const done = structuredClone(db.game.state);
+    done.setup.muster = { done: true, map: { id: "m1", how: "preset" } };
+    const muster = structuredClone(done);
+    muster.setup.muster = { map: { id: "m1", how: "preset" } };
+    muster.units.push({ ...structuredClone(done.units[0]), id: 999, name: "Ghost" }); // taken off before Muster ended
+    db.game.state = done; db.game.revision = 1;
+    db.events = [{ revision: 1, action: "save", created_at: new Date().toISOString(), prior_state: muster, next_state: done, change: null, keyframe: true, turn: done.turn ?? null, log_seq: null, setup: done.setup }];
+    const e = await call("get_events_since", { game_id: "g1", since_revision: 0, wait_seconds: 0 });
+    assert.equal(e.events.length, 1);
+    assert.ok(!e.events[0].changes.some((c) => c.unit === "Ghost"), "nothing read back from Muster: " + JSON.stringify(e.events[0].changes));
   } finally { db.game = saved; db.events = events; }
 });

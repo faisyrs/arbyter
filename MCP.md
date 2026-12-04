@@ -271,7 +271,8 @@ Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, 
 While `setup.muster` is an object without `done`, the players are choosing armies and the map in the app (the Muster
 stage). `get_turn_brief` then carries `muster: {armies, map, ready}` (`ready` once both armies and a map are chosen) and
 the readme says to wait with `get_events_since`. Every `propose_*` tool refuses with "Muster happens at the table: the
-players pick armies and the map in the app before deployment" and stages nothing.
+players pick armies and the map in the app before deployment" and stages nothing. A game made with `create_game` has no
+Muster: it starts at deployment, on the map given, with every unit undeployed (a `setup.muster` passed in is dropped).
 
 Every save is a revision in `tabletop_events` (`action`, plus the saved state's `turn`, `log_seq` and `setup`). Most
 rows hold only `change`: what that save changed from the previous revision, field by field (`E.stateChange`; units
