@@ -276,7 +276,7 @@ position; `routeView` drag-time cost label; card warning label; `recordGesture`)
 
 Mike: "Any code that rewrites old entries is just accumulated noise in the code. I don't care about the old games.
 They can be deleted." Every saved game is deleted (Mike runs the DELETE in
-`supabase/migrations/20261204_tabletop_history_drop_old.sql`), so code that exists only to read, convert or repair
+`scripts/20261204_tabletop_history_drop_old.sql`), so code that exists only to read, convert or repair
 data written by an earlier version of the app goes.
 
 **Files:** `js/engine/*.js` (`upgradeState` and the `upgrade*` helpers, legacy branches in `recordMoves`/`joinPath`

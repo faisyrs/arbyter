@@ -20,8 +20,8 @@ alter table public.tabletop_events add constraint tabletop_events_state_or_chang
   check (keyframe = (next_state is not null) and (keyframe or change is not null)) not valid;
 
 -- The new form sits beside the four-argument one, which callers no longer use: p_change has no default, so a call
--- naming it reaches this form and one that doesn't reaches the old one. The old forms are dropped by
--- 20261204_tabletop_history_drop_old.sql.
+-- naming it reaches this form and one that doesn't reaches the old one. The old forms were dropped by the one-off
+-- scripts/20261204_tabletop_history_drop_old.sql.
 
 -- Save p_state as the game's next revision. p_change: what changed since the state saved at p_expected_revision, as the
 -- caller computed it; the row stores it unless the save is a keyframe.
