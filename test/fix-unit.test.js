@@ -186,3 +186,17 @@ test("a twenty-model unit beside terrain is fixed well under a second", () => {
   assert.ok(ms < 1000, ms + " ms");
   assert.ok(r.ok, JSON.stringify(r.issues));
 });
+
+test("on a ruin, a model on the wall strip comes off it and models on the floor stay where they are", () => {
+  const floor = { feature_id: "p/floor-0", feature_type: "piece_floor", parent_feature_id: "p", geometry: { type: "Polygon", coordinates: [sq(10, 11, 20, 20)] } };
+  const ctx = E.terrainContext([dense("p", sq(10, 10, 20, 20)), floor]);
+  const s = started([inf(1, "p1", 13, 16, 3)]);
+  moveTo(s, 1, 13, 13, [[0, 0], [1.4, 0], [2.8, -2.1]]); // the third model's base reaches onto the wall strip along the top
+  const u = s.units[0], before = u.models.map((m) => E.modelCenter(u, m));
+  assert.ok(E.endTerrainIssues(ctx, u, u.x, u.y).length, "it starts on the wall");
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx), v = t.units[0];
+  assert.deepEqual(E.endTerrainIssues(ctx, v, v.x, v.y), []);
+  for (const i of [0, 1]) assert.ok(Math.hypot(r.positions[i].x - before[i].x, r.positions[i].y - before[i].y) < 1e-9, "model " + (i + 1) + " on the floor stays");
+});
