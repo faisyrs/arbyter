@@ -147,13 +147,10 @@ export function removeModels(state, u, indexes, opts = {}) {
   for (const i of sorted) {
     const [m] = u.models.splice(i, 1);
     if (u.origin?.models) u.origin.models.splice(i, 1);
-    // The move's per-model records lose the model too, so the survivors keep their routes and the stored cost still fits them.
+    // The unit's per-model move records lose the model too, so the survivors keep their routes and the stored cost still
+    // fits them. The log's move entry keeps the model's path: its paths are keyed by model number.
     if (Array.isArray(u.routes) && u.routes.length === u.models.length + 1) u.routes.splice(i, 1);
     if (Array.isArray(u.moveCostAt) && u.moveCostAt.length === u.models.length + 1) u.moveCostAt.splice(i, 1);
-    for (const e of state.log || []) if (e.kind === "move" && String(e.unit) === String(u.id) && e.round === state.turn?.round && e.side === state.turn?.active && e.phase === state.turn?.phase) {
-      if (Array.isArray(e.fromModels) && e.fromModels.length === u.models.length + 1) e.fromModels.splice(i, 1);
-      if (Array.isArray(e.routes) && e.routes.length === u.models.length + 1) e.routes.splice(i, 1);
-    }
     const c = { ...m, removedRound: state.turn?.round, removedPhase: state.turn?.phase }; delete c.slain;
     u.casualties.push(c);
     out.push(m);

@@ -1480,7 +1480,6 @@ function logEntry(state2, entry) {
   const stage = !state2.asOf && !t.started ? { stage: state2.setup?.deploying || state2.setup?.deployed ? "deployment" : "setup" } : {};
   const e = { round: m.round, side: m.active, phase: m.phase, at: entry.at || null, ...late, ...stage, ...entry, seq: state2.logSeq };
   state2.log.push(e);
-  if (state2.log.length > 300) state2.log.splice(0, state2.log.length - 300);
   return e;
 }
 var log = logEntry;
@@ -2161,10 +2160,6 @@ function removeModels(state2, u, indexes, opts = {}) {
     if (u.origin?.models) u.origin.models.splice(i, 1);
     if (Array.isArray(u.routes) && u.routes.length === u.models.length + 1) u.routes.splice(i, 1);
     if (Array.isArray(u.moveCostAt) && u.moveCostAt.length === u.models.length + 1) u.moveCostAt.splice(i, 1);
-    for (const e of state2.log || []) if (e.kind === "move" && String(e.unit) === String(u.id) && e.round === state2.turn?.round && e.side === state2.turn?.active && e.phase === state2.turn?.phase) {
-      if (Array.isArray(e.fromModels) && e.fromModels.length === u.models.length + 1) e.fromModels.splice(i, 1);
-      if (Array.isArray(e.routes) && e.routes.length === u.models.length + 1) e.routes.splice(i, 1);
-    }
     const c = { ...m, removedRound: state2.turn?.round, removedPhase: state2.turn?.phase };
     delete c.slain;
     u.casualties.push(c);
@@ -2984,30 +2979,46 @@ function recordMoves(state2) {
   state2.log ??= [];
   for (const u of state2.units) {
     if (u.locationState !== "deployed" || !u.origin) continue;
+    const models = u.models || [];
+    if (models.some((m) => !(Number(m.mid) > 0))) upgradeUnit(u);
     const mode = u.moveMode || "move", fix = !!t.visit;
     const i = state2.log.findIndex((e2) => e2.kind === "move" && String(e2.unit) === String(u.id) && e2.mode === mode && !!e2.correction === fix && sameTurn(e2, t));
     const e = i >= 0 ? state2.log[i] : null;
-    const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
-    const ms = (u.models || []).map((m) => modelCenter(u, m));
-    const straight = round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
+    const from = e?.from || at(u.origin), had = new Map((Array.isArray(e?.paths) ? e.paths : []).map((p) => [p.mid, p.pts]));
+    const ms = models.map((m) => modelCenter(u, m)), o = u.origin.models, aligned = o?.length === ms.length;
+    const start = models.map((m, k) => had.get(m.mid)?.[0] ?? (aligned ? [o[k].x, o[k].y] : null));
+    const straight = round2(ms.length && start.every(Boolean) ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
     const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
-    const distance = routed ? round2(cost) : straight, routes = routed ? u.routes.map((r) => r.map((p) => p.map(round2))) : null;
+    const distance = routed ? round2(cost) : straight;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     const moveKind = moveType(state2, u);
+    if (e && still) {
+      state2.log.splice(i, 1);
+      continue;
+    }
+    if (still) continue;
+    const now = models.map((m, k) => [ms[k].x, ms[k].y, heading(u.angle, m.angle)]);
+    const legs = models.map((m, k) => (routed ? u.routes[k].map((p) => [p[0], p[1], heading(p[2], m.angle)]) : [aligned ? [o[k].x, o[k].y, heading(u.origin.angle, o[k].angle)] : now[k], now[k]]).map((p) => p.map(round2)));
+    const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k])]));
+    const paths = [.../* @__PURE__ */ new Set([...had.keys(), ...mine.keys()])].sort((a, b) => a - b).map((mid) => ({ mid, pts: mine.get(mid) ?? had.get(mid) }));
     if (e) {
-      if (still) state2.log.splice(i, 1);
-      else {
-        Object.assign(e, { name: u.name, to, distance, moveKind });
-        if (routes) {
-          e.routes = routes;
-          e.routed = true;
-        } else {
-          delete e.routes;
-          delete e.routed;
-        }
-      }
-    } else if (!still) log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, from, fromModels: start, to, distance, ...routes ? { routes } : {} });
+      Object.assign(e, { name: u.name, to, distance, moveKind, paths });
+      if (routed) e.routed = true;
+      else delete e.routed;
+    } else log(state2, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...routed ? { routed: true } : {}, ...fix ? { correction: true } : {}, from, to, distance, paths });
   }
+}
+var heading = (unit, own) => (((Number(unit) || 0) + (Number(own) || 0)) % 360 + 360) % 360;
+var samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05;
+function joinPath(path, leg) {
+  let pts;
+  if (!path?.length) pts = leg;
+  else {
+    const k = path.findLastIndex((p) => samePoint(p, leg[0]));
+    pts = k > 0 ? [...path.slice(0, k), ...leg] : [path[0], ...leg.slice(1)];
+  }
+  pts = pts.filter((p, k) => k === 0 || !(samePoint(p, pts[k - 1]) && p[2] === pts[k - 1][2]));
+  return pts.length > 1 ? pts : [pts[0], [...pts[0]]];
 }
 function rollAdvance(state2, u, roll) {
   u.bonus = Number(roll);
@@ -3118,7 +3129,7 @@ function entryText(e, state2) {
   const t = (() => {
     switch (e.kind) {
       case "move":
-        return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.moveKind] || MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance) + (e.routed ? " (route)" : "");
+        return e.correction ? e.name + " adjusted " + inch(e.distance) + " (" + [e.moveKind && e.moveKind !== "move" ? e.moveKind.replace(/_/g, " ") : null, e.routed ? "route" : null, "correction"].filter(Boolean).join(", ") + ")" : e.name + " " + (MOVE_VERB[e.moveKind] || MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance) + (e.routed ? " (route)" : "");
       case "visit":
         return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
       case "visit_end":
@@ -3560,10 +3571,10 @@ function visitPhase(state2, { round, active, phase }) {
     const e = (state2.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
     resetOrigin(u, e?.mode);
     if (e?.moveKind) u.moveKind = e.moveKind;
-    if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
-      const now = centresOf(u);
-      if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
-        u.priorRoutes = structuredClone(e.routes);
+    if (e?.routed && Array.isArray(e.paths) && Number.isFinite(e.distance)) {
+      const now = centresOf(u), by = new Map(e.paths.map((p) => [p.mid, p.pts])), routes = u.models.map((m) => by.get(m.mid));
+      if (routes.every((r, k) => r?.length && Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
+        u.priorRoutes = structuredClone(routes);
       }
     }
     u.visitSpent = Number(e?.distance) || 0;

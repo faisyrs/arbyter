@@ -353,9 +353,75 @@ test("a unit that loses a model keeps the route its survivors took", () => {
   assert.deepEqual(E.moveCheck(s, me, ctx).issues.filter((i) => i.check === "pass_models"), [], "no false pass-through");
   E.recordMoves(s);
   const entry = s.log.findLast((e) => e.kind === "move");
-  assert.equal(entry.routes.length, 2);
+  assert.deepEqual(entry.paths.map((p) => p.mid), [1, 2, 3], "the lost model keeps its path");
+  assert.deepEqual(entry.paths.filter((p) => p.mid !== 2).map((p) => p.pts), [before[0], before[2]].map((r) => r.map((p) => p.map(E.round2))));
   assert.equal(entry.routed, true);
-  assert.equal(entry.fromModels.length, 2);
+  assert.equal("fromModels" in entry || "routes" in entry, false, "the old fields are gone");
+});
+const movePaths = (s) => s.log.findLast((e) => e.kind === "move").paths;
+const centre = (u, m) => { const c = E.modelCenter(u, m); return [E.round2(c.x), E.round2(c.y)]; };
+test("a move entry carries every model's path by model id, straight or routed", () => {
+  const me = inf(1, "p1", 10, 10, 3, { baseSize: 25.4 });
+  const s = game([me]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(me); const start = me.models.map((m) => centre(me, m));
+  me.x = 14; E.recordMoves(s);
+  const paths = movePaths(s);
+  assert.deepEqual(paths.map((p) => p.mid), [1, 2, 3]);
+  assert.ok(paths.every((p) => p.pts.length === 2), "a straight move has two points");
+  assert.deepEqual(paths.map((p) => p.pts[0]), start.map((c) => [...c, 0]));
+  assert.deepEqual(paths.map((p) => p.pts[1]), me.models.map((m) => [...centre(me, m), 0]), "each ends at its model's centre");
+  const { s: r, me: rm } = routedUnit(); E.recordMoves(r);
+  const routed = r.log.findLast((e) => e.kind === "move");
+  assert.equal(routed.routed, true);
+  assert.deepEqual(routed.paths, rm.routes.map((pts, i) => ({ mid: rm.models[i].mid, pts: pts.map((p) => p.map(E.round2)) })));
+});
+test("a straight move's path turns with the unit; a model turned alone faces its own way", () => {
+  const me = inf(1, "p1", 10, 10, 2, { baseSize: 25.4 });
+  const s = game([me]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(me); me.x = 13; me.angle = 90; me.models[1].angle = 45; E.recordMoves(s);
+  const paths = movePaths(s);
+  assert.deepEqual(paths.map((p) => [p.pts[0][2], p.pts[1][2]]), [[0, 90], [0, 135]]);
+});
+test("a model slain after moving keeps its path; a revive then two kills keeps paths on the right models", () => {
+  for (const routed of [false, true]) {
+    const me = inf(1, "p1", 10, 10, 5, { baseSize: 25.4 }), foe = inf(2, "p2", 18, 10, 1, { baseSize: 50.8 });
+    const s = game([me, foe]); s.turn = { ...s.turn, round: 1, active: "p1", first: "p1", phase: "movement", started: true };
+    E.resetOrigin(me); E.resetOrigin(foe); me.x = 25;
+    if (routed) { E.extendRoutes(me, me.models.map(() => [[18, 14, 0]])); E.tidyRoutes(s, me, E.terrainContext([])); }
+    E.recordMoves(s);
+    const before = structuredClone(movePaths(s));
+    assert.deepEqual(before.map((p) => p.mid), [1, 2, 3, 4, 5]);
+    if (routed) assert.ok(before.every((p) => p.pts.length > 2), "the route has a corner");
+    E.removeModelsById(s, me, [2]); E.recordMoves(s);
+    E.reviveModel(s, me); E.recordMoves(s);
+    E.removeModelsById(s, me, [4, 5]); E.recordMoves(s);
+    const after = movePaths(s);
+    assert.deepEqual([...after].sort((a, b) => a.mid - b.mid), before, routed ? "routed" : "straight");
+  }
+});
+test("a model with its own facing heads the unit's way plus its own along its route", () => {
+  const { s, me } = routedUnit(); me.models[0].angle = 30; me.routes = me.routes.map((r) => r.map((q) => [q[0], q[1], 340])); E.recordMoves(s);
+  const [own, plain] = movePaths(s);
+  assert.equal(s.log.findLast((e) => e.kind === "move").routed, true);
+  assert.ok(own.pts.length > 2);
+  assert.deepEqual(own.pts.map((q) => q[2]), own.pts.map(() => 10), "340 + 30, within 0..360");
+  assert.deepEqual(plain.pts.map((q) => q[2]), plain.pts.map(() => 340));
+});
+test("a nudge in a correction visit does not double the path of the move it returns to", () => {
+  for (const routed of [false, true]) {
+    const { s: s0, me } = foeGame(); let s = s0; me.x = 15;
+    if (routed) { E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([])); }
+    E.recordMoves(s);
+    const before = structuredClone(movePaths(s)[0].pts);
+    s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;
+    s.units[0].x += 0.5;
+    s = E.apply(s, { type: "phase", return: true }).state;
+    E.recordMoves(s);
+    const after = s.log.findLast((e) => e.kind === "move" && !e.correction).paths[0].pts;
+    assert.equal(after.length, before.length, routed ? "routed" : "straight");
+    assert.deepEqual(after[0], before[0], "it keeps its start");
+    assert.deepEqual(after.at(-1).slice(0, 2), [before.at(-1)[0] + 0.5, before.at(-1)[1]], "it ends where the model stands");
+  }
 });
 test("a revived model joins the unit's routes standing still", () => {
   const { s, me } = routedUnit();

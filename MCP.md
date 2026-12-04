@@ -275,16 +275,21 @@ characters, each model with its own datasheet. The game keeps current state and 
 e.g. `{W: 4}`). `get_unit` returns `stats` per model kind. Cover eligibility is decided per target model from its own keywords.
 
 ### The log
-`state.log` (last 300 entries) is written by the engine, so app and AI changes log alike. Every entry has `round`, `side`,
+`state.log` is the whole battle, every entry kept. It is written by the engine, so app and AI changes log alike. Every entry has `round`, `side`,
 `phase` (when it happened) and `seq` (numbered per game, so the entries one revision added can be found with `E.revisionEntries`).
 Kinds:
 - `move`: one per unit per phase and kind of move (`mode`: one of `E.MOVE_MODES`), with `from`, `to` (x, y,
-  angle) and `distance` (furthest model; the route's cost when the move went round something, with `routed: true` and
-  each model's `routes`). `moveKind` is the type of move (`move`, `advance`, `fall_back`, `charge`...) and gives the text its
-  verb: "advances 9.5″ (route)". Updated in place by later saves in the same phase, never duplicated; it goes away if the
-  unit ends where it started. Moves are recorded at each save and before a phase change resets origins. None before the game starts.
-  A move made during a correction visit is a separate entry with `correction: true` ("adjusted 0.2″ (correction)"): an
-  adjustment to the board, not a new move.
+  angle) and `distance` (furthest model; the route's cost when the move went round something, with `routed: true`).
+  `paths` is every model's way, `[{mid, pts: [[x, y, angle], ...]}]`: from the model's start, through its route's
+  corners, to its end, at least two points (a straight move has two). `angle` is the model's heading at that point, 0 to 360:
+  the unit's heading plus the model's own facing within the unit. Paths are keyed by the model's number, so a model removed
+  or returned later in the phase keeps its own. `moveKind` is the type of move (`move`, `advance`, `fall_back`,
+  `charge`...) and gives the text its verb: "advances 9.5″ (route)". Updated in place by later saves in the same phase,
+  never duplicated; it goes away if the unit ends where it started. Moves are recorded at each save and before a phase
+  change resets origins. None before the game starts.
+  A move made during a correction visit is a separate entry with `correction: true`: an adjustment to the board, not a
+  new move. Its text names the move's type when it is not a plain move, and the route: "adjusted 3.2″ (advance, route,
+  correction)".
 - `advance` (`dice`, `allowance`) and `charge` (`dice`, `roll`, `allowance`, `target`, `distance`, `reachable`). A charge
   succeeds when the roll exceeds the straight-line distance between the closest models, ignoring terrain, and at least one
   model can make a legal move that ends within engagement range (2″) of the target. `reachable` checks the first

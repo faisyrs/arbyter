@@ -143,7 +143,6 @@ export function logEntry(state, entry) {
   const stage = !state.asOf && !t.started ? { stage: state.setup?.deploying || state.setup?.deployed ? "deployment" : "setup" } : {};
   const e = { round: m.round, side: m.active, phase: m.phase, at: entry.at || null, ...late, ...stage, ...entry, seq: state.logSeq };
   state.log.push(e);
-  if (state.log.length > 300) state.log.splice(0, state.log.length - 300);
   return e;
 }
 export const log = logEntry;

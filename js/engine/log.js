@@ -1,6 +1,6 @@
 // Engine module: log. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
-import { catalog, findUnit, maxWounds } from "./datasheets.js";
+import { catalog, findUnit, maxWounds, upgradeUnit } from "./datasheets.js";
 import { EPS, modelCenter, round2, unitDistance } from "./geometry.js";
 import { currentMoveCost, moveType } from "./routes.js";
 import { PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
@@ -13,31 +13,60 @@ const at = (u) => ({ x: round2(u.x), y: round2(u.y), angle: round2(u.angle ?? 0)
 const sameTurn = (e, t) => e.round === t.round && e.side === t.active && e.phase === t.phase;
 
 /* One move entry per unit per phase and kind of move: written the first time the unit is seen away from its origin,
-   then only its end point and distance change, so however many saves and adjustments a move takes, the phase ends
-   with one entry per moved unit, in the order they first moved. Its start is fixed when written: an origin reset
+   then only its end point, distance and paths change, so however many saves and adjustments a move takes, the phase
+   ends with one entry per moved unit, in the order they first moved. Its start is fixed when written: an origin reset
    mid-phase (a lost model, a cleared measurement) does not move it. Back at its start, the entry goes. Nothing is
-   logged before the game starts; deployment is logged as placements. */
+   logged before the game starts; deployment is logged as placements.
+   `paths` holds every model's way from its start to its end, keyed by the model's number (mid), so a model removed or
+   returned later keeps its own path. Each point is [x, y, heading], the heading (0 to 360) being the unit's plus the
+   model's own facing within it. */
 export function recordMoves(state) {
   const t = state.turn;
   if (!t?.started || !Array.isArray(state.units)) return;
   state.log ??= [];
   for (const u of state.units) {
     if (u.locationState !== "deployed" || !u.origin) continue;
+    const models = u.models || [];
+    if (models.some((m) => !(Number(m.mid) > 0))) upgradeUnit(u);
     const mode = u.moveMode || "move", fix = !!t.visit; // during a correction visit, moves are logged as corrections
     const i = state.log.findIndex((e) => e.kind === "move" && String(e.unit) === String(u.id) && e.mode === mode && !!e.correction === fix && sameTurn(e, t));
     const e = i >= 0 ? state.log[i] : null;
-    const from = e?.from || at(u.origin), start = e?.fromModels || (u.origin.models || []).map((p) => [round2(p.x), round2(p.y)]);
-    const ms = (u.models || []).map((m) => modelCenter(u, m));
-    const straight = round2(ms.length && ms.length === start.length ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
+    const from = e?.from || at(u.origin), had = new Map((Array.isArray(e?.paths) ? e.paths : []).map((p) => [p.mid, p.pts]));
+    const ms = models.map((m) => modelCenter(u, m)), o = u.origin.models, aligned = o?.length === ms.length;
+    const start = models.map((m, k) => had.get(m.mid)?.[0] ?? (aligned ? [o[k].x, o[k].y] : null));
+    const straight = round2(ms.length && start.every(Boolean) ? Math.max(...ms.map((p, k) => Math.hypot(p.x - start[k][0], p.y - start[k][1]))) : Math.hypot(u.x - from.x, u.y - from.y));
     // The route's cost counts only while it is still about where the models are, and the unit is not back where it started.
     const cost = currentMoveCost(u), routed = cost != null && straight >= 0.05 && Array.isArray(u.routes) && u.routes.length === ms.length;
-    const distance = routed ? round2(cost) : straight, routes = routed ? u.routes.map((r) => r.map((p) => p.map(round2))) : null;
+    const distance = routed ? round2(cost) : straight;
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     // `moveKind` is the move's type (move, advance, fall_back...); the entry's own `kind` is "move".
     const moveKind = moveType(state, u);
-    if (e) { if (still) state.log.splice(i, 1); else { Object.assign(e, { name: u.name, to, distance, moveKind }); if (routes) { e.routes = routes; e.routed = true; } else { delete e.routes; delete e.routed; } } }
-    else if (!still) log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), from, fromModels: start, to, distance, ...(routes ? { routes } : {}) });
+    if (e && still) { state.log.splice(i, 1); continue; }
+    if (still) continue;
+    // This move so far, per model: its route, else straight from its origin (or from where it stands) to now.
+    const now = models.map((m, k) => [ms[k].x, ms[k].y, heading(u.angle, m.angle)]);
+    const legs = models.map((m, k) => (routed ? u.routes[k].map((p) => [p[0], p[1], heading(p[2], m.angle)])
+      : [aligned ? [o[k].x, o[k].y, heading(u.origin.angle, o[k].angle)] : now[k], now[k]]).map((p) => p.map(round2)));
+    const mine = new Map(models.map((m, k) => [m.mid, joinPath(had.get(m.mid), legs[k])]));
+    const paths = [...new Set([...had.keys(), ...mine.keys()])].sort((a, b) => a - b).map((mid) => ({ mid, pts: mine.get(mid) ?? had.get(mid) }));
+    if (e) { Object.assign(e, { name: u.name, to, distance, moveKind, paths }); if (routed) e.routed = true; else delete e.routed; }
+    else log(state, { kind: "move", unit: u.id, name: u.name, mode, moveKind, ...(routed ? { routed: true } : {}), ...(fix ? { correction: true } : {}), from, to, distance, paths });
   }
+}
+
+/** A model's heading on the board, 0 to 360: its unit's plus its own facing within the unit. */
+const heading = (unit, own) => ((((Number(unit) || 0) + (Number(own) || 0)) % 360) + 360) % 360;
+const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05;
+/* A model's path from its logged path so far and its current leg. The path keeps its start. The leg continues the path
+   from the last point where it begins (the origin was reset mid-move, or a model returned where it stood); otherwise it
+   replaces everything after the start (the same move, redrawn, or shifted by a correction nudge). Repeated points are
+   dropped, keeping at least a start and an end. */
+function joinPath(path, leg) {
+  let pts;
+  if (!path?.length) pts = leg;
+  else { const k = path.findLastIndex((p) => samePoint(p, leg[0])); pts = k > 0 ? [...path.slice(0, k), ...leg] : [path[0], ...leg.slice(1)]; }
+  pts = pts.filter((p, k) => k === 0 || !(samePoint(p, pts[k - 1]) && p[2] === pts[k - 1][2]));
+  return pts.length > 1 ? pts : [pts[0], [...pts[0]]];
 }
 
 /** Advance roll: the bonus inches, the Advanced effect, and a log entry with the die. */
@@ -180,7 +209,7 @@ export function entryText(e, state) {
   const pre = e.by === "ai" && e.kind !== "proposal" ? "AI: " : "";
   const t = (() => {
     switch (e.kind) {
-      case "move": return e.correction ? e.name + " adjusted " + inch(e.distance) + " (correction)" : e.name + " " + (MOVE_VERB[e.moveKind] || MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance) + (e.routed ? " (route)" : "");
+      case "move": return e.correction ? e.name + " adjusted " + inch(e.distance) + " (" + [e.moveKind && e.moveKind !== "move" ? e.moveKind.replace(/_/g, " ") : null, e.routed ? "route" : null, "correction"].filter(Boolean).join(", ") + ")" : e.name + " " + (MOVE_VERB[e.moveKind] || MOVE_VERB[e.mode] || "moves") + " " + inch(e.distance) + (e.routed ? " (route)" : "");
       case "visit": return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
       case "visit_end": return "Returned to Round " + e.to?.round + " · " + side(e.to?.active) + " · " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance": return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";

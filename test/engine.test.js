@@ -1509,3 +1509,13 @@ test("newGameState: keeping the deployment keeps positions and roles, ready to r
   const dep = E.deploymentStatus(s);
   assert.equal(dep.active, true); assert.equal(dep.done, true); assert.equal(dep.firstTurn, null);
 });
+
+test("the log keeps every entry: no cap", () => {
+  const s = game([]); for (let i = 0; i < 450; i++) E.logEntry(s, { kind: "dice", dice: [3] });
+  assert.equal(s.log.length, 450);
+});
+test("a correction line names its move type and route", () => {
+  assert.equal(E.entryText({ kind: "move", name: "X", correction: true, moveKind: "advance", routed: true, distance: 3.2 }), "X adjusted 3.2″ (advance, route, correction)");
+  assert.equal(E.entryText({ kind: "move", name: "X", correction: true, moveKind: "fall_back", distance: 1 }), "X adjusted 1″ (fall back, correction)");
+  assert.equal(E.entryText({ kind: "move", name: "X", correction: true, moveKind: "move", distance: 0.2 }), "X adjusted 0.2″ (correction)");
+});

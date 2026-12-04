@@ -94,11 +94,12 @@ export function visitPhase(state, { round, active, phase }) {
     const e = (state.log || []).findLast((x) => x.kind === "move" && !x.correction && mine(x));
     resetOrigin(u, e?.mode);
     if (e?.moveKind) u.moveKind = e.moveKind;
-    // The move made in that phase: its routes were stored on the log entry, and are shown (u.priorRoutes, display only) while the models are where they ended.
-    if (e?.routes?.length === u.models.length && Number.isFinite(e.distance)) {
-      const now = centresOf(u);
-      if (e.routes.every((r, k) => Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
-        u.priorRoutes = structuredClone(e.routes);
+    // The route of the move made in that phase is on the log entry, keyed by model number. It is shown (u.priorRoutes,
+    // one per model in the unit's order, display only) while the models are where they ended.
+    if (e?.routed && Array.isArray(e.paths) && Number.isFinite(e.distance)) {
+      const now = centresOf(u), by = new Map(e.paths.map((p) => [p.mid, p.pts])), routes = u.models.map((m) => by.get(m.mid));
+      if (routes.every((r, k) => r?.length && Math.hypot(r[r.length - 1][0] - now[k][0], r[r.length - 1][1] - now[k][1]) < 0.05)) {
+        u.priorRoutes = structuredClone(routes);
       }
     }
     u.visitSpent = Number(e?.distance) || 0;
