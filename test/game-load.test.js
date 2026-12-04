@@ -131,3 +131,15 @@ test("every path that puts a different table up waits for the rules after the ga
   assert.match(page, /await cloudLoadState\(obj\);[^\n]{0,40}ensureMoveRules/, "the page's JSON import waits too");
   assert.match(hud, /await cloudLoadState\(obj\);[^\n]{0,40}ensureMoveRules/, "the HUD's file import waits too");
 });
+
+test("the score panel's manual adjustment, command points, painted box and first-turn button change nothing while locked", () => {
+  const calls = [];
+  const setAdj = new Function("E", "st", "side", "round", "commitSoon", "rebuild", "refuseMove", sourceOf(hud, "const setAdj = ") + ";\nreturn setAdj;")(
+    { setCondition: () => calls.push("set") }, {}, "p1", 1, () => calls.push("save"), () => calls.push("rebuild"), () => true);
+  setAdj("primary", 2);
+  assert.deepEqual(calls, [], "a refused adjustment neither changes the score nor saves");
+  assert.match(hud, /btn\("−", \(\) => \{ if \(refuseMove\(\)\) return; E\.addVP\(st, side, "cp", -1/, "CP −");
+  assert.match(hud, /btn\("\+", \(\) => \{ if \(refuseMove\(\)\) return; E\.addVP\(st, side, "cp", 1/, "CP +");
+  assert.match(hud, /pb\.onchange = \(\) => \{ if \(refuseMove\(\)\) \{ pb\.checked = !!sc\.painted; return; \}/, "the painted box goes back as it was");
+  assert.match(hud, /btn\("First: " \+ SIDE_NAME\[t\.first\], \(\) => \{ if \(refuseMove\(\)\) return;/, "first turn");
+});

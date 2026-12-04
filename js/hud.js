@@ -1596,12 +1596,12 @@ function openObjectives(ctx = {}) {
       }, { title: "Draw a tactical card at random from the ones this army doesn't hold yet" })));
     b.append(el("h3", {}, "Other"));
     const adj = (kind) => sc.sheet?.[round]?.[(kind === "primary" ? "P|" : "S|") + "Adjustment|0"]?.n || 0;
-    const setAdj = (kind, n) => { E.setCondition(st, side, round, { kind, mission: "Adjustment", index: 0, vp: 1, n }); commitSoon(); rebuild(); };
+    const setAdj = (kind, n) => { if (refuseMove()) return; E.setCondition(st, side, round, { kind, mission: "Adjustment", index: 0, vp: 1, n }); commitSoon(); rebuild(); };
     for (const kind of ["primary", "secondary"]) b.append(el("div", { class: "cond" }, el("span", { class: "vp" }, ""), el("span", { class: "txt" }, "Manual " + kind + " adjustment (R" + round + ")"),
       el("span", { class: "ctr" }, btn("−", () => setAdj(kind, adj(kind) - 1), { disabled: !adj(kind) }), el("b", {}, adj(kind)), btn("+", () => setAdj(kind, adj(kind) + 1)))));
     b.append(el("div", { class: "cond" }, el("span", { class: "vp" }, ""), el("span", { class: "txt" }, "Command points"),
-      el("span", { class: "ctr" }, btn("−", () => { E.addVP(st, side, "cp", -1, "spent"); commitSoon(); rebuild(); }, { disabled: !sc.cp }), el("b", {}, sc.cp), btn("+", () => { E.addVP(st, side, "cp", 1, "gained"); commitSoon(); rebuild(); }))));
-    const pb = el("input", { type: "checkbox" }); pb.checked = !!sc.painted; pb.onchange = () => { E.setPainted(st, side, pb.checked); commitSoon(); rebuild(); };
+      el("span", { class: "ctr" }, btn("−", () => { if (refuseMove()) return; E.addVP(st, side, "cp", -1, "spent"); commitSoon(); rebuild(); }, { disabled: !sc.cp }), el("b", {}, sc.cp), btn("+", () => { if (refuseMove()) return; E.addVP(st, side, "cp", 1, "gained"); commitSoon(); rebuild(); }))));
+    const pb = el("input", { type: "checkbox" }); pb.checked = !!sc.painted; pb.onchange = () => { if (refuseMove()) { pb.checked = !!sc.painted; return; } E.setPainted(st, side, pb.checked); commitSoon(); rebuild(); };
     b.append(el("div", { class: "cond" }, el("span", { class: "vp" }, "10 VP"), el("span", { class: "txt" }, "Painted battle-ready"), pb));
     b.append(el("div", { class: "totals" }, "Primary " + sc.primary + "/45 · Secondary " + sc.secondary + "/45 · Painted " + (sc.painted ? 10 : 0) + "/10 · ", el("b", {}, E.vpTotal(sc) + " VP"), " ", btn("Round summary", () => openSummary())));
   });
@@ -2684,7 +2684,7 @@ function openLog() {
         }, { title: "Moves the turn marker; units stay where they are" }),
         btn("Roll back to here (copy)", () => { const tp = { ...turnPick }; rollBackCopy((p) => E.revisionForTurn(p, tp.round === "deployment" ? "deployment" : { round: tp.round, active: tp.side, phase: tp.phase }), tp.round === "deployment" ? "the start of deployment" : "the start of " + label()); },
           { title: "A copy of the game as it was when this turn and phase began; this game is not changed" }),
-        btn("First: " + SIDE_NAME[t.first], () => { st.turn.first = E.otherSide(st.turn.first); commit("turn"); turnPick = null; rebuild(); }, { title: "Which army takes the first turn of each round" }))].filter(Boolean)); // DOM append would print a skipped row as "null"
+        btn("First: " + SIDE_NAME[t.first], () => { if (refuseMove()) return; st.turn.first = E.otherSide(st.turn.first); commit("turn"); turnPick = null; rebuild(); }, { title: "Which army takes the first turn of each round" }))].filter(Boolean)); // DOM append would print a skipped row as "null"
     }
     if (logTab === "log") {
     const rows = (st.log || []).slice(-60).reverse();
