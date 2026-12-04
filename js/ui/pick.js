@@ -11,3 +11,13 @@ export function pickModel(u, p, worldOf) {
   });
   return best;
 }
+
+/** What "Back to start" resets for unit u: in Unit mode the whole unit ({mi: -1}); in Model mode the model last pressed
+    (last = {id, mid}, by its model number, so it survives casualties) as {mi, mid}, or null when no model of u has been
+    pressed (or it is gone): nothing to reset. */
+export function resetTarget(modelMode, last, u) {
+  if (!modelMode) return { mi: -1 };
+  if (!last || String(last.id) !== String(u?.id)) return null;
+  const mi = (u.models || []).findIndex((m) => m.mid === last.mid);
+  return mi < 0 ? null : { mi, mid: last.mid };
+}

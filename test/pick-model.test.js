@@ -17,3 +17,14 @@ test("a press anywhere on the unit picks the nearest model, never none", () => {
 test("a unit with no models has nothing to pick", () => {
   assert.equal(pickModel({ models: [] }, { x: 0, y: 0 }, world), -1);
 });
+
+import { resetTarget } from "../js/ui/pick.js";
+
+test("Back to start in Model mode acts on the model last pressed, by its number; in Unit mode on the whole unit", () => {
+  const u = { id: 7, models: [{ mid: 1 }, { mid: 3 }, { mid: 4 }] };
+  assert.deepEqual(resetTarget(false, { id: 7, mid: 3 }, u), { mi: -1 }, "Unit mode: the whole unit");
+  assert.deepEqual(resetTarget(true, { id: 7, mid: 3 }, u), { mi: 1, mid: 3 }, "Model mode: model #3 (the second in the list)");
+  assert.equal(resetTarget(true, { id: 8, mid: 3 }, u), null, "a model of another unit: nothing to reset here");
+  assert.equal(resetTarget(true, null, u), null, "no model pressed yet");
+  assert.equal(resetTarget(true, { id: 7, mid: 2 }, u), null, "that model is gone (a casualty)");
+});

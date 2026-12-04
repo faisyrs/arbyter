@@ -12,3 +12,11 @@ test("replay is declared before any code in js/hud.js reads it", () => {
   const firstUse = src.search(/[!(\s]replay\b(?! = null)/);
   assert.ok(decl < firstUse, "declared at " + decl + ", first read at " + firstUse + ": " + src.slice(firstUse - 40, firstUse + 20));
 });
+
+test("lastPressedModel is declared before any code in js/hud.js reads it", () => {
+  const src = readFileSync(new URL("../js/hud.js", import.meta.url), "utf8").replace(/\/\/[^\n]*/g, (c) => " ".repeat(c.length));
+  const decl = src.indexOf("let lastPressedModel = null");
+  assert.ok(decl > 0);
+  const firstUse = src.search(/[,(\s]lastPressedModel\b(?! = null)/);
+  assert.ok(decl < firstUse, "declared at " + decl + ", first read at " + firstUse);
+});

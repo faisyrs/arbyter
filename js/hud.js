@@ -11,7 +11,7 @@ import { tapTarget } from "./ui/targeting.js";
 import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText, discardLabel } from "./ui/cp.js";
 import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
-import { pickModel } from "./ui/pick.js";
+import { pickModel, resetTarget } from "./ui/pick.js";
 import { doubleTapper } from "./ui/doubleTap.js";
 import { idlePoller } from "./ui/idle.js";
 import { autoLayer, autoLayerState, warningsSeen } from "./ui/autoLayer.js";
@@ -23,6 +23,7 @@ window.pickModel = (u, p) => pickModel(u, p, worldModel); // model mode: the pre
 // while this module is still loading.
 let replay = null;
 window.replayActive = () => !!replay;
+let lastPressedModel = null; // { id, mid }: in Model mode, the model last pressed on the board (Back to start returns it)
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
 connect({ gs: () => gs(), act: (a) => act(a), commit: (...a) => commit(...a), sheetFor: (u) => sheetFor(u), membersOf: (u) => membersOf(u),
@@ -233,6 +234,14 @@ window.resetToStart = (u, mi = -1) => {
   try { act({ type: "move_reset", unit: u.id, ...(mi >= 0 ? { model: mi } : {}) }); } catch (e) { if (e.rulesLocked) return; history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
   commit("move", u.name + " back to start");
 };
+/** The readout's Back to start: the whole unit in Unit mode; in Model mode only the model last pressed (greyed out until
+    one of this unit's models has been pressed). */
+function backToStart(u, dragged) {
+  const t = resetTarget(modelMode, lastPressedModel, u);
+  if (!t) return btn("Back to start", null, { title: "In Model mode, press one of this unit's models first: only that model goes back", disabled: true });
+  const label = t.mi < 0 ? "Back to start" : "Model #" + t.mid + " back to start";
+  return btn(label, () => { const v = unitById(u.id); if (v) window.resetToStart(v, t.mi); }, { title: t.mi < 0 ? "Return the unit to where its move began" : "Return only this model to where its move began", disabled: !!dragged });
+}
 /** Backspace: Back to start for the hovered model (Model mode) or the hovered, else selected, unit (Unit mode). A key it
     does nothing with is left to the page: during a replay, or on a unit the player can't move now. */
 function backspaceReset(e) {
@@ -1415,7 +1424,7 @@ function updateReadout() {
   const chk = u ? movedCheck(u) : null;
   if (!chk || (!dragged && !(chk.cost >= 0.05))) { moveReadout.hidden = true; readoutKey = null; return; }
   const ticks = u.moveTicks || [];
-  const key = JSON.stringify([u.id, !!dragged, chk, ticks]);
+  const key = JSON.stringify([u.id, !!dragged, chk, ticks, modelMode, lastPressedModel]); // Back to start follows the mode and the model pressed
   moveReadout.hidden = false;
   if (key === readoutKey) return; // an open type chip or a focused tick box survives a redraw
   readoutKey = key;
@@ -1437,7 +1446,7 @@ function updateReadout() {
   kind.onchange = () => setKind(u.id, kind.value);
   lines.push(el("div", { class: "row" },
     btn("Tidy route", () => tidyRoute(u.id), { title: "Remove every corner the route can do without", disabled: !!dragged }),
-    btn("Back to start", () => { const v = unitById(u.id); if (v) window.resetToStart(v, -1); }, { title: "Return the unit to where its move began", disabled: !!dragged }), kind));
+    backToStart(u, dragged), kind));
   moveReadout.replaceChildren(...lines);
 }
 
@@ -2391,6 +2400,8 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   pressStart = at;
+  // Model mode: the model pressed, by its number, is the one the readout's Back to start returns.
+  if (modelMode && hit?.models?.length) { const mi = pickModel(hit, p, worldModel); lastPressedModel = { id: hit.id, mid: hit.models[mi]?.mid }; }
 }, { capture: true });
 canvas.addEventListener("pointerup", (e) => {
   if (!e.isPrimary || !pressStart) return;
