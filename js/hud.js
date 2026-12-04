@@ -9,6 +9,7 @@ import { openAttack } from "./card/card.js";
 import { weaponsFor, reopenWeapons } from "./card/weapons.js";
 import { tapTarget } from "./ui/targeting.js";
 import { rulesGate } from "./ui/rulesGate.js";
+import { idlePoller } from "./ui/idle.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 
 // The attack card's modules reach the HUD's state and functions through the bridge; each is looked up when called.
@@ -2827,9 +2828,10 @@ function openChat() {
   d.addEventListener("close", () => { chatOpen = false; updatePhaseBar(); });
 }
 
-let rtGame = null, rtClient = null;
+let rtGame = null, rtClient = null, rtStale = false; // rtStale: reconnect (fresh sign-in) without starting the chat over
 async function realtime() {
-  if (!online() || rtGame === cloudGameId) return;
+  if (!online() || (rtGame === cloudGameId && !rtStale)) return;
+  rtStale = false;
   try {
     if (!rtClient) {
       const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2.45.4");
@@ -2846,7 +2848,23 @@ async function realtime() {
       .subscribe();
   } catch (e) { console.warn("realtime unavailable; polling", e); rtGame = cloudGameId; }
 }
-setInterval(() => { dropProvisionalContent(); if (!online()) return; if (rtGame !== cloudGameId) { chat = []; lastChatId = 0; unread = 0; realtime(); } pullChat(); if (!sheetsRaw) loadSheets().then(render); if (rtClient && cloudSession?.access_token) rtClient.realtime.setAuth(cloudSession.access_token); }, 6000);
+/* Server polling follows the player (js/ui/idle.js): its normal pace while they use the tab, slower the longer they are
+   idle, and none after 5 minutes without input. The live connection stays open, so the AI's moves and messages still
+   arrive; input after a stop polls at once and reconnects it with a fresh sign-in, since its token may have expired. */
+const poller = idlePoller();
+for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) window.addEventListener(ev, () => poller.active(), { capture: true, passive: true });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poller.active(); });
+window.addEventListener("focus", () => poller.active());
+poller.onWake(() => { rtStale = true; });
+poller.every(() => pollProposals(), 2500);
+poller.every(async () => {
+  dropProvisionalContent(); if (!online()) return;
+  if (rtGame !== cloudGameId) { chat = []; lastChatId = 0; unread = 0; }
+  await pullChat(); // goes through cloudRequest, which refreshes an expired sign-in before the live connection uses it
+  realtime();
+  if (!sheetsRaw) loadSheets().then(render);
+  if (rtClient && cloudSession?.access_token) rtClient.realtime.setAuth(cloudSession.access_token);
+}, 6000);
 
 /* ---------- sign-in / map status ---------- */
 const banner = el("div", { id: "hudBanner", style: "position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:3;background:#3b2a12f0;border:1px solid #d9a441;border-radius:8px;padding:6px 10px;font-size:13px;display:none;max-width:92%" });
