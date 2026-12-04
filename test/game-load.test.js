@@ -40,6 +40,7 @@ function world() {
     E, gate, commits, ensureSeen, hooks, A, B,
     cloudRequest: async (path, opts) => {
       await null;
+      if (/rpc\/tabletop_muster_save/.test(path)) { commits.push({ muster: true, ...opts.body }); return 6; }
       if (/rpc\/tabletop_commit/.test(path)) { commits.push(opts.body); if (holder.commitGate) await holder.commitGate; return 99; }
       if (/tabletop_games\?id=eq\.B/.test(path)) return [{ id: "B", name: "Game B", revision: 9, state: structuredClone(B) }];
       throw Error("unexpected request " + path);
@@ -71,6 +72,7 @@ function world() {
     ${line(hud, "const savedHist = ")}
     ${line(hud, "window.noteSaved = ")}
     ${sourceOf(hud, "window.saveChange = ")};
+    ${sourceOf(hud, "window.saveGameState = async")};
     ${sourceOf(hud, "async function commit(")}
     ${hud.slice(hud.indexOf("let refusedSave = null;"), hud.indexOf("let refusedSave = null;") + 23)}
     ${sourceOf(hud, "function saveRefused(")}
@@ -271,4 +273,20 @@ test("Redo's check for unsaved edits doesn't serialise the game on every redraw"
   assert.equal(reads, 1, "not during a drag");
   history.push("s2"); setDrag(null); sync();
   assert.equal(reads, 2, "again once the snapshots change");
+});
+
+test("a save in Muster goes to tabletop_muster_save; the save that ends Muster is a keyframe", async () => {
+  const w = world();
+  w.release({ rules: [], abilities: {} }); await new Promise((r) => setTimeout(r, 0)); // the rules are in
+  w.stubs.holder.table.setup = { muster: { p1: {} } };
+  assert.equal(await w.commit("save"), true);
+  const [m] = w.stubs.commits;
+  assert.equal(m.muster, true);
+  assert.deepEqual(Object.keys(m).sort(), ["muster", "p_expected_revision", "p_game", "p_state"]);
+  assert.equal(w.get().cloudRevision, 6);
+  w.stubs.holder.table.setup = { muster: { p1: {}, done: true } };
+  assert.equal(await w.commit("save"), true);
+  const k = w.stubs.commits[1];
+  assert.equal(k.muster, undefined);
+  assert.deepEqual([k.p_action, k.p_change], ["save", null]);
 });

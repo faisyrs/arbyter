@@ -238,3 +238,34 @@ test("rebuildStates copies out only the revisions asked for, rebuilding the rest
   some[0].state.a = 99;
   assert.equal(some[1].state.a, 5, "each is its own copy");
 });
+
+test("a history that starts at a keyframe after revision 1 (Muster saves aren't kept) rebuilds and reads from there", async () => {
+  const a = started([inf(1, "p1", 10, 10), inf(2, "p2", 10, 30)]), b = structuredClone(a);
+  b.units[0].x = 14;
+  const rows = [{ revision: 5, action: "save", keyframe: true, next_state: a }, { revision: 6, action: "move", keyframe: false, change: E.stateChange(a, b) }];
+  const got = E.rebuildStates(rows, undefined);
+  assert.deepEqual(got.map((x) => x.revision), [5, 6]);
+  assert.deepEqual(got[0].state, JSON.parse(JSON.stringify(a)));
+  assert.equal(got[1].state.units[0].x, 14);
+  assert.deepEqual(E.stateAt(rows), JSON.parse(JSON.stringify(b)));
+  assert.deepEqual(E.savedHistory(rows).effective, [5, 6]);
+  // The state before the first save is that first row's own state when it keeps no prior state.
+  const r = E.historyReader(async (p) => p.startsWith("tabletop_events") ? [{ prior_state: null, next_state: a }] : []);
+  assert.deepEqual(await r.start("g"), a);
+  const r2 = E.historyReader(async () => [{ prior_state: { units: [] }, next_state: a }]);
+  assert.deepEqual(await r2.start("g"), { units: [] });
+});
+
+test("every app save goes through the Muster-aware saveGameState; saved history is closed during Muster", async () => {
+  const { appSource } = await import("./app-source.js");
+  const { readFileSync } = await import("node:fs");
+  const hud = appSource(), page = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  for (const [name, src] of [["hud.js", hud], ["index.html", page]]) {
+    const direct = (src.match(/rpc\/tabletop_commit/g) || []).length;
+    assert.equal(direct, name === "hud.js" ? 1 : 0, name + " calls tabletop_commit directly " + direct + " times");
+  }
+  assert.equal((page.match(/window\.saveGameState\(/g) || []).length, 2, "both Save buttons");
+  assert.match(hud, /rpc\/tabletop_muster_save/);
+  assert.match(hud, /p_change: E\.musterActive\(base\) \? null/);
+  assert.equal((hud.match(/musterNoHistory\(\)\) return/g) || []).length, 3, "undo/redo, roll back, replay");
+});

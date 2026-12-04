@@ -151,10 +151,11 @@ export function historyReader(request) {
     for (let k = from; k <= to; k += 1000) out.push(...await request("tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + k + ",revision.lte." + Math.min(to, k + 999) + ")&select=" + select + "&order=revision.asc"));
     return out;
   };
-  /** The state before the first save (revision 0): kept with the first save, else the game's state. */
+  /** The state before the first save (revision 0): kept with the first save; when it keeps none (the first save
+      after Muster, whose earlier saves aren't history) the first save's own state; else the game's state. */
   const start = async (gid) => {
-    const [first] = await request("tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1");
-    return first ? first.prior_state : (await request("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
+    const [first] = await request("tabletop_events?game_id=eq." + gid + "&select=prior_state,next_state&order=revision.asc&limit=1");
+    return first ? first.prior_state ?? first.next_state : (await request("tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
   };
   /** historyCache's load: rows from `from` when given, else from the nearest keyframe at or before rev, up to upTo. */
   const load = async (gid, rev, upTo, from) => {

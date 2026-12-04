@@ -271,7 +271,7 @@ const savedStates = E.historyCache({ load: (rev, upTo, from) => reader.load(enco
 const savedHist = () => { if (savedStates.game !== cloudGameId) savedStates.reset(cloudGameId); return savedStates; };
 /** Remember the state saved at revision rev of game gid. action and change: the save made here that produced it and
     the change it sent. Call it before the state is loaded onto the table, which changes it. */
-window.noteSaved = (gid, rev, state, action, change) => { if (!gid) return; if (savedStates.game !== gid) savedStates.reset(gid); savedStates.put(rev, state, action, change); };
+window.noteSaved = (gid, rev, state, action, change) => { if (!gid || E.musterActive(state)) return; /* a Muster save has no history row */ if (savedStates.game !== gid) savedStates.reset(gid); savedStates.put(rev, state, action, change); };
 /** What state changes from the state saved at the table's revision, for tabletop_commit's p_change; null (save a
     keyframe) when that state isn't known here. */
 window.saveChange = (state) => {
@@ -281,6 +281,18 @@ window.saveChange = (state) => {
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */
 window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
+/** Every app save goes through this: the new revision of game gid. While the state is in Muster it is kept without a
+    history row (tabletop_muster_save); the save that ends Muster is a keyframe (no change), as the stored state before
+    it has no history; any other save sends its change. Reads the baseline (the last saved state), so call it before
+    the baseline is updated. */
+window.saveGameState = async (gid, expectedRevision, state, action, change) => {
+  if (E.musterActive(state)) return await cloudRequest("/rest/v1/rpc/tabletop_muster_save", { method: "POST", body: { p_game: gid, p_expected_revision: expectedRevision, p_state: state } });
+  let base = null; try { base = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { base = null; }
+  return await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: expectedRevision, p_state: state, p_action: action, p_change: E.musterActive(base) ? null : change ?? null } });
+};
+const inMuster = () => { let base = null; try { base = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { base = null; } return E.musterActive(base) || E.musterActive(gs()); };
+/** Saved history (undo, redo, replay, branching) starts at deployment: Muster saves keep no history. */
+const musterNoHistory = () => inMuster() && (toast("Muster has no history yet: undo and replay start at deployment.", 6000), true);
 /** Save the table to the cloud game. Returns whether it was saved. */
 async function commit(action = "turn", why = "") {
   if (replay) { toast("Close the replay to change the game."); return false; }
@@ -294,7 +306,7 @@ async function commit(action = "turn", why = "") {
     window.beforeSave();
     const state = JSON.parse(JSON.stringify(cloudState())), journalled = (state.journal || []).length;
     const change = window.saveChange(state);
-    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: change ?? null } });
+    const rev = await window.saveGameState(gid, cloudRevision, state, action, change);
     if (gid !== cloudGameId) return true; // saved, but another game was opened meanwhile: its revision, baseline and history are its own
     window.noteSaved(gid, Number(rev), state, action, change);
     cloudRevision = Number(rev);
@@ -372,6 +384,7 @@ const changeText = (c) => c.text || ({
 }[c.type]?.() ?? c.type);
 async function savedStep(kind) {
   if (!online()) return toast(kind === "undo" ? "Nothing to undo." : "Nothing to redo.");
+  if (musterNoHistory()) return;
   undoing = true;
   const base = cloudRevision, gid = encodeURIComponent(cloudGameId);
   try {
@@ -388,7 +401,7 @@ async function savedStep(kind) {
     // Save first, against the revision the step was worked out from; the table shows the state only once it is saved.
     let rev;
     const change = window.saveChange(state);
-    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: game, p_expected_revision: base, p_state: state, p_action: kind, p_change: change ?? null } }); }
+    try { rev = await window.saveGameState(game, base, state, kind, change); }
     catch (e) {
       if (!/Revision conflict/.test(e.message)) throw e;
       toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest();
@@ -2673,6 +2686,7 @@ async function deploymentEndState() {
 async function rollBackCopy(pick, what) {
   if (!online()) return toast("Open a cloud game first.");
   if (replay) return toast("Close the replay first.");
+  if (musterNoHistory()) return;
   try {
     const gid = encodeURIComponent(cloudGameId);
     const rows = (await eventRows(gid, POINT_COLUMNS)).map(E.historyPoint);
@@ -2943,6 +2957,7 @@ async function openReplay(game, opts = {}) {
   if (replay) return;
   if (!online() || game?.id !== cloudGameId) return toast("Open the game first.");
   if (placement) return toast("Finish placing the unit first.");
+  if (musterNoHistory()) return;
   endPick();
   if (commitPending) { clearTimeout(commitTimer); const a = commitPending; commitPending = null; await commit(a); } // save a change that was about to be saved
   if (saving || undoing || proposalBusy) return toast("Saving… try again in a moment.");

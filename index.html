@@ -244,7 +244,7 @@ function updateModeIndicator(){if(!CURSORS)return;const [k,label]=currentMode();
 function startOneShotRuler(){if(oneShotRuler){mode=returnMode;oneShotRuler=false}else{if(mode!=='measure')returnMode=mode;mode='measure';oneShotRuler=true}syncModeButtons();render()}
 $('topMeasure').onclick=startOneShotRuler;$('modeChip').onclick=()=>{if(mode==='measure'){mode=returnMode||'move';oneShotRuler=false}else modelMode=!modelMode;syncModeButtons();render()};
 
-$('topSave').onclick=async()=>{const b=$('topSave');if(b.disabled||window.replayActive?.())return;b.disabled=true;try{if(cloudSession&&cloudGameId&&cloudRevision!==null){const id=cloudGameId;window.beforeSave?.();const state=JSON.parse(JSON.stringify(cloudState()));const change=window.saveChange?.(state)??null;const rev=await cloudRequest('/rest/v1/rpc/tabletop_commit',{method:'POST',body:{p_game:id,p_expected_revision:cloudRevision,p_state:state,p_action:'save',p_change:change??null}});window.noteSaved?.(id,Number(rev),state,'save',change);if(id===cloudGameId){cloudRevision=Number(rev);loadedMetadata.journal=[];proposalBaseline=JSON.stringify({...state,journal:[]});clearLocalHistory();$('cloudGameId').textContent='Game: '+id+' · revision '+cloudRevision;cloudMessage('Cloud save complete (revision '+cloudRevision+').');b.textContent='Saved';}}else{$('save').click();b.textContent='Local saved'} }catch(e){alert('Save failed: '+e.message)}finally{b.disabled=false;setTimeout(()=>b.textContent='Save',1800)}};
+$('topSave').onclick=async()=>{const b=$('topSave');if(b.disabled||window.replayActive?.())return;b.disabled=true;try{if(cloudSession&&cloudGameId&&cloudRevision!==null){const id=cloudGameId;window.beforeSave?.();const state=JSON.parse(JSON.stringify(cloudState()));const change=window.saveChange?.(state)??null;const rev=await window.saveGameState(id,cloudRevision,state,'save',change);window.noteSaved?.(id,Number(rev),state,'save',change);if(id===cloudGameId){cloudRevision=Number(rev);loadedMetadata.journal=[];proposalBaseline=JSON.stringify({...state,journal:[]});clearLocalHistory();$('cloudGameId').textContent='Game: '+id+' · revision '+cloudRevision;cloudMessage('Cloud save complete (revision '+cloudRevision+').');b.textContent='Saved';}}else{$('save').click();b.textContent='Local saved'} }catch(e){alert('Save failed: '+e.message)}finally{b.disabled=false;setTimeout(()=>b.textContent='Save',1800)}};
 
 $('barMove').onclick=()=>{$('moveMode').click()};
 $('barRuler').onclick=startOneShotRuler;
@@ -395,7 +395,7 @@ $('cloudSave').onclick=()=>runCloud(async()=>{
  if(window.replayActive?.())throw Error('Close the replay first.');
  window.beforeSave?.();const id=cloudGameId,state=JSON.parse(JSON.stringify(cloudState()));
  const change=window.saveChange?.(state)??null;
- const d=await cloudRequest('/rest/v1/rpc/tabletop_commit',{method:'POST',body:{p_game:id,p_expected_revision:cloudRevision,p_state:state,p_action:'save',p_change:change??null}});
+ const d=await window.saveGameState(id,cloudRevision,state,'save',change);
  window.noteSaved?.(id,Number(d),state,'save',change);cloudRevision=Number(d);$('cloudGameId').textContent='Game: '+cloudGameId+' · revision '+cloudRevision;
  loadedMetadata.journal=[];proposalBaseline=JSON.stringify({...state,journal:[]});clearLocalHistory();cloudMessage('Cloud save complete (revision '+cloudRevision+').');
 });
