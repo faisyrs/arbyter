@@ -251,6 +251,33 @@ sightBtn.onclick = () => { setLayer("sight", !show("sight")); syncSight(); if (s
 
 /* ---------- persistence ---------- */
 let saving = false;
+/* Saved history keeps a whole state only at keyframes; other saves store what they changed (js/engine/history.js).
+   The app remembers the exact state saved at the open game's recent revisions (E.historyCache): a save sends its change
+   from the state saved at the revision it builds on, and undo or redo there needs no download. Further back, a state
+   is rebuilt from its nearest keyframe. */
+const firstSavedState = async (gid) => {
+  const [first] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&select=prior_state&order=revision.asc&limit=1");
+  return first ? first.prior_state : (await cloudRequest("/rest/v1/tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
+};
+const historyRows = async (gid, from, to, select = "revision,keyframe,change,next_state") =>
+  cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&and=(revision.gte." + from + ",revision.lte." + to + ")&select=" + select + "&order=revision.asc");
+const savedStates = E.historyCache({ load: async (rev) => {
+  const gid = encodeURIComponent(cloudGameId);
+  if (rev <= 0) return [{ revision: 0, next_state: await firstSavedState(gid) }];
+  const [key] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=lte." + rev + "&keyframe=is.true&select=revision&order=revision.desc&limit=1");
+  if (!key) throw Error("No saved state at or before revision " + rev);
+  return historyRows(gid, Number(key.revision), rev);
+} });
+const savedHist = () => { if (savedStates.game !== cloudGameId) savedStates.reset(cloudGameId); return savedStates; };
+/** Remember the state saved at revision rev of game gid (action: the save made here that produced it). Call it before
+    the state is loaded onto the table, which changes it. */
+window.noteSaved = (gid, rev, state, action) => { if (!gid) return; if (savedStates.game !== gid) savedStates.reset(gid); savedStates.put(rev, state, action); };
+/** What state changes from the state saved at the table's revision, for tabletop_commit's p_change; null (save a
+    keyframe) when that state isn't known here or the save starts a new phase. */
+window.saveChange = (state) => {
+  const base = cloudGameId && cloudRevision != null ? savedHist().peek(cloudRevision) : null;
+  return base && !E.isKeyframe(base, state, 0) ? E.stateChange(base, state) : null;
+};
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */
 window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
@@ -263,8 +290,9 @@ async function commit(action = "turn", why = "") {
   const before = history.length; // snapshots taken while this save is in flight (a drag that just started) survive it
   try {
     window.beforeSave();
-    const state = cloudState(), journalled = (state.journal || []).length;
-    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: cloudGameId, p_expected_revision: cloudRevision, p_state: state, p_action: action } });
+    const gid = cloudGameId, state = JSON.parse(JSON.stringify(cloudState())), journalled = (state.journal || []).length;
+    const rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: gid, p_expected_revision: cloudRevision, p_state: state, p_action: action, p_change: window.saveChange(state) } });
+    window.noteSaved(gid, Number(rev), state, action);
     cloudRevision = Number(rev);
     savedRedo = { at: cloudRevision, n: 0 }; // a new save ends the chance to redo
     // The next save records only the actions taken after this one (including any taken while this save was in flight);
@@ -282,7 +310,8 @@ async function commit(action = "turn", why = "") {
   } finally { saving = false; }
 }
 async function reloadLatest() {
-  const g = await cloudRequest("/rest/v1/tabletop_games?id=eq." + encodeURIComponent(cloudGameId) + "&select=revision,state");
+  const gid = cloudGameId, g = await cloudRequest("/rest/v1/tabletop_games?id=eq." + encodeURIComponent(gid) + "&select=revision,state");
+  window.noteSaved(gid, Number(g[0].revision), g[0].state);
   await cloudLoadState(g[0].state);
   cloudRevision = Number(g[0].revision);
   proposalBaseline = JSON.stringify(cloudState());
@@ -291,8 +320,9 @@ async function reloadLatest() {
 
 /* ---------- undo ----------
    Undo first undoes unsaved local edits (index.html's whole-state snapshots, cleared at every save). With none left,
-   it goes back one saved revision by saving that revision's prior state again (action "undo"), so the undo itself is
-   saved and survives a reload. Redo mirrors it. E.savedHistory decides which revision each one applies to. */
+   it goes back one saved revision by saving the state before that revision again (action "undo"), so the undo itself
+   is saved and survives a reload. Redo mirrors it. E.savedHistory decides which revision each one applies to; the
+   states and the list of revisions come from memory when it has them (savedHist). */
 let undoing = false;
 // How many saved revisions Redo could re-apply, as of revision `at`. Worked out again whenever the revision changes.
 let savedRedo = { at: null, n: 0 }, redoFetch = null;
@@ -305,9 +335,12 @@ const eventRows = async (gid, select = "revision,action") => {
 function syncRedo() {
   const b = $("redo"), top = $("topRedo"); if (!b) return;
   const rev = cloudRevision;
-  if (online() && rev != null && savedRedo.at !== rev && !redoFetch && !undoing) {
+  const known = online() && rev != null && savedRedo.at !== rev ? savedHist().rowsAt(rev) : null;
+  if (known) savedRedo = { at: rev, n: E.savedHistory(known).redoable.length };
+  else if (online() && rev != null && savedRedo.at !== rev && !redoFetch && !undoing) {
+    const h = savedHist();
     redoFetch = eventRows(encodeURIComponent(cloudGameId))
-      .then((rows) => { if (cloudRevision === rev) savedRedo = { at: rev, n: E.savedHistory(rows).redoable.length }; })
+      .then((rows) => { if (savedHist() === h && h.game === cloudGameId) h.setRows(rows); if (cloudRevision === rev) savedRedo = { at: rev, n: E.savedHistory(rows).redoable.length }; })
       .catch(() => {}).finally(() => { redoFetch = null; syncRedo(); });
   }
   const saved = online() && savedRedo.at === cloudRevision && savedRedo.n > 0 && !(history.length && history[0] !== stateNow());
@@ -325,22 +358,24 @@ async function savedStep(kind) {
   const base = cloudRevision, gid = encodeURIComponent(cloudGameId);
   try {
     if (JSON.stringify(cloudState()) !== proposalBaseline && !confirm((kind === "undo" ? "Undo" : "Redo") + " the last save? Unsaved changes on the table will be lost.")) return;
-    const rows = await eventRows(gid);
+    const h = savedHist(), game = cloudGameId;
+    const rows = h.rowsAt(base) ?? h.setRows(await eventRows(gid));
     const t = E.savedStepTarget(rows, kind, base);
     if (t.error === "nothing") return toast(kind === "undo" ? "Nothing earlier to undo." : "Nothing to redo.");
     if (t.error === "stale" || cloudRevision !== base) { toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest(); }
-    const [row] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=eq." + t.revision + "&select=action,prior_state,next_state");
-    if (!row) return toast("That revision is missing; nothing changed.");
-    const state = kind === "undo" ? row.prior_state : row.next_state;
-    const what = row.action.replace(/_/g, " ") + ": " + (E.stepCaption(row.prior_state, row.next_state).slice(0, 2).join("; ") || "no visible change");
+    const after = await h.state(t.revision), before = await h.state(t.revision - 1);
+    if (cloudRevision !== base || cloudGameId !== game) { toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest(); }
+    const state = { ...(kind === "undo" ? before : after), journal: [] };
+    const what = String(rows.find((r) => r.revision === t.revision)?.action || kind).replace(/_/g, " ") + ": " + (E.stepCaption(before, after).slice(0, 2).join("; ") || "no visible change");
     // Save first, against the revision the step was worked out from; the table shows the state only once it is saved.
     let rev;
-    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: cloudGameId, p_expected_revision: base, p_state: { ...state, journal: [] }, p_action: kind } }); }
+    try { rev = await cloudRequest("/rest/v1/rpc/tabletop_commit", { method: "POST", body: { p_game: game, p_expected_revision: base, p_state: state, p_action: kind, p_change: window.saveChange(state) } }); }
     catch (e) {
       if (!/Revision conflict/.test(e.message)) throw e;
       toast("The game just changed. Showing the latest version; try again.", 6000); return await reloadLatest();
     }
     const sel = selected;
+    window.noteSaved(game, Number(rev), state, kind);
     await cloudLoadState(state);
     if (units.some((u) => u.id === sel)) selected = sel;
     cloudRevision = Number(rev);
@@ -723,10 +758,10 @@ window.deploymentIssuesFor = function (u) {
 // approved as usual. Refused when the player has since changed the same units.
 window.rebaseStaleProposal = async function (p) {
   const gid = encodeURIComponent(cloudGameId);
-  const [ev] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=eq." + Number(p.based_on_revision) + "&select=next_state");
+  const then = await savedHist().state(Number(p.based_on_revision)).catch(() => null);
   const [g] = await cloudRequest("/rest/v1/tabletop_games?id=eq." + gid + "&select=revision,state");
-  if (!ev || !g) { toast("Couldn't find the game as it was when the AI proposed this; ask it to propose again.", 6000); return false; }
-  const r = E.rebaseProposal(ev.next_state, p.proposed_state, g.state);
+  if (!then || !g) { toast("Couldn't find the game as it was when the AI proposed this; ask it to propose again.", 6000); return false; }
+  const r = E.rebaseProposal(then, p.proposed_state, g.state);
   if (r.conflicts) { toast("You've changed " + r.conflicts.join(", ") + " since the AI proposed this. Reject it and ask the AI to propose again.", 7000); return false; }
   await cloudRequest("/rest/v1/tabletop_proposals?id=eq." + encodeURIComponent(p.id), { method: "PATCH", body: { proposed_state: r.state, based_on_revision: Number(g.revision) } });
   return true;
@@ -2463,6 +2498,9 @@ function openDice() {
   });
 }
 
+// A revision's turn, highest log number and setup: from the row's own columns, or from its saved state on rows saved
+// before those columns existed (E.historyPoint).
+const POINT_COLUMNS = "revision,action,turn,log_seq,setup,kturn:next_state->turn,klogSeq:next_state->logSeq,ksetup:next_state->setup";
 /** The game as it stood when deployment ended: the table now if the battle hasn't begun, else the last saved revision
     before it began. */
 async function deploymentEndState() {
@@ -2470,13 +2508,11 @@ async function deploymentEndState() {
   if (!now.turn?.started) return now;
   if (!online()) throw Error("Open a cloud game first: its saved history holds the deployment.");
   const gid = encodeURIComponent(cloudGameId);
-  const rows = await eventRows(gid, "revision,action,turn:next_state->turn");
+  const rows = (await eventRows(gid, POINT_COLUMNS)).map(E.historyPoint);
   const eff = new Set(E.savedHistory(rows).effective);
-  const last = rows.filter((r) => eff.has(Number(r.revision)) && !r.turn?.started).at(-1);
+  const last = rows.filter((r) => eff.has(r.revision) && !r.turn?.started).at(-1);
   if (!last) throw Error("This game has no saved point at the end of deployment.");
-  const [ev] = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=eq." + Number(last.revision) + "&select=next_state");
-  if (!ev?.next_state) throw Error("Couldn't load the end of deployment.");
-  return ev.next_state;
+  return await savedHist().state(last.revision);
 }
 
 /* Roll back: a copy of the game as it was at some point, which then becomes the open game. The original is not
@@ -2487,15 +2523,16 @@ async function rollBackCopy(pick, what) {
   if (replay) return toast("Close the replay first.");
   try {
     const gid = encodeURIComponent(cloudGameId);
-    const rows = await eventRows(gid, "revision,action,logSeq:next_state->logSeq,turn:next_state->turn,setup:next_state->setup");
+    const rows = (await eventRows(gid, POINT_COLUMNS)).map(E.historyPoint);
     const eff = new Set(E.savedHistory(rows).effective);
-    const points = rows.filter((r) => eff.has(Number(r.revision))).map((r) => ({ ...r, revision: Number(r.revision) }));
+    const points = rows.filter((r) => eff.has(r.revision));
     const rev = pick(points);
     if (rev == null) return toast("That point isn't in the saved game: it hasn't happened yet, or it was never saved.", 6000);
     const at = points.find((p) => p.revision === rev);
     const name = E.branchName(window.cloudGameName || "Game", { turn: at.turn, setup: at.setup, rosters: gs().rosters });
     if (!confirm("Roll back to " + what + "?\n\nThis makes a copy, “" + name + "”, and switches to it. The current game stays as it is in Games.")) return;
-    const id = await cloudRequest("/rest/v1/rpc/tabletop_branch", { method: "POST", body: { p_game: cloudGameId, p_revision: rev, p_name: name } });
+    const state = await savedHist().state(rev);
+    const id = await cloudRequest("/rest/v1/rpc/tabletop_branch", { method: "POST", body: { p_game: cloudGameId, p_revision: rev, p_name: name, p_state: state } });
     document.querySelector("dialog.hud")?.close();
     // With nothing unsaved, switching loses nothing, so skip loadGame's "discard changes?" question; otherwise it asks.
     if (proposalBaseline === JSON.stringify(cloudState())) cloudRevision = null;
@@ -2712,16 +2749,16 @@ async function replaySteps(game, upTo, onProgress) {
   const all = await eventRows(gid);
   const rows = upTo != null ? all.filter((r) => Number(r.revision) <= Number(upTo)) : all;
   const eff = E.savedHistory(rows).effective;
-  const start = all.length // the state before the first save, even when the steps stop at revision 0
-    ? (await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=eq." + all[0].revision + "&select=prior_state"))[0]?.prior_state
-    : (await cloudRequest("/rest/v1/tabletop_games?id=eq." + gid + "&select=state"))[0]?.state;
-  const got = new Map();
-  for (let k = 0; k < eff.length; k += 20) {
-    const chunk = eff.slice(k, k + 20);
-    for (const r of await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + gid + "&revision=in.(" + chunk.join(",") + ")&select=revision,action,created_at,next_state")) got.set(Number(r.revision), r);
-    onProgress?.(Math.min(eff.length, k + 20), eff.length);
+  const start = await firstSavedState(gid); // the state before the first save, even when the steps stop at revision 0
+  // A replay steps through the whole game, so every revision up to the last step is read in order: keyframes hold
+  // whole states, the rows between them their changes (E.rebuildStates).
+  const got = [], last = eff.at(-1) ?? 0, first = Number(all[0]?.revision ?? 1);
+  for (let k = first; k <= last; k += 20) {
+    got.push(...await historyRows(gid, k, Math.min(last, k + 19), "revision,action,created_at,keyframe,change,next_state"));
+    onProgress?.(Math.min(last, k + 19) - first + 1, last - first + 1);
   }
-  return [{ game, revision: 0, action: "start", state: start }, ...eff.map((r) => ({ game, revision: r, action: got.get(r)?.action, at: got.get(r)?.created_at, state: got.get(r)?.next_state })).filter((x) => x.state)];
+  const states = new Map(E.rebuildStates(got, start).map((x) => [x.revision, x.state])), meta = new Map(got.map((r) => [Number(r.revision), r]));
+  return [{ game, revision: 0, action: "start", state: start }, ...eff.map((r) => ({ game, revision: r, action: meta.get(r)?.action, at: meta.get(r)?.created_at, state: states.get(r) })).filter((x) => x.state)];
 }
 
 // opts.start: "start" (the whole game), "lastTurn" (the previous player turn) or a bookmark label ("R2 Grunts",
@@ -2827,7 +2864,7 @@ function drawReplayBar() {
     rows.push(el("div", { class: "row" }, nm, btn("Create branch", async (ev) => {
       ev.target.disabled = true;
       try {
-        const id = await cloudRequest("/rest/v1/rpc/tabletop_branch", { method: "POST", body: { p_game: step.game.id, p_revision: step.revision, p_name: nm.value.trim() } });
+        const id = await cloudRequest("/rest/v1/rpc/tabletop_branch", { method: "POST", body: { p_game: step.game.id, p_revision: step.revision, p_name: nm.value.trim(), p_state: JSON.parse(JSON.stringify(step.state)) } });
         r.branched = { id, name: nm.value.trim() }; r.branching = false; drawReplayBar();
       } catch (e) { toast("Couldn't branch: " + e.message, 6000); ev.target.disabled = false; }
     }, { cls: "primary" }), btn("Cancel", () => { r.branching = false; drawReplayBar(); })));

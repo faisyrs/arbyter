@@ -251,7 +251,7 @@ player goes back to fix the board, nothing is rewound, and `turn.visit` remember
 `to: "next"` (or `return: true`) goes straight back, with no start-of-phase steps: nothing expires, no CP, no prompts.
 
 The journal: each state carries `journal`, the actions applied since the last save (`{ action, by, at }`), so a saved
-revision's `next_state.journal` lists the actions that produced it. The server starts a fresh journal for each proposal
+revision's state's `journal` lists the actions that produced it. The server starts a fresh journal for each proposal
 (`by: "ai"`); the app starts one after each save and load. Gestures on the board (dragging, rotating, placing units)
 change the units directly and are recorded with `E.recordAction`.
 
@@ -261,7 +261,16 @@ Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, 
 `log`, `obstacles` (solid/low terrain polygons). Units gain `wounds` (W per model), per-model `wounds`, `casualties`, `effects` (with expiry),
 `locationState: destroyed`, `datasheet`, `keywords`, `oc`, `loadout`.
 
-Every save is a revision in `tabletop_events` (`prior_state`, `next_state`, `action`). Nothing is deleted: undo saves
+Every save is a revision in `tabletop_events` (`action`, plus the saved state's `turn`, `log_seq` and `setup`). A
+keyframe row holds the whole state in `next_state`; any other row holds only `change`, what that save changed
+(`E.stateChange`: whole units that differ, top-level keys that differ, log entries added, changed or removed). A save is
+a keyframe when it starts a new phase or round, every 20th save, and whenever the saver sends no change
+(`E.isKeyframe`; `tabletop_commit(game, expected_revision, state, action, change)` applies the rule). `prior_state` is
+kept only on a game's first save, as revision 0. The state at a revision is rebuilt from the nearest keyframe at or
+before it and the changes after it (`E.stateAt`), never from the start of the game; rows saved before changes were
+stored hold whole states and read as keyframes. The app keeps the exact states of the open game's recent revisions in
+memory (`E.historyCache`, back to the start of the 8th phase before the current one), so a save can send its change and
+undo or redo there reads nothing. Nothing is deleted: undo saves
 an earlier state again as a revision with action `undo`, and redo re-applies an undone one with action `redo`.
 `E.savedHistory` works out which revisions are still in effect. `get_events_since` reports undo and redo revisions
 with their action and changes like any other revision, plus a `note` saying a change was taken back or re-applied, and
@@ -318,8 +327,8 @@ moment's `round`/`side`/`phase` and `late`: the turn it was actually added in. I
 Undo needs no entry: the undo revision's state, and so its log, is the earlier one.
 
 ### Branches and replay
-A branch is a new game made by `tabletop_branch(game, revision, name)` from the state saved at that revision (0: the state before
-the first save). It records `parent_game_id` and `parent_revision`, and its history starts there. The app's replay viewer steps
+A branch is a new game made by `tabletop_branch(game, revision, name, state)` from the state saved at that revision (0: the state before
+the first save), which the app rebuilds and sends. It records `parent_game_id` and `parent_revision`, and its history starts there. The app's replay viewer steps
 through a game's effective history (undone revisions left out; a branch first shows its parent's history up to the branch point),
 captions each step from the log entries it added (`E.stepCaption`), and offers bookmarks (`E.replayBookmarks`): armies entered,
 deployment done, and the start of each player turn. The viewer never changes the game; "Branch from here" creates a branch.
