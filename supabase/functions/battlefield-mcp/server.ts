@@ -79,7 +79,7 @@ const tools: any[] = [
   { name: "agent_notes", description: "Your own persistent notes for a game (plan, strategy, reminders). Matching notes are repeated in the `readme` of every relevant tool result, so you keep your plan in view. action: list (default) | add | update | remove | clear. Scope a note with phases (command|movement|shooting|charge|fight|deployment), tools (tool names or groups: move, shoot, plan, rules), units (names) and turns (yours|opponents); an empty scope means always. Notes don't change the game and need no approval.", inputSchema: { type: "object", properties: { game_id: GAME, action: { type: "string", enum: ["list", "add", "update", "remove", "clear"] }, id: { type: "string" }, side: SIDE, text: { type: "string" }, phases: { type: "array", items: { type: "string" } }, tools: { type: "array", items: { type: "string" } }, units: { type: "array", items: { type: "string" } }, turns: { type: "array", items: { type: "string", enum: ["yours", "opponents"] } } }, required: ["game_id"] } },
   { name: "get_stratagems", description: "Stratagems usable by a unit or side, filtered. Defaults to the side's detachment from game setup (each player's detachment) plus Core; detachment='all' lists every detachment. Filters: phase (command|movement|shooting|charge|fight), turn (yours|opponents — 'either' strats always included), now=true (current phase and turn for that side), tags (offensive|defensive|utility, any-of), query (words matched in name/when/target/effect, e.g. 'AP', 'mortal', 'reserves'). One line each: name, CP, detachment, phases, turn, tags, WHEN, TARGET, effect.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, side: SIDE, faction: { type: "string", description: "the content's faction key, e.g. from get_datasheet" }, detachment: { type: "string" }, phase: { type: "string", enum: ["command", "movement", "shooting", "charge", "fight"] }, turn: { type: "string", enum: ["yours", "opponents"] }, now: { type: "boolean" }, tags: { type: "array", items: { type: "string", enum: ["offensive", "defensive", "utility"] } }, query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
   { name: "send_message", description: "Post a chat message to the game table (shown to the player)", inputSchema: { type: "object", properties: { game_id: GAME, text: { type: "string" }, side: SIDE }, required: ["game_id", "text"] } },
-  { name: "get_battlefield", description: "Full saved game state (large). Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
+  { name: "get_battlefield", description: "Saved game state (large), with only the last 20 log entries. Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
   { name: "get_unit", description: "Full record for one unit", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT }, required: ["game_id", "unit"] } },
   { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: POINT, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs" }, model_routes: { type: "array", items: { type: "array", items: POINT }, description: "each model's own corners, instead of route" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
   { name: "propose_location", description: "Stage embark, disembark, reserves, drop in, quick arrival or deploy reserves.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["embark", "disembark", "reserves", "drop in", "quick arrival", "deploy reserves"] }, transport_id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, disembark: { type: "number" }, enemy: { type: "number" }, edge: { type: "number" } }, required: ["game_id", "unit", "action"] } },
@@ -323,7 +323,8 @@ Deno.serve(async (req) => {
           let seq = Number(sinceRow?.log_seq) || 0, turn = sinceRow?.turn ?? null;
           const phaseOnly = (r: any) => E.describeChanges({ turn: turn || {} }, { turn: r.turn ?? {}, setup: r.setup });
           // An undo saves an earlier state again; a redo re-applies one. Say so, so the AI knows a change was taken back.
-          const took = (r: any) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : undefined;
+          // An undo's log lines are the entries it puts back as they were before, so they are marked "restored: ", not new.
+          const took = (r: any) => r.action === "undo" ? "The player took back the last change (undo); the changes below reverse it, and log lines marked restored are entries put back as they were." : r.action === "redo" ? "The player re-applied a change they had undone (redo)." : undefined;
           events = rows.map((r: any) => {
             let entries: any[], changes: any[], names: any;
             if (r.prior_state && r.next_state) { entries = E.revisionEntries(r.prior_state, r.next_state); changes = E.describeChanges(r.prior_state, r.next_state); names = r.next_state; }
@@ -331,7 +332,7 @@ Deno.serve(async (req) => {
             else { entries = E.changeEntries(r.change, seq); changes = Array.isArray(r.change?.e) ? r.change.e : phaseOnly(r); names = now; }
             seq = Number(r.log_seq) || seq;
             turn = r.turn;
-            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e: any) => E.entryText(e, names)), changes: changes.slice(0, 40) };
+            return { revision: r.revision, action: r.action, at: r.created_at, note: took(r), log: entries.slice(-20).map((e: any) => (r.action === "undo" ? "restored: " : "") + E.entryText(e, names)), changes: changes.slice(0, 40) };
           });
           resolved = await api("tabletop_proposals?game_id=eq." + gid + "&status=neq.pending&based_on_revision=gte." + since + "&select=id,status,note,resolved_via&order=created_at.desc&limit=10").catch(() => []);
         }
@@ -494,7 +495,10 @@ Deno.serve(async (req) => {
       }
       case "get_battlefield": {
         const g = await loadGame(a.game_id);
-        const out: any = { id: g.id, name: g.name, revision: g.revision, state: g.state };
+        // The log is the game's whole history and only grows: send its last entries (get_events_since reads the rest).
+        const log = Array.isArray(g.state.log) ? g.state.log : [];
+        const out: any = { id: g.id, name: g.name, revision: g.revision, state: { ...g.state, log: log.slice(-20) }, log_entries: log.length,
+          log_note: "state.log holds the last " + Math.min(20, log.length) + " of " + log.length + " log entries; get_events_since describes each revision's entries" };
         if (a.include_map && g.state.map_id) out.map_catalog = await getMap(g.state.map_id);
         return reply(result(out));
       }

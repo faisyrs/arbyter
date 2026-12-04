@@ -829,3 +829,27 @@ test("a failed rules read fails only the tools that use rules", async () => {
     assert.equal((await call("search_rules", { game_id: "g1", q: "anything" })).error, "Rules didn't load; try again");
   } finally { db.contentDown = false; }
 });
+
+test("get_battlefield sends the last 20 log entries, saying how many there are", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    db.game.state.log = Array.from({ length: 30 }, (_, i) => ({ kind: "dice", seq: i + 1, dice: [1] }));
+    const b = await call("get_battlefield", { game_id: "g1" });
+    assert.deepEqual(b.state.log.map((e) => e.seq), Array.from({ length: 20 }, (_, i) => i + 11), "the last 20");
+    assert.equal(b.log_entries, 30);
+    assert.match(b.log_note, /last 20 of 30/);
+    assert.equal(db.game.state.log.length, 30, "the saved game is unchanged");
+  } finally { db.game = saved; }
+});
+
+test("get_events_since marks the entries an undo restores as restored, not as new", async () => {
+  const saved = structuredClone(db.game), events = db.events;
+  try {
+    const cur = await savedGame([dice(1), (s) => { s.log[0].dice = [6]; }]);
+    const back = structuredClone(cur); back.log[0].dice = [1];
+    const r = await fetch("https://x.supabase.co/rest/v1/rpc/tabletop_commit", { method: "POST", body: JSON.stringify({ p_game: "g1", p_expected_revision: db.game.revision, p_state: back, p_action: "undo", p_change: E.recordChange(cur, back) }) });
+    assert.equal(r.status, 200);
+    const e = await call("get_events_since", { game_id: "g1", since_revision: 2, wait_seconds: 0 });
+    assert.deepEqual(e.events.map((x) => [x.action, x.log]), [["undo", ["restored: Dice: D6 = 1"]]], JSON.stringify(e));
+  } finally { db.game = saved; db.events = events; }
+});

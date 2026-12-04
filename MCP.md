@@ -92,7 +92,7 @@ transaction, for both the app (`p_via` defaults to `app`, no expected revision) 
   marks the proposal's `proposal` log entry with `via`.
 
 ## Other tools
-`list_games`, `get_battlefield` (full state, large), `get_unit`, `propose_move`, `propose_location`, `propose_deployment`, `withdraw_proposal`, `create_game`,
+`list_games`, `get_battlefield` (the saved state, large, with only its last 20 log entries; `log_entries` counts them all), `get_unit`, `propose_move`, `propose_location`, `propose_deployment`, `withdraw_proposal`, `create_game`,
 `list_maps`, `get_map`, `get_mission_reference`, `get_mission_matchup`, `get_mission_rules`, `list_secondary_missions`, `search_datasheets`, `check_coherency`.
 
 ## Model footprints
@@ -286,7 +286,8 @@ holds both, is compared that way; any other keyframe reports only its phase chan
 an earlier state again as a revision with action `undo`, and redo re-applies an undone one with action `redo`.
 `E.savedHistory` works out which revisions are still in effect. `get_events_since` reports undo and redo revisions
 with their action and changes like any other revision, plus a `note` saying a change was taken back or re-applied, and
-`log`: the log entries that revision added, as text.
+`log`: the log entries that revision added, as text. An undo's `log` lines start with `restored: `: they are entries the
+undo put back as they were before the change it took back, not new actions.
 
 ### Model stats
 A model's stats, keywords and weapons are looked up through its unit's datasheet and the model's kind (the "Boss"
