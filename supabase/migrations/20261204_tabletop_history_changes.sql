@@ -15,7 +15,6 @@ alter table public.tabletop_events
   add column if not exists log_seq bigint,
   add column if not exists setup jsonb;
 alter table public.tabletop_events alter column prior_state drop not null, alter column next_state drop not null;
-alter table public.tabletop_events drop constraint if exists tabletop_events_state_or_change;
 -- Checked for new rows only: rows saved before this are left as they are.
 alter table public.tabletop_events add constraint tabletop_events_state_or_change
   check (keyframe = (next_state is not null) and (keyframe or change is not null)) not valid;
