@@ -19,7 +19,7 @@ for them; and every model should be nameable unambiguously in conversation (with
 4. **Unit IDs layer** (manual, off by default, like Terrain IDs): every model labelled `<unit id>#<model number>`
    (`36#1`), the same numbers the AI's tools use (`get_unit` lists models as `#n`, `remove_models` takes them). Model
    numbers stay with a model after casualties.
-5. Warnings name models by those same numbers ("Mek Gunz 2 model #1"), not by position in the list.
+5. Warnings name models by those same numbers ("Crew 2 model #1"), not by position in the list.
 
 ## Non-goals
 

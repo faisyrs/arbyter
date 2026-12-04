@@ -1970,317 +1970,6 @@ function ignoreWoundsOn(sheet, unit) {
   return best;
 }
 
-// js/engine/firing.js
-function unitVisibility(ctx, attacker, target, opts = {}) {
-  const pa = modelPolygons(attacker), pt2 = modelPolygons(target);
-  const eligible = (j2) => {
-    const k = modelView(target, target.models[j2] || {}).keywords;
-    return k.length ? k.includes("INFANTRY") || k.includes("SWARM") : !target.vehicle;
-  };
-  const tCover = pt2.map((q, j2) => eligible(j2) && modelInCover(ctx, q));
-  const seenBy = pt2.map(() => 0);
-  const models = pa.map((poly, i) => {
-    const sees = [], lines = [];
-    let near2 = Infinity;
-    pt2.forEach((q, j2) => {
-      near2 = Math.min(near2, polyDistance(poly, q));
-      const s = modelSight(ctx, poly, q);
-      if (s.visible) {
-        sees.push(j2);
-        lines.push(s.line);
-        seenBy[j2]++;
-      }
-    });
-    const clearShot = sees.some((j2) => !tCover[j2] && !modelObscured(ctx, poly, pt2[j2]));
-    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near2), cover: sees.length > 0 && !clearShot };
-  });
-  const seeing = models.filter((m) => m.sees > 0);
-  const range = opts.range;
-  const carry = (i, w) => {
-    const m = attacker.models[i];
-    return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1;
-  };
-  const weapons = (opts.weapons || []).map((w) => {
-    const able = seeing.filter((m) => m.distance <= w.range + EPS && carry(m.model, w) > 0);
-    const half = able.filter((m) => m.distance <= w.range / 2 + EPS);
-    return {
-      name: w.name,
-      range: w.range,
-      models: able.length,
-      shots: able.reduce((n, m) => n + carry(m.model, w), 0),
-      halfShots: half.reduce((n, m) => n + carry(m.model, w), 0),
-      coverShots: able.filter((m) => m.cover).reduce((n, m) => n + carry(m.model, w), 0)
-    };
-  });
-  const canFire = opts.weapons?.length ? seeing.filter((m) => opts.weapons.some((w) => m.distance <= w.range + EPS && carry(m.model, w) > 0)) : null;
-  return {
-    attacker: attacker.name,
-    target: target.name,
-    range: range ?? null,
-    distance: round2(unitDistance(attacker, target)),
-    visible: seeing.length > 0,
-    attackersEligible: canFire ? canFire.length : range == null ? seeing.length : seeing.filter((m) => m.distance <= range + EPS).length,
-    attackersTotal: pa.length,
-    attackersWithCover: seeing.filter((m) => m.cover).length,
-    targetModelsVisible: seenBy.filter((n) => n > 0).length,
-    targetModelsTotal: pt2.length,
-    targetInCover: seeing.length > 0 && seeing.every((m) => m.cover),
-    targetObscuredByDense: pt2.length > 0 && pt2.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
-    weapons,
-    models,
-    note: "2D: sight runs base-to-base; terrain areas block lines passing through them and dense pieces' walls block lines crossing them (floors and low sections don't). Cover is per firing model (all models it sees are in cover): a target model is in cover if it touches a terrain area (INFANTRY/SWARM) or is obscured (no point on the firing model sees all of it past every terrain piece)."
-  };
-}
-
-// js/engine/board.js
-function objectivesFromFeatures(features = []) {
-  const all = features.filter((f) => f.feature_type === "terrain_area");
-  const logical = all.filter((f) => !f.geometry?.physical_component);
-  const areas = (logical.length ? logical : all).map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
-  return features.filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point").map((f, i) => {
-    const p = f.geometry.coordinates;
-    let area = areas.find((a) => a.rings.some((r) => insidePoly(p, r)));
-    if (!area) {
-      let best = null, bd = 1;
-      for (const a of areas) for (const r of a.rings) {
-        const d = pointPoly(p, r);
-        if (d < bd) {
-          bd = d;
-          best = a;
-        }
-      }
-      area = best;
-    }
-    return { id: f.feature_id || f.feature_type + "-" + i, kind: f.feature_type.replace("_objective", ""), side: f.geometry.side || null, x: p[0], y: p[1], area: area?.id || null, rings: area?.rings || null };
-  });
-}
-var overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
-function unitOC(u, opts = {}) {
-  if (hasEffect(u, "shaken")) return 0;
-  const mod = (u.effects || []).find((e) => e.mods && e.mods.oc != null);
-  if (mod) return Number(mod.mods.oc);
-  if (u.oc != null) return Number(u.oc);
-  if (opts.datasheetOC != null) return Number(opts.datasheetOC);
-  return u.vehicle ? 2 : 1;
-}
-function objectiveControl(state2, objectives, opts = {}) {
-  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
-  const prev = state2.objectiveHolds || {};
-  const result = objectives.map((o) => {
-    const oc = { p1: 0, p2: 0 }, contributors = [];
-    for (const u of state2.units) {
-      if (!isOnTable(u)) continue;
-      const per = unitOC(u, opts);
-      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
-      if (n) {
-        oc[u.side] += n * per;
-        contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per });
-      }
-    }
-    let controller = oc.p1 > oc.p2 ? "p1" : oc.p2 > oc.p1 ? "p2" : null;
-    if (!controller && prev[o.id]?.sticky && oc.p1 === 0 && oc.p2 === 0) controller = prev[o.id].side;
-    return { id: o.id, kind: o.kind, x: round2(o.x), y: round2(o.y), area: o.area ?? null, method: o.rings ? "terrain area" : "3in radius (no area found)", oc, controller, contributors };
-  });
-  return { objectives: result, held: { p1: result.filter((r) => r.controller === "p1").length, p2: result.filter((r) => r.controller === "p2").length } };
-}
-function deploymentZone(features, role) {
-  const f = features.find((x) => x.feature_type === role + "_deployment");
-  return f ? rings(f.geometry)[0] : null;
-}
-function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
-  if (!zone) return null;
-  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
-}
-function deploymentIssues(state2, u, zone, { coherent = true } = {}) {
-  const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
-  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
-  const e = placementError(state2, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
-  if (e) out.push(e);
-  if (coherent) for (const i of coherency(state2, u).issues) out.push(i);
-  return out;
-}
-function sideRole(setup, side) {
-  return setup?.players?.[side]?.role || null;
-}
-function placementError(state2, u, p, rule) {
-  const W = Number(state2.board?.width || 44), H = Number(state2.board?.height || 60);
-  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat();
-  if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
-  const units = state2.units;
-  if (rule.action === "disembark") {
-    const carrier = units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed");
-    if (!carrier) return "Transport is not deployed.";
-    const hull = modelPolygons(carrier);
-    if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "\u2033 of transport.";
-    const er = rule.engage ?? ENGAGEMENT_RANGE;
-    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
-      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < er - EPS) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
-  } else {
-    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
-      return "Entire unit must be wholly within " + rule.edge + "\u2033 of one battlefield edge.";
-    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
-      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) <= rule.enemy + EPS) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
-  }
-  for (const v of units.filter((v2) => v2.id !== u.id && v2.locationState === "deployed"))
-    for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < EPS) return "Models overlap " + v.name + ".";
-  return null;
-}
-function coherency(state2, u) {
-  const group = attachedGroup(state2, u).filter(isOnTable);
-  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " model #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
-  const n = polys.length;
-  if (n < 2) return { ok: true, issues: [] };
-  const near2 = Array(n).fill(0), nearest = Array(n).fill(Infinity);
-  const issues = [];
-  let worst = 0;
-  for (let i = 0; i < n; i++)
-    for (let j2 = i + 1; j2 < n; j2++) {
-      const d = polyDistance(polys[i].poly, polys[j2].poly);
-      if (d <= RULESET.coherency.range + EPS) {
-        near2[i]++;
-        near2[j2]++;
-      }
-      nearest[i] = Math.min(nearest[i], d);
-      nearest[j2] = Math.min(nearest[j2], d);
-      worst = Math.max(worst, d);
-    }
-  const isolated = polys.map((p, i) => near2[i] ? null : p.label + " (nearest " + nearest[i].toFixed(2) + "\u2033)").filter(Boolean);
-  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "\u2033 from the rest of the unit: " + isolated.join(", "));
-  if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
-  return { ok: !issues.length, issues, maxSeparation: round2(worst) };
-}
-function coherencyAll(state2, side) {
-  const seen = /* @__PURE__ */ new Set(), out = [];
-  for (const u of state2.units) {
-    if (!isOnTable(u) || side && u.side !== side) continue;
-    const r = rootOf(state2, u);
-    if (seen.has(r)) continue;
-    seen.add(r);
-    const c = coherency(state2, u);
-    if (!c.ok) out.push({ unit: unitMembers(state2, u).map((v) => v.name).join(" + "), ...c });
-  }
-  return out;
-}
-
-// js/engine/corrections.js
-var PARTS = ["profiles", "ranged", "melee"];
-function correctSheets(sheets, fixes) {
-  const by = /* @__PURE__ */ new Map();
-  for (const f of fixes || []) {
-    if (f && PARTS.includes(f.part) && f.value != null) (by.get(f.sheet) ?? by.set(f.sheet, []).get(f.sheet)).push(f);
-  }
-  return (sheets || []).map((s) => {
-    const mine = by.get(s?.slug);
-    if (!mine) return s;
-    const out = { ...s };
-    for (const part of PARTS) {
-      const fs = mine.filter((f) => f.part === part);
-      if (!fs.length || !Array.isArray(s[part])) continue;
-      out[part] = s[part].map((row) => {
-        const rf = fs.filter((f) => f.name === row.name);
-        return rf.length ? { ...row, ...Object.fromEntries(rf.map((f) => [f.key, f.value])) } : row;
-      });
-    }
-    return out;
-  });
-}
-
-// js/engine/history.js
-var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
-var isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
-var size = (x) => JSON.stringify(x).length;
-function sameJson(a, b) {
-  if (a === b) return true;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
-  if (!isObj(a) || !isObj(b)) return false;
-  const ka = Object.keys(a), kb = Object.keys(b);
-  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k]));
-}
-var TOP_KEYS = { units: "id", log: "seq" };
-function listKey(top, k, a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b)) return null;
-  if (top && TOP_KEYS[k]) return TOP_KEYS[k];
-  return [...a, ...b].length && [...a, ...b].every((x) => isObj(x) && x.mid != null) ? "mid" : null;
-}
-var keyed = (list, k) => list.every((x) => isObj(x) && x[k] != null) && new Set(list.map((x) => String(x[k]))).size === list.length;
-var prune = (p) => {
-  for (const [k, v] of Object.entries(p)) if (k !== "k" && (Array.isArray(v) ? !v.length : !Object.keys(v).length)) delete p[k];
-  return p;
-};
-function diffObject(a, b, top) {
-  const p = { s: {}, d: [], p: {} };
-  for (const k of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (!Object.hasOwn(b, k)) {
-      p.d.push(k);
-      continue;
-    }
-    if (!Object.hasOwn(a, k)) {
-      p.s[k] = b[k];
-      continue;
-    }
-    if (sameJson(a[k], b[k])) continue;
-    const lk = listKey(top, k, a[k], b[k]);
-    const sub = isObj(a[k]) && isObj(b[k]) ? diffObject(a[k], b[k], false) : lk ? diffList(a[k], b[k], lk) : null;
-    if (sub && (top && TOP_KEYS[k] || size(sub) < size(b[k]))) p.p[k] = sub;
-    else p.s[k] = b[k];
-  }
-  return prune(p);
-}
-function diffList(a, b, k) {
-  if (!keyed(a, k) || !keyed(b, k)) return null;
-  const was = new Map(a.map((x) => [String(x[k]), x])), now = new Set(b.map((x) => String(x[k])));
-  const p = { k, s: [], d: a.filter((x) => !now.has(String(x[k]))).map((x) => x[k]), p: {} };
-  for (const x of b) {
-    const o = was.get(String(x[k]));
-    if (!o || k === "seq") {
-      if (!sameJson(o, x)) p.s.push(x);
-      continue;
-    }
-    if (sameJson(o, x)) continue;
-    const sub = diffObject(o, x, false);
-    if (k === "id" || size(sub) < size(x)) p.p[String(x[k])] = sub;
-    else p.s.push(x);
-  }
-  prune(p);
-  return sameJson(applyList(json(a), p), b) ? p : null;
-}
-function applyObject(o, p) {
-  for (const k of p.d || []) delete o[k];
-  for (const [k, v] of Object.entries(p.s || {})) o[k] = json(v);
-  for (const [k, sub] of Object.entries(p.p || {})) {
-    if (sub.k) o[k] = applyList(Array.isArray(o[k]) ? o[k] : [], sub);
-    else {
-      if (!isObj(o[k])) o[k] = {};
-      applyObject(o[k], sub);
-    }
-  }
-  return o;
-}
-function applyList(list, p) {
-  const k = p.k, gone = new Set((p.d || []).map(String)), set = new Map((p.s || []).map((x) => [String(x[k]), x]));
-  const out = list.filter((x) => !gone.has(String(x?.[k]))).map((x) => {
-    const id = String(x[k]);
-    if (set.has(id)) {
-      const v = set.get(id);
-      set.delete(id);
-      return json(v);
-    }
-    return p.p?.[id] ? applyObject(x, p.p[id]) : x;
-  });
-  return [...out, ...[...set.values()].map(json)];
-}
-function stateChange(prior, next) {
-  const a = json(prior), b = json(next);
-  if (!isObj(a) || !isObj(b)) return null;
-  const c = diffObject(a, b, true);
-  return sameJson(applyObject(json(a), c), b) ? c : null;
-}
-function changeEntries(change, since = 0) {
-  if (change?.p?.log) return change.p.log.s || [];
-  if (Array.isArray(change?.s?.log)) return change.s.log.filter((e) => !(Number(e?.seq) <= Number(since)));
-  return [];
-}
-
 // js/engine/rules.js
 function applyWounds(state2, u, amount, opts = {}) {
   upgradeUnit(u);
@@ -3357,6 +3046,321 @@ function terrainMoveIssues(ctx, u, x, y, angle = u.angle ?? 0) {
         }
   }
   return [...new Set(issues)];
+}
+
+// js/engine/firing.js
+function unitVisibility(ctx, attacker, target, opts = {}) {
+  const pa = modelPolygons(attacker), pt2 = modelPolygons(target);
+  const eligible = (j2) => {
+    const k = modelView(target, target.models[j2] || {}).keywords;
+    return k.length ? k.includes("INFANTRY") || k.includes("SWARM") : !target.vehicle;
+  };
+  const tCover = pt2.map((q, j2) => eligible(j2) && modelInCover(ctx, q));
+  const seenBy = pt2.map(() => 0);
+  const models = pa.map((poly, i) => {
+    const sees = [], lines = [];
+    let near2 = Infinity;
+    pt2.forEach((q, j2) => {
+      near2 = Math.min(near2, polyDistance(poly, q));
+      const s = modelSight(ctx, poly, q);
+      if (s.visible) {
+        sees.push(j2);
+        lines.push(s.line);
+        seenBy[j2]++;
+      }
+    });
+    const clearShot = sees.some((j2) => !tCover[j2] && !modelObscured(ctx, poly, pt2[j2]));
+    return { model: i, sees: sees.length, line: lines[0] || null, lines, distance: round2(near2), cover: sees.length > 0 && !clearShot };
+  });
+  const seeing = models.filter((m) => m.sees > 0);
+  const range = opts.range;
+  const carry = (i, w) => {
+    const m = attacker.models[i];
+    return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1;
+  };
+  const weapons = (opts.weapons || []).map((w) => {
+    const able = seeing.filter((m) => m.distance <= w.range + EPS && carry(m.model, w) > 0);
+    const half = able.filter((m) => m.distance <= w.range / 2 + EPS);
+    return {
+      name: w.name,
+      range: w.range,
+      models: able.length,
+      shots: able.reduce((n, m) => n + carry(m.model, w), 0),
+      halfShots: half.reduce((n, m) => n + carry(m.model, w), 0),
+      coverShots: able.filter((m) => m.cover).reduce((n, m) => n + carry(m.model, w), 0)
+    };
+  });
+  const canFire = opts.weapons?.length ? seeing.filter((m) => opts.weapons.some((w) => m.distance <= w.range + EPS && carry(m.model, w) > 0)) : null;
+  return {
+    attacker: attacker.name,
+    target: target.name,
+    range: range ?? null,
+    distance: round2(unitDistance(attacker, target)),
+    visible: seeing.length > 0,
+    attackersEligible: canFire ? canFire.length : range == null ? seeing.length : seeing.filter((m) => m.distance <= range + EPS).length,
+    attackersTotal: pa.length,
+    attackersWithCover: seeing.filter((m) => m.cover).length,
+    targetModelsVisible: seenBy.filter((n) => n > 0).length,
+    targetModelsTotal: pt2.length,
+    targetInCover: seeing.length > 0 && seeing.every((m) => m.cover),
+    targetObscuredByDense: pt2.length > 0 && pt2.every((q) => ctx.dense.some((r) => polyDistance(q, r) < EPS)),
+    weapons,
+    models,
+    note: "2D: sight runs base-to-base; terrain areas block lines passing through them and dense pieces' walls block lines crossing them (floors and low sections don't). Cover is per firing model (all models it sees are in cover): a target model is in cover if it touches a terrain area (INFANTRY/SWARM) or is obscured (no point on the firing model sees all of it past every terrain piece)."
+  };
+}
+
+// js/engine/board.js
+function objectivesFromFeatures(features = []) {
+  const all = features.filter((f) => f.feature_type === "terrain_area");
+  const logical = all.filter((f) => !f.geometry?.physical_component);
+  const areas = (logical.length ? logical : all).map((f) => ({ id: f.feature_id, rings: rings(f.geometry) }));
+  return features.filter((f) => /objective$/.test(f.feature_type) && f.geometry?.type === "Point").map((f, i) => {
+    const p = f.geometry.coordinates;
+    let area = areas.find((a) => a.rings.some((r) => insidePoly(p, r)));
+    if (!area) {
+      let best = null, bd = 1;
+      for (const a of areas) for (const r of a.rings) {
+        const d = pointPoly(p, r);
+        if (d < bd) {
+          bd = d;
+          best = a;
+        }
+      }
+      area = best;
+    }
+    return { id: f.feature_id || f.feature_type + "-" + i, kind: f.feature_type.replace("_objective", ""), side: f.geometry.side || null, x: p[0], y: p[1], area: area?.id || null, rings: area?.rings || null };
+  });
+}
+var overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
+function unitOC(u, opts = {}) {
+  if (hasEffect(u, "shaken")) return 0;
+  const mod = (u.effects || []).find((e) => e.mods && e.mods.oc != null);
+  if (mod) return Number(mod.mods.oc);
+  if (u.oc != null) return Number(u.oc);
+  if (opts.datasheetOC != null) return Number(opts.datasheetOC);
+  return u.vehicle ? 2 : 1;
+}
+function objectiveControl(state2, objectives, opts = {}) {
+  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
+  const prev = state2.objectiveHolds || {};
+  const result = objectives.map((o) => {
+    const oc = { p1: 0, p2: 0 }, contributors = [];
+    for (const u of state2.units) {
+      if (!isOnTable(u)) continue;
+      const per = unitOC(u, opts);
+      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
+      if (n) {
+        oc[u.side] += n * per;
+        contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per });
+      }
+    }
+    let controller = oc.p1 > oc.p2 ? "p1" : oc.p2 > oc.p1 ? "p2" : null;
+    if (!controller && prev[o.id]?.sticky && oc.p1 === 0 && oc.p2 === 0) controller = prev[o.id].side;
+    return { id: o.id, kind: o.kind, x: round2(o.x), y: round2(o.y), area: o.area ?? null, method: o.rings ? "terrain area" : "3in radius (no area found)", oc, controller, contributors };
+  });
+  return { objectives: result, held: { p1: result.filter((r) => r.controller === "p1").length, p2: result.filter((r) => r.controller === "p2").length } };
+}
+function deploymentZone(features, role) {
+  const f = features.find((x) => x.feature_type === role + "_deployment");
+  return f ? rings(f.geometry)[0] : null;
+}
+function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
+  if (!zone) return null;
+  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
+}
+function deploymentIssues(state2, u, zone, { coherent = true } = {}) {
+  const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
+  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
+  const e = placementError(state2, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
+  if (e) out.push(e);
+  if (coherent) for (const i of coherency(state2, u).issues) out.push(i);
+  return out;
+}
+function sideRole(setup, side) {
+  return setup?.players?.[side]?.role || null;
+}
+function placementError(state2, u, p, rule) {
+  const W = Number(state2.board?.width || 44), H = Number(state2.board?.height || 60);
+  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat();
+  if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
+  const units = state2.units;
+  if (rule.action === "disembark") {
+    const carrier = units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed");
+    if (!carrier) return "Transport is not deployed.";
+    const hull = modelPolygons(carrier);
+    if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "\u2033 of transport.";
+    const er = rule.engage ?? ENGAGEMENT_RANGE;
+    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
+      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < er - EPS) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
+  } else {
+    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
+      return "Entire unit must be wholly within " + rule.edge + "\u2033 of one battlefield edge.";
+    for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
+      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) <= rule.enemy + EPS) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
+  }
+  for (const v of units.filter((v2) => v2.id !== u.id && v2.locationState === "deployed"))
+    for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < EPS) return "Models overlap " + v.name + ".";
+  return null;
+}
+function coherency(state2, u) {
+  const group = attachedGroup(state2, u).filter(isOnTable);
+  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => {
+    const m = v.models[i], mid = Number(m?.mid) > 0 ? Number(m.mid) : i + 1;
+    return { poly, unit: v.id, mid, label: v.name + " model #" + mid, slain: m?.slain };
+  }).filter((x) => !x.slain));
+  const n = polys.length;
+  if (n < 2) return { ok: true, issues: [], stray: [] };
+  const near2 = Array(n).fill(0), nearest = Array(n).fill(Infinity);
+  const issues = [];
+  let worst = 0;
+  for (let i = 0; i < n; i++)
+    for (let j2 = i + 1; j2 < n; j2++) {
+      const d = polyDistance(polys[i].poly, polys[j2].poly);
+      if (d <= RULESET.coherency.range + EPS) {
+        near2[i]++;
+        near2[j2]++;
+      }
+      nearest[i] = Math.min(nearest[i], d);
+      nearest[j2] = Math.min(nearest[j2], d);
+      worst = Math.max(worst, d);
+    }
+  const stray = polys.flatMap((p, i) => near2[i] ? [] : [{ unit: p.unit, mid: p.mid, nearest: round2(nearest[i]) }]);
+  const isolated = polys.map((p, i) => near2[i] ? null : p.label + " (nearest " + nearest[i].toFixed(2) + "\u2033)").filter(Boolean);
+  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "\u2033 from the rest of the unit: " + isolated.join(", "));
+  if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
+  return { ok: !issues.length, issues, stray, maxSeparation: round2(worst) };
+}
+function coherencyAll(state2, side) {
+  const seen = /* @__PURE__ */ new Set(), out = [];
+  for (const u of state2.units) {
+    if (!isOnTable(u) || side && u.side !== side) continue;
+    const r = rootOf(state2, u);
+    if (seen.has(r)) continue;
+    seen.add(r);
+    const c = coherency(state2, u);
+    if (!c.ok) out.push({ unit: unitMembers(state2, u).map((v) => v.name).join(" + "), ...c });
+  }
+  return out;
+}
+
+// js/engine/corrections.js
+var PARTS = ["profiles", "ranged", "melee"];
+function correctSheets(sheets, fixes) {
+  const by = /* @__PURE__ */ new Map();
+  for (const f of fixes || []) {
+    if (f && PARTS.includes(f.part) && f.value != null) (by.get(f.sheet) ?? by.set(f.sheet, []).get(f.sheet)).push(f);
+  }
+  return (sheets || []).map((s) => {
+    const mine = by.get(s?.slug);
+    if (!mine) return s;
+    const out = { ...s };
+    for (const part of PARTS) {
+      const fs = mine.filter((f) => f.part === part);
+      if (!fs.length || !Array.isArray(s[part])) continue;
+      out[part] = s[part].map((row) => {
+        const rf = fs.filter((f) => f.name === row.name);
+        return rf.length ? { ...row, ...Object.fromEntries(rf.map((f) => [f.key, f.value])) } : row;
+      });
+    }
+    return out;
+  });
+}
+
+// js/engine/history.js
+var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
+var isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+var size = (x) => JSON.stringify(x).length;
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+  if (!isObj(a) || !isObj(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k]));
+}
+var TOP_KEYS = { units: "id", log: "seq" };
+function listKey(top, k, a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return null;
+  if (top && TOP_KEYS[k]) return TOP_KEYS[k];
+  return [...a, ...b].length && [...a, ...b].every((x) => isObj(x) && x.mid != null) ? "mid" : null;
+}
+var keyed = (list, k) => list.every((x) => isObj(x) && x[k] != null) && new Set(list.map((x) => String(x[k]))).size === list.length;
+var prune = (p) => {
+  for (const [k, v] of Object.entries(p)) if (k !== "k" && (Array.isArray(v) ? !v.length : !Object.keys(v).length)) delete p[k];
+  return p;
+};
+function diffObject(a, b, top) {
+  const p = { s: {}, d: [], p: {} };
+  for (const k of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (!Object.hasOwn(b, k)) {
+      p.d.push(k);
+      continue;
+    }
+    if (!Object.hasOwn(a, k)) {
+      p.s[k] = b[k];
+      continue;
+    }
+    if (sameJson(a[k], b[k])) continue;
+    const lk = listKey(top, k, a[k], b[k]);
+    const sub = isObj(a[k]) && isObj(b[k]) ? diffObject(a[k], b[k], false) : lk ? diffList(a[k], b[k], lk) : null;
+    if (sub && (top && TOP_KEYS[k] || size(sub) < size(b[k]))) p.p[k] = sub;
+    else p.s[k] = b[k];
+  }
+  return prune(p);
+}
+function diffList(a, b, k) {
+  if (!keyed(a, k) || !keyed(b, k)) return null;
+  const was = new Map(a.map((x) => [String(x[k]), x])), now = new Set(b.map((x) => String(x[k])));
+  const p = { k, s: [], d: a.filter((x) => !now.has(String(x[k]))).map((x) => x[k]), p: {} };
+  for (const x of b) {
+    const o = was.get(String(x[k]));
+    if (!o || k === "seq") {
+      if (!sameJson(o, x)) p.s.push(x);
+      continue;
+    }
+    if (sameJson(o, x)) continue;
+    const sub = diffObject(o, x, false);
+    if (k === "id" || size(sub) < size(x)) p.p[String(x[k])] = sub;
+    else p.s.push(x);
+  }
+  prune(p);
+  return sameJson(applyList(json(a), p), b) ? p : null;
+}
+function applyObject(o, p) {
+  for (const k of p.d || []) delete o[k];
+  for (const [k, v] of Object.entries(p.s || {})) o[k] = json(v);
+  for (const [k, sub] of Object.entries(p.p || {})) {
+    if (sub.k) o[k] = applyList(Array.isArray(o[k]) ? o[k] : [], sub);
+    else {
+      if (!isObj(o[k])) o[k] = {};
+      applyObject(o[k], sub);
+    }
+  }
+  return o;
+}
+function applyList(list, p) {
+  const k = p.k, gone = new Set((p.d || []).map(String)), set = new Map((p.s || []).map((x) => [String(x[k]), x]));
+  const out = list.filter((x) => !gone.has(String(x?.[k]))).map((x) => {
+    const id = String(x[k]);
+    if (set.has(id)) {
+      const v = set.get(id);
+      set.delete(id);
+      return json(v);
+    }
+    return p.p?.[id] ? applyObject(x, p.p[id]) : x;
+  });
+  return [...out, ...[...set.values()].map(json)];
+}
+function stateChange(prior, next) {
+  const a = json(prior), b = json(next);
+  if (!isObj(a) || !isObj(b)) return null;
+  const c = diffObject(a, b, true);
+  return sameJson(applyObject(json(a), c), b) ? c : null;
+}
+function changeEntries(change, since = 0) {
+  if (change?.p?.log) return change.p.log.s || [];
+  if (Array.isArray(change?.s?.log)) return change.s.log.filter((e) => !(Number(e?.seq) <= Number(since)));
+  return [];
 }
 
 // js/engine/scoring.js

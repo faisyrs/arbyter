@@ -32,7 +32,7 @@
 
 **Interfaces — produces:**
 - `coherency(state, u)` additionally returns `stray: [{ unit, mid, nearest }]` (unit id, model `mid`, inches to its nearest fellow model), and its text names models `"<unit name> model #<mid>"`.
-- `unitWarnings(state, { ctx, rulesOf, zoneOf }) -> [{ unit, units, side, mids: {<unitId>: [mid,…]}, kind: "coherency"|"move"|"deployment", severity: "problem"|"caution", text }]`, one row per attached unit and kind, `units` = the attached unit's member ids (bodyguard first), `unit` = its display name (`"Mek Gunz 2 + Big Mek in Mega Armour 2"`). Sources:
+- `unitWarnings(state, { ctx, rulesOf, zoneOf }) -> [{ unit, units, side, mids: {<unitId>: [mid,…]}, kind: "coherency"|"move"|"deployment", severity: "problem"|"caution", text }]`, one row per attached unit and kind, `units` = the attached unit's member ids (bodyguard first), `unit` = its display name (`"Crew 2 + Boss 2"`). Sources:
   - coherency: `coherencyAll(state)` for both sides → severity "problem", mids from `stray`;
   - move: for each unit on the table with a move this phase (its `routes`/`moveCost` set this phase — read `moveCheck` and the route fields in `js/engine/routes.js`), `moveCheck(state, u, ctx, { rules: rulesOf(u) })` issues → severity "problem" for blocking-type checks (terrain crossing, walls, enemy in the way, off_board, allowance, end_engaged), the model from the issue's `model` index mapped to that model's `mid`; skip when `ctx` is absent;
   - deployment: while `deploymentStatus(state).active`, `deploymentIssues(state, u, zoneOf(u), { coherent: false })` for placed units, plus `deploymentStatus(state).emptyTransports` (severity "caution").

@@ -174,6 +174,17 @@ const lengthOf = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - r[i - 1
 /** The heading the unit's move began with: the origin's. */
 export const originAngle = (u) => u.origin?.angle ?? 0;
 
+/** Has the unit (or model `mi`) moved or turned away from where its move began this phase? */
+export function awayFromStart(u, mi = -1) {
+  const o = u?.origin;
+  if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
+  const wrap = (d) => Math.abs((((d % 360) + 540) % 360) - 180);
+  // Headings are compared in the world: a model's angle is local to its unit's.
+  const far = (m, i) => { const c = modelCenter(u, m), w = o.models[i]; return Math.hypot(c.x - w.x, c.y - w.y) > 0.05 || (w.angle != null && wrap((m.angle ?? 0) + (u.angle ?? 0) - w.angle - (o.angle ?? 0)) > 0.5); };
+  if (mi >= 0) return !!u.models[mi] && far(u.models[mi], mi);
+  return wrap((u.angle ?? 0) - (o.angle ?? 0)) > 0.5 || u.models.some(far);
+}
+
 /** One polyline of [x, y, angle] per model: u.routes when it fits the unit's models, else straight from the origin to now. */
 export function routesOf(u) {
   const n = (u.models || []).length;

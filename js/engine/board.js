@@ -2,7 +2,8 @@
 import { RULESET } from "../ruleset.js";
 import { EPS, insidePoly, modelPolygons, pointPoly, polyDistance, rings, round2 } from "./geometry.js";
 import { attachedGroup, rootOf, unitMembers } from "./datasheets.js";
-import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, hasEffect, isOnTable } from "./state.js";
+import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, deploymentStatus, hasEffect, isOnTable } from "./state.js";
+import { awayFromStart, moveCheck } from "./routes.js";
 import { meleeReach } from "./firing.js";
 
 /* ---------- objectives ---------- */
@@ -141,9 +142,13 @@ export function engagedUnits(state, unit) {
 
 export function coherency(state, u) {
   const group = attachedGroup(state, u).filter(isOnTable);
-  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " model #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
+  // Models by their own number (mid), which stays with a model after casualties.
+  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => {
+    const m = v.models[i], mid = Number(m?.mid) > 0 ? Number(m.mid) : i + 1;
+    return { poly, unit: v.id, mid, label: v.name + " model #" + mid, slain: m?.slain };
+  }).filter((x) => !x.slain));
   const n = polys.length;
-  if (n < 2) return { ok: true, issues: [] };
+  if (n < 2) return { ok: true, issues: [], stray: [] };
   const near = Array(n).fill(0), nearest = Array(n).fill(Infinity);
   const issues = [];
   let worst = 0;
@@ -155,10 +160,11 @@ export function coherency(state, u) {
       worst = Math.max(worst, d);
     }
   // Each stray model by its own unit's name and number, with how far its nearest fellow model is.
+  const stray = polys.flatMap((p, i) => (near[i] ? [] : [{ unit: p.unit, mid: p.mid, nearest: round2(nearest[i]) }]));
   const isolated = polys.map((p, i) => (near[i] ? null : p.label + " (nearest " + nearest[i].toFixed(2) + "″)")).filter(Boolean);
   if (isolated.length) issues.push("More than " + RULESET.coherency.range + "″ from the rest of the unit: " + isolated.join(", "));
   if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "″ apart (max " + worst.toFixed(2) + "″)");
-  return { ok: !issues.length, issues, maxSeparation: round2(worst) };
+  return { ok: !issues.length, issues, stray, maxSeparation: round2(worst) };
 }
 
 export function coherencyAll(state, side) {
@@ -172,4 +178,86 @@ export function coherencyAll(state, side) {
     if (!c.ok) out.push({ unit: unitMembers(state, u).map((v) => v.name).join(" + "), ...c }); // the attached unit as a whole, bodyguard first
   }
   return out;
+}
+
+/* ---------- the table's warnings ---------- */
+
+// Move checks that mean the move as drawn breaks a rule; the rest (ending on terrain) are cautions.
+const BLOCKING_MOVE_CHECKS = new Set(["pass_models", "cross_dense", "cross_solid", "off_board", "allowance", "end_engaged"]);
+const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1);
+
+/**
+ * Every warning the table has now, by attached unit and kind: coherency for every unit on the table of both armies; the
+ * move problems of each unit that has moved this phase (when the terrain context `ctx` is given; `rulesOf(u)` gives
+ * the rules that can lift a check); while deploying, each placed unit's deployment problems (`zoneOf(u)` gives its
+ * deployment zone, or null) and the dedicated transports on the table with no unit embarked.
+ * One row per attached unit and kind: { unit (the attached unit's name, bodyguard first), units (its member ids), side,
+ * mids ({ member id: [model numbers the warning names] }; an empty list is a warning about the unit as a whole), kind
+ * ("coherency" | "move" | "deployment"), severity ("problem" | "caution"), lines (one per problem), text (the lines
+ * joined) }. Rows follow the units' order in the state.
+ */
+export function unitWarnings(state, { ctx = null, rulesOf = () => [], zoneOf = () => null } = {}) {
+  const rows = new Map();
+  const row = (u, kind) => {
+    const members = unitMembers(state, u), key = String(members[0]?.id ?? u.id) + "|" + kind;
+    if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [] });
+    return rows.get(key);
+  };
+  const add = (r, member, mids, line, severity) => {
+    const list = (r.mids[member.id] ??= []);
+    for (const mid of mids) if (!list.includes(mid)) list.push(mid);
+    list.sort((a, b) => a - b);
+    if (!r.lines.includes(line)) r.lines.push(line);
+    if (severity === "problem") r.severity = "problem";
+  };
+  const units = (state.units || []).filter(isOnTable);
+  const byId = (id) => units.find((v) => String(v.id) === String(id));
+  const dep = deploymentStatus(state);
+  // Coherency, both armies, each attached unit once.
+  const seen = new Set();
+  for (const u of units) {
+    const root = rootOf(state, u);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const c = coherency(state, u);
+    if (c.ok) continue;
+    const r = row(u, "coherency");
+    for (const line of c.issues) add(r, u, [], line, "problem");
+    for (const s of c.stray) { const v = byId(s.unit); if (v) add(r, v, [s.mid], r.lines[0], "problem"); }
+  }
+  // This phase's moves.
+  if (ctx && !dep.active)
+    for (const u of units) {
+      if (!awayFromStart(u)) continue;
+      const chk = moveCheck(state, u, ctx, { rules: rulesOf(u) || [] });
+      if (!chk.issues.length) continue;
+      const r = row(u, "move");
+      // The same problem on several models (or legs) is one line naming the models by number.
+      const groups = new Map();
+      for (const is of chk.issues) {
+        const text = is.text.replace(/ \(model \d+(, leg \d+)?\)$/, ""), key = is.check + "|" + text;
+        if (!groups.has(key)) groups.set(key, { check: is.check, text, mids: [] });
+        const g = groups.get(key);
+        if (is.model != null) { const mid = midOf(u, is.model); if (!g.mids.includes(mid)) g.mids.push(mid); }
+      }
+      for (const g of groups.values()) {
+        g.mids.sort((a, b) => a - b);
+        const who = g.mids.length ? u.name + " model " + g.mids.map((m) => "#" + m).join(", ") : u.name;
+        add(r, u, g.mids, who + ": " + g.text, BLOCKING_MOVE_CHECKS.has(g.check) ? "problem" : "caution");
+      }
+    }
+  // Deployment.
+  if (dep.active) {
+    for (const u of units) {
+      const zone = zoneOf(u) || null, issues = deploymentIssues(state, u, zone, { coherent: false });
+      if (!issues.length) continue;
+      const r = row(u, "deployment");
+      const outside = zone && whollyWithin(u, zone) === false
+        ? modelPolygons(u).flatMap((poly, i) => (poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02) ? [] : [midOf(u, i)])) : [];
+      for (const text of issues) add(r, u, /deployment zone/.test(text) ? outside : [], u.name + ": " + text, "problem");
+    }
+    const empty = new Set(Object.values(dep.emptyTransports || {}).flat().map(String));
+    for (const u of units) if (empty.has(String(u.id))) add(row(u, "deployment"), u, [], u.name + ": a dedicated transport with no unit embarked", "caution");
+  }
+  return [...rows.values()].map(({ lines, ...r }) => ({ ...r, lines, text: lines.join("; ") }));
 }
