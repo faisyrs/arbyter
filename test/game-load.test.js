@@ -155,3 +155,53 @@ test("a save says whether it saved, and Save now reports a refused save as not s
   assert.match(now, /const saved = await commit\("save", "Saved"\)/);
   assert.match(now, /saved \? "Saved \(revision " \+ cloudRevision \+ "\)\." : /, "the revision is reported only after a save");
 });
+
+/** index.html's pollProposals with the game at `head` on the server and the table at revision 5. */
+async function poll(head, { edited = false } = {}) {
+  const paths = [], loaded = [];
+  const saved = tableOf("A", 5), table = structuredClone(saved);
+  if (edited) table.units[0].x = 6;
+  const stubs = {
+    window: { replayActive: () => false, editingProposal: () => false, noteSaved() {} },
+    cloudSession: {}, cloudGameId: "A", cloudRevision: 5, pendingPreviews: [], proposalGame: "A", proposalBaseline: JSON.stringify(saved),
+    proposalBusy: false, drag: null, placement: null, proposalUI() {}, render() {}, $: () => ({}),
+    cloudState: () => table,
+    cloudLoadState: async (s) => { loaded.push(s); },
+    cloudRequest: async (path) => {
+      paths.push(path);
+      if (path.startsWith("/rest/v1/tabletop_games")) return [{ revision: head, ...(/select=revision,state/.test(path) ? { state: tableOf("A", 8) } : {}) }];
+      return [];
+    },
+  };
+  const f = new Function(...Object.keys(stubs), sourceOf(page, "async function pollProposals(") + ";\nreturn [pollProposals, () => cloudRevision];")(...Object.values(stubs));
+  await f[0]();
+  return { games: paths.filter((p) => p.startsWith("/rest/v1/tabletop_games")), loaded, revision: f[1]() };
+}
+
+test("polling for the AI's proposals reads the game's state only when its revision changed", async () => {
+  const same = await poll(5);
+  assert.equal(same.games.length, 1);
+  assert.match(same.games[0], /select=revision$/, "an unchanged game: only its revision is read");
+  const moved = await poll(6);
+  assert.deepEqual(moved.games.map((p) => p.replace(/.*select=/, "")), ["revision", "revision,state"], "a newer revision: its state is read");
+  assert.equal(moved.loaded.length, 1); assert.equal(moved.revision, 6);
+  const edited = await poll(6, { edited: true });
+  assert.deepEqual(edited.games.map((p) => p.replace(/.*select=/, "")), ["revision"], "unsaved edits on the table: the newer state isn't read (or loaded)");
+  assert.equal(edited.loaded.length, 0);
+});
+
+test("local undo snapshots are capped by their total size, keeping the newest", () => {
+  const run = (sizes) => {
+    const history = [];
+    let k = 0;
+    const scope = { window: { replayActive: () => false }, history, stateNow: () => String(k++ % 10).repeat(sizes.shift()) };
+    const f = new Function(...Object.keys(scope), page.match(/const SNAP_CHARS=[^;]+;/)?.[0] + "\nlet future=[];\n" + sourceOf(page, "function snap(") + ";\nreturn snap;")(...Object.values(scope));
+    while (sizes.length) f();
+    return history;
+  };
+  const many = run(Array(40).fill(1e6));
+  assert.ok(many.reduce((n, s) => n + s.length, 0) <= Number(page.match(/const SNAP_CHARS=([^;]+);/)[1]), "within the cap");
+  assert.ok(many.length >= 2 && many.at(-1)[0] === "9", "the newest are kept");
+  assert.equal(run([3e7]).length, 1, "one snapshot larger than the cap is still kept, so the last change can be undone");
+  assert.equal(run(Array(130).fill(10)).length, 120, "small snapshots: at most 120");
+});
