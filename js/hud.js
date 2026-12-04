@@ -3338,7 +3338,7 @@ function openGames() {
           const picked = empty.checked ? armyPicks.filter((s) => s.value) : [];
           if (picked.length) {
             const done = [];
-            for (const s of picked) { const r = await importSavedArmy(s.dataset.side, s.value); done.push(SIDE_NAME[s.dataset.side] + ": “" + r.name + "”, " + r.created.length + " units"); }
+            for (const s of picked) { const r = await importSavedArmy(s.dataset.side, s.value); done.push((s.dataset.side === "p1" ? "Player 1" : "Player 2") + ": “" + r.name + "”, " + r.created.length + " units"); }
             await commit("save", "Armies: " + done.join("; "));
             render(); return "Created “" + nmv + "” with " + done.join(" and ") + " (deploy them from Deploy).";
           }
