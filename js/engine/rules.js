@@ -531,13 +531,22 @@ export function cpRule(rule) {
   const m = text.match(CP_GAIN);
   if (!m) return null;
   const cp = Number(m[1]) || CP_NUM[m[1].toLowerCase()] || 1;
-  const when = /\bstart of (?:each|the|every) battle round\b/i.test(text) ? "round_start"
-    : /\b(?:your|each of your) command phases?\b/i.test(text) ? "your_command" : "other";
-  // The condition is read from the gain's own sentence, before the gain.
-  const before = text.slice(0, m.index), lead = before.slice(Math.max(before.lastIndexOf(". "), before.lastIndexOf("; ")) + 1);
+  // Timing and condition are read from the gain's own sentence; "until your next Command phase" is how long something
+  // lasts, not when the gain happens.
+  const dot = text.lastIndexOf(". ", m.index), from = dot < 0 ? 0 : dot + 2, stop = text.indexOf(". ", m.index);
+  const sentence = text.slice(from, stop < 0 ? text.length : stop + 1), at = m.index - from;
+  const timing = sentence.replace(/\buntil (?:the )?(?:end of )?(?:your |the |their )?(?:next |following )?[^.,;]*/gi, "");
+  const when = /\bstart of (?:each|the|every) battle round\b/i.test(timing) ? "round_start"
+    : /\b(?:your|each of your) command phases?\b/i.test(timing) ? "your_command" : "other";
+  const before = sentence.slice(0, at), lead = before.slice(before.lastIndexOf("; ") + 1), after = sentence.slice(at + m[0].length);
   let condition = null;
   if (/\bif (?:your warlord has this ability|(?:a|the) model with this ability is your warlord|this model is your warlord)\b/i.test(lead)) condition = "warlord_has";
-  else { const c = lead.match(/\b(?:if|while|when(?:ever)?|each time|provided)\b[^,;]*/i); if (c) condition = c[0].trim().replace(/^./, (x) => x.toUpperCase()); }
+  else {
+    const c = lead.match(/\b(?:if|while|when(?:ever)?|each time|provided)\b[^,;]*/i);
+    if (c) condition = c[0].trim().replace(/^./, (x) => x.toUpperCase());
+    // A roll, a choice ("can", "may") or a clause after the gain ("if ...", "for each ...") is the player's to judge.
+    else if (/\bD\d\b|\broll\b|\bon an? \d\+|\b(?:can|may)\b/i.test(sentence) || /\b(?:if|while|when(?:ever)?|for each|each time|provided|unless)\b/i.test(after)) condition = sentence;
+  }
   // A once-per-battle gain is not due every round: it is a condition the player keeps track of.
   if (!condition && /\bonce per (?:battle|game)\b/i.test(text)) condition = "Once per battle";
   return { cp, when, condition, text };

@@ -58,7 +58,8 @@ export function advancePhase(state, opts = {}) {
     the occasion (round/active/rule); an offer whose key the side has applied (score.cpRulesApplied) is left out. */
 export function commandCpOffers(state, side, lib, sheetsOf) {
   const t = state?.turn;
-  if (!t?.started || t.phase !== "command" || t.visit || t.over) return [];
+  // Round 1's first command phase is played straight after deployment, before the turn marker has started.
+  if (!(t?.started || state.setup?.deployed) || t.phase !== "command" || t.visit || t.over) return [];
   const done = new Set(state.score?.[side]?.cpRulesApplied || []), out = [];
   for (const r of sideCpRules(state, side, lib, sheetsOf)) {
     const c = cpRule(r);

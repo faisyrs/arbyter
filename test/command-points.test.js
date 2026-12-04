@@ -227,3 +227,22 @@ test("the cp action without a key is a plain change", () => {
   assert.equal(state.score.p2.cpLog.at(-1).source, "manual");
   assert.throws(() => E.apply(cpGame(), { type: "cp", side: "p9", delta: 1 }), /side/i);
 });
+
+test("round 1's first command phase, straight after deployment, has its round-start offers", () => {
+  const s = cpGame(); s.turn = E.defaultTurn(s.setup); // not started yet
+  E.finishDeployment(s, { firstSide: "p1" });
+  assert.equal(s.turn.started, false);
+  assert.ok(E.commandCpOffers(s, "p1", cpLib(), sheetsOf).some((o) => o.rule.name === "Loud Drums" && o.auto));
+  const fresh = game(); // before deployment there are none
+  assert.deepEqual(E.commandCpOffers(fresh, "p1", cpLib(), sheetsOf), []);
+});
+
+test("a gain that needs a roll, a choice or a trailing condition is not automatic, and timing comes from the gain's sentence", () => {
+  const roll = E.cpRule({ name: "a", summary: "At the start of your Command phase, roll one D6: on a 4+, you gain 1CP." });
+  assert.equal(roll.when, "your_command"); assert.ok(roll.condition, "a roll is a condition");
+  assert.ok(E.cpRule({ name: "b", summary: "Gain 1CP in your Command phase if this unit is on an objective." }).condition);
+  assert.ok(E.cpRule({ name: "c", summary: "At the start of the battle round, you can gain 1CP for each unit within range." }).condition);
+  const t = E.cpRule({ name: "d", summary: "Pick a unit; it is roused until your next Command phase. Gain 1CP." });
+  assert.equal(t.when, "other");
+  assert.equal(E.cpRule({ name: "e", summary: "Gain 1CP at the start of each battle round." }).condition, null);
+});
