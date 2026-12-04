@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** CP that are easy to change per army, tracked against the 3-per-round gain cap, with extra-CP rules found and applied at the command phase, CP for discarded secondaries, and reminders for CP cost changes.
+**Goal:** An End of turn phase where end-of-turn objectives are scored and the turn is passed on, and CP that are easy to change per army, tracked against the 3-per-round gain cap, with extra-CP rules found and applied at the command phase, CP for discarded secondaries, and reminders for CP cost changes.
 
 **Architecture:** The engine keeps a CP ledger per side (each change with its round, amount, reason, source and whether it is a gain), so the cap is a sum over this round's gains. A rules reader finds CP rules in an army's rules and turns them into offers for the current command phase; the app applies certain offers itself and shows the rest. The AI server reports the same.
 
@@ -25,8 +25,25 @@
 - The first command phase of round 1 for the second player is not "the start of the battle round". *Pinned in Task 2.*
 - A rule whose condition can't be checked is never applied automatically. *Pinned in Task 2.*
 - Discarding past the cap discards the card but gains nothing, and says so. *Pinned in Task 1.*
+- An effect that lasts "until the end of the turn" is still on during End of turn and gone in the next player's command phase; one that ends with the Fight phase is gone in End of turn. *Pinned in Task 0.*
+- The battle ends after round 5's second End of turn, not after its Fight phase. *Pinned in Task 0.*
 
 ---
+
+### Task 0: Engine and app — the End of turn phase
+
+**Files:** `js/ruleset.js` (phases), `js/engine/turns.js` (`advancePhase`), `js/engine/state.js` (`PHASE_LABEL`, `phasePrompts`), `js/engine/agent.js` (`PHASE_GUIDE`), `js/hud.js` (phase bar, the objectives prompt now at `endTurn`), `supabase/functions/battlefield-mcp/server.ts` (phase names in tool schemas, if listed), `MCP.md`. Test: `test/actions.test.js` or a new `test/end-of-turn.test.js`.
+
+**Interfaces — produces:**
+- `RULESET.phases` = `["command", "movement", "shooting", "charge", "fight", "end"]`; `PHASE_LABEL.end = "End of turn"`.
+- `advancePhase`: fight → end in the same turn (the Fight phase's end-of-phase effects expire; the turn does not end). end → the next player's command phase, as fight → command does today (turn-end and round-end effects expire there; round and game end as now). Game over happens when leaving the last end phase, and leaves `turn.phase = "end"` with `over: true`.
+- `phasePrompts` in `end`: "Score end-of-turn objectives (and, at the end of the battle round, end-of-round ones)." and "You may discard secondary missions: 1 CP each, within the 3-per-round cap." and "Then pass the turn to <other side>."
+- App: entering End of turn opens Objectives for the active side with the end-of-turn prompt (instead of on leaving Fight). The phase bar's advance button in End of turn reads "Pass the turn to <name> ▸" (and "End the battle ▸" on the last one).
+- AI: `PHASE_GUIDE.end` tells it to score its end-of-turn objectives with `score`/`secondary`, discard for CP if it wants, then propose `{op:"phase", to:"next"}`.
+
+- [ ] Step 1: failing tests: fight → end keeps the turn and active side; end → command switches the side; "until end of turn" effects survive into End of turn and expire leaving it; end-of-Fight-phase effects expire entering it; round 5's second End of turn ends the game with phase "end"; `phasePrompts` in end names the next player.
+- [ ] Step 2–4: run (FAIL), implement, `npm test` (PASS; adjust tests that assumed fight → command, keeping what they test).
+- [ ] Step 5: commit "Each turn ends with an End of turn phase: score end-of-turn objectives, discard secondaries for CP, then pass the turn to the other player".
 
 ### Task 1: Engine — CP ledger, the cap, discards
 
@@ -68,7 +85,7 @@
 
 - [ ] Step 1: Tapping the score chip opens "Command points": per side the CP with −/+ (`cp` action, source manual; − reason "spent"), "Gained this round g/3" (red with "over the 3-per-round cap (only if a rule allows it)" when over), and this round's ledger rows ("+1 command phase", "+1 Big Shout", "−2 Command Re-roll", "+1 discard: Card"). Keep "Victory points" reachable from the panel (a button to the current Objectives view).
 - [ ] Step 2: When the table enters a command phase (after `advancePhase`, and when a game loads in one), for each side apply its `auto` offers with the `cp` action (with `key`) and toast "+1 CP: <rule>"; show non-auto offers in the panel and as a phase-bar chip "CP rules (n)" opening the panel, each with "+N CP" (and its reason).
-- [ ] Step 3: The end-of-turn objectives prompt adds: "You may discard secondaries for 1 CP each (3 per round)." Discard shows "+1 CP" or "no CP: the round's cap is reached".
+- [ ] Step 3: In the End of turn phase (Task 0) the objectives view shows: "You may discard secondaries for 1 CP each (3 per round)." Discard shows "+1 CP" or "no CP: the round's cap is reached".
 - [ ] Step 4: The stratagem list shows the side's `cpCostRule` rules (and the opponent's) as reminder lines at the top.
 - [ ] Step 5: `npm test`; push to main; browser check on main-- (CP panel −/+, cap warning, auto rule toast in a round-start command phase with a Warlord that has the rule, discard CP). Commit "A tap on the score opens each army's command points: add or spend CP, see what was gained this round against the cap of 3, and take the CP your rules grant at the command phase".
 

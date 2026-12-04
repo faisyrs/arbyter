@@ -17,6 +17,10 @@ without enforcing what it can't read reliably.
 
 ## Decided
 
+0. **End of turn phase.** Each turn ends with a sixth phase, End of turn, after Fight: end-of-turn objectives are
+   scored there (and end-of-round ones on the round's second turn), secondaries may be discarded for CP, and the
+   player then formally passes the turn to the other player. The battle ends after round 5's last End of turn.
+
 1. **CP panel.** Tapping the top score chip opens a Command points panel: per army, the current CP with −/+, the CP
    gained this round out of 3, and this round's changes with their reasons (command phase, a rule's name, discard,
    spent on a stratagem, manual). + past the cap is allowed and marked "over the 3-per-round cap (only if a rule
