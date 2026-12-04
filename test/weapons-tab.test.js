@@ -457,13 +457,12 @@ test("move rules load as part of loading a game; until they are in, no move is t
   assert.match(hud, /\nensureMoveRules\(\);/, "the offline board loads them as it starts");
   const { rulesGate } = await import("../js/ui/rulesGate.js");
   const gate = rulesGate(async () => ({ rules: [], abilities: {} }));
-  // A move action is refused with the notice; anything else goes through.
+  // A move action is refused with the notice.
   const applied = [];
   const E = { apply: (st, a) => { applied.push(a.type); return { state: { units: [] } }; } };
-  const act = bind(sourceOf(hud, "function act("), "act", { E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate, MOVE_ACTIONS: new Set(["move", "move_reset"]) });
+  const act = bind(sourceOf(hud, "function act("), "act", { E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate });
   assert.throws(() => act({ type: "move", unit: 1, x: 1, y: 1 }), /Loading rules…/);
-  act({ type: "dice" });
-  assert.deepEqual(applied, ["dice"]);
+  assert.deepEqual(applied, []);
   // No check while the rules load: the unit's rules are never answered without them.
   const unitRules = bind(sourceOf(hud, "function unitRules("), "unitRules", { moveRules: gate, gs: () => ({}), groupOf: () => [], sheetFor: () => null, E: {}, unitRulesCache: new Map() });
   assert.throws(() => unitRules({ id: 1 }), /not loaded/);
@@ -585,7 +584,7 @@ test("a board drag's journal entry carries each model's corners, as an AI's move
   const u = s.units[0];
   const path = (dx) => [[10, 10], [10, 6], [14, 6], [14, 10]].map(([x, y]) => [x + dx, y, 0]);
   u.x = 14; u.y = 10;
-  const finish = bind(sourceOf(hudText(), "window.finishRoute = "), "window.finishRoute", { window: {}, replay: null, E, gs: () => s, terrain: () => ctx, unitById: (id) => s.units.find((v) => v.id === id), liftsFor: () => new Set() });
+  const finish = bind(sourceOf(hudText(), "window.finishRoute = "), "window.finishRoute", { window: {}, replay: null, E, moveRules: { ready: true }, gs: () => s, terrain: () => ctx, unitById: (id) => s.units.find((v) => v.id === id), liftsFor: () => new Set() });
   const added = finish({ id: 1, raw: [{ id: 1, paths: [path(0), path(1.4)] }] });
   const corners = added.get(1);
   assert.equal(corners.length, 2);
@@ -598,4 +597,64 @@ test("a board drag's journal entry carries each model's corners, as an AI's move
   // Applied to the state before the drag, the journalled action draws the same route.
   const r = E.apply(before, a, { terrain: ctx }, { allow_overrun: true }).state.units[0];
   assert.deepEqual(r.routes.map((l) => l.map((p) => [E.round2(p[0]), E.round2(p[1])])), u.routes.map((l) => l.map((p) => [E.round2(p[0]), E.round2(p[1])])));
+});
+
+test("while the rules load or after they failed, the board takes no game action at all, and says so at most once every 2 s", async () => {
+  const hud = hudText(), html = pageText();
+  const { rulesGate } = await import("../js/ui/rulesGate.js");
+  const gate = rulesGate(async () => ({ rules: [], abilities: {} }));
+  const applied = [];
+  const E = { apply: (st, a) => { applied.push(a.type); return { state: { units: [] } }; } };
+  const act = bind(sourceOf(hud, "function act("), "act", { E, gs: () => ({}), world: () => ({}), units: [], loadedMetadata: {}, applySheets() {}, moveRules: gate });
+  for (const type of ["move", "attack", "damage", "effect", "stratagem", "phase", "dice"]) assert.throws(() => act({ type }), /Loading rules…/, type);
+  assert.deepEqual(applied, []);
+  await gate.ensure();
+  act({ type: "phase" });
+  assert.deepEqual(applied, ["phase"]);
+  // One notice per burst of refused presses.
+  let now = 0;
+  const toasts = [];
+  const refuse = bind("let lastRefusal = -Infinity;\n" + sourceOf(hud, "function refuseMove("), "refuseMove", { moveRules: { notice: () => "Loading rules…" }, toast: (t) => toasts.push(t), performance: { now: () => now } });
+  assert.equal(refuse(), true); now = 500; assert.equal(refuse(), true); now = 1900; refuse();
+  assert.equal(toasts.length, 1);
+  now = 2600; refuse();
+  assert.equal(toasts.length, 2);
+  // Saves, and the controls that change the game without an action, are refused too; viewing and Retry are not.
+  assert.match(sourceOf(hud, "async function commit("), /if \(refuseMove\(\)\) return;/);
+  const guard = (target, ready) => {
+    let stopped = false, refused = 0;
+    const e = { target: { closest: (sel) => (target.split(" ").some((t) => sel.split(",").map((s) => s.trim()).includes(t)) ? target : null) }, stopImmediatePropagation() { stopped = true; }, preventDefault() {} };
+    bind(sourceOf(hud, "function lockedGuard("), "lockedGuard", { moveRules: { ready }, LOCKED_CONTROLS: sourceOf(hud, "function lockedGuard(") && hud.match(/const LOCKED_CONTROLS = "([^"]+)"/)[1], refuseMove: () => { refused++; return true; } })(e);
+    return { stopped, refused };
+  };
+  assert.deepEqual(guard("#topSave", false), { stopped: true, refused: 1 });
+  assert.deepEqual(guard("#formation", false), { stopped: true, refused: 1 });
+  assert.deepEqual(guard("#topSave", true), { stopped: false, refused: 0 });
+  assert.deepEqual(guard("#hudLayers", false), { stopped: false, refused: 0 }, "viewing still works");
+  assert.match(hud, /for \(const ev of \["click", "change", "input"\]\) document\.addEventListener\(ev, lockedGuard, true\);/);
+  assert.match(html, /function startPlacement\(action\)\{if\(window\.refuseMove\?\.\(\)\)return;/, "no unit is set up or arrives");
+});
+
+test("a cancelled pointer of a move drag (the twist finger too) settles it; a release while the rules reload doesn't throw", async () => {
+  const html = pageText();
+  const cancel = html.slice(html.indexOf("canvas.addEventListener('pointercancel'"));
+  assert.match(cancel.slice(0, 300), /if\(drag\?\.type==='move'\)settleDrag\(\);/);
+  const E = await import("../js/engine.js");
+  const finish = bind(sourceOf(hudText(), "window.finishRoute = "), "window.finishRoute", { window: {}, replay: null, E, moveRules: { ready: false }, gs: () => ({ turn: { started: true } }), terrain: () => ({}), unitById: () => { throw Error("asked for a unit"); }, liftsFor: () => { throw Error("asked for rules"); } });
+  assert.equal(finish({ id: 1, raw: [{ id: 1, paths: [] }] }).size, 0);
+});
+
+test("the rules lock always clears its load and survives a failing change callback; a signed-in read that finds no row is loaded content", async () => {
+  const { rulesGate } = await import("../js/ui/rulesGate.js");
+  let boom = true;
+  const g = rulesGate(async () => ({ rules: [] }), () => { if (boom) throw Error("render failed"); });
+  await g.ensure();
+  assert.equal(g.ready, true, "a failing callback doesn't stop the load");
+  boom = false;
+  let n = 0;
+  const h = rulesGate(async () => { n++; return { rules: [] }; });
+  await h.ensure(); await h.ensure(true);
+  assert.equal(n, 2, "the load clears, so a fresh one runs");
+  const doc = sourceOf(hudText(), "async function contentDoc(");
+  assert.match(doc, /if \(body \|\| \(cloudSession && !contentError\.has\(key\)\)\) provisional\.delete\(key\); else provisional\.add\(key\);/);
 });

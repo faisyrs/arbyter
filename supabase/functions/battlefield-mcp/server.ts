@@ -187,12 +187,17 @@ Deno.serve(async (req) => {
   };
   let sheetRows: any[] | null = null;
   const allSheets = async () => sheetRows ??= await api("datasheets?edition=eq.11&select=faction,slug,name,base,profiles,ranged,melee,keywords,faction_keywords&limit=1000").catch(() => []);
-  // Content documents (army/detachment rules and the core glossary; unit abilities), read from the database. A missing
-  // row or a failed read gives an empty document, so tools still answer without those rules.
+  // Content documents (army/detachment rules and the core glossary; unit abilities), read from the database. A read that
+  // finds no row is an empty document (there is no such content); a read that fails is an error the tool reports, never
+  // an empty library, since a tool would then answer without rules that apply.
   const EMPTY_DOC: Record<string, any> = { rules: { factions: {}, detachments: {}, core: [] }, abilities: { units: {} } };
   const docs = new Map<string, any>();
   const contentDoc = async (key: "rules" | "abilities") => {
-    if (!docs.has(key)) docs.set(key, await api("content_documents?key=eq." + key + "&select=body&limit=1").then((r: any[]) => r?.[0]?.body).catch(() => null) || EMPTY_DOC[key]);
+    if (!docs.has(key)) {
+      let rows: any[];
+      try { rows = await api("content_documents?key=eq." + key + "&select=body&limit=1"); } catch { throw Error("Rules didn't load; try again"); }
+      docs.set(key, rows?.[0]?.body || EMPTY_DOC[key]);
+    }
     return docs.get(key);
   };
   let stratRows: any[] | null = null;

@@ -4140,7 +4140,15 @@ Deno.serve(async (req) => {
   const EMPTY_DOC = { rules: { factions: {}, detachments: {}, core: [] }, abilities: { units: {} } };
   const docs = /* @__PURE__ */ new Map();
   const contentDoc = async (key) => {
-    if (!docs.has(key)) docs.set(key, await api("content_documents?key=eq." + key + "&select=body&limit=1").then((r) => r?.[0]?.body).catch(() => null) || EMPTY_DOC[key]);
+    if (!docs.has(key)) {
+      let rows;
+      try {
+        rows = await api("content_documents?key=eq." + key + "&select=body&limit=1");
+      } catch {
+        throw Error("Rules didn't load; try again");
+      }
+      docs.set(key, rows?.[0]?.body || EMPTY_DOC[key]);
+    }
     return docs.get(key);
   };
   let stratRows = null;

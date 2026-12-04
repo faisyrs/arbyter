@@ -104,6 +104,7 @@ globalThis.fetch = async (url, init = {}) => {
     return ok(rows.map((r) => (cols.length ? Object.fromEntries(cols.map((c) => pick(r, c))) : r)));
   }
   if (p === "stratagems") return ok(STRATS);
+  if (p === "content_documents" && db.contentDown) return ok({ message: "down" }, 500);
   if (p === "content_documents") { const k = (q.get("key") || "").replace("eq.", ""); return ok(db.contentDocuments.filter((d) => d.key === k)); }
   if (p === "mission_secondary_catalog") return ok([{ mission_name: "Overwhelming Force", fixed_available: false }, { mission_name: "Centre Ground", fixed_available: true }]);
   if (p === "tabletop_agent_notes") {
@@ -797,4 +798,20 @@ test("a change row with no events, or malformed ones, reports only its phase cha
     assert.deepEqual(e.events.map((x) => x.changes.map((c) => c.type)), [[], ["phase"], []]);
     assert.match(e.events[1].changes[0].text, /Shooting/);
   } finally { db.game = saved; db.events = events; }
+});
+
+test("a failed read of the rules is an error the tool reports, never an empty library; no row is no content", async () => {
+  const docs = db.contentDocuments;
+  try {
+    db.contentDown = true;
+    const r = await call("search_rules", { game_id: "g1", unit: "U1" });
+    assert.equal(r.error, "Rules didn't load; try again");
+    db.contentDown = false;
+    db.contentDocuments = [];
+    const empty = await call("search_rules", { game_id: "g1", q: "anything" });
+    assert.equal(empty.error, undefined, "a read that finds no row answers from an empty document");
+    db.contentDocuments = docs;
+    const back = await call("search_rules", { game_id: "g1", q: "anything" });
+    assert.equal(back.error, undefined, "the next call reads again");
+  } finally { db.contentDown = false; db.contentDocuments = docs; }
 });

@@ -40,7 +40,7 @@ const selUnit = () => (typeof unit === "function" ? unit() : null);
    identity, so the rest of the app reads the result as before. Unit objects are replaced; look units up again after. */
 const world = () => ({ map: activeCatalogMap ? { ...activeCatalogMap.map, features: features() } : null, terrain: terrain(), rules: (u) => unitRules(unitById(u.id) || u) });
 function act(action) {
-  if (MOVE_ACTIONS.has(action?.type ?? action?.op)) moveRules.refuse(); // no move without the rules that may lift its checks
+  moveRules.refuse(); // read-only until the game's rules are in: every rule-reading answer would otherwise be wrong
   const r = E.apply(gs(), action, world(), { allow_overrun: true });
   const { units: next, ...rest } = r.state;
   units.splice(0, units.length, ...next);
@@ -282,6 +282,7 @@ window.saveChange = (state) => {
 window.beforeSave = () => { let prior = null; try { prior = proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { prior = null; } E.recordSave(prior, gs()); };
 async function commit(action = "turn", why = "") {
   if (replay) { toast("Close the replay to change the game."); return; }
+  if (refuseMove()) return;
   render();
   if (!online()) { loadedMetadata.journal = []; toast((why ? why + " · " : "") + "Local only (sign in and load a cloud game to sync)."); return; }
   if (saving) return;
@@ -904,8 +905,7 @@ const LIFT_LABEL = { pass_models: "moving through models", cross_dense: "crossin
 const ROUTE_RED = "#ff5252";
 // The rules that can lift a move's checks: the unit's own and its attached units', the army's and the detachment's, built
 // as the MCP server builds them. They load as part of loading a game (and of opening the offline board); until they are
-// in, the board takes no moves and no check is worked out (moveRules, js/ui/rulesGate.js).
-const MOVE_ACTIONS = new Set(["move", "pile_in", "consolidate", "move_start", "move_type", "move_reset"]);
+// in, the board is read-only: it takes no game action, and no check is worked out (moveRules, js/ui/rulesGate.js).
 const moveRules = rulesGate(loadMoveLib, () => { unitRulesCache.clear(); readoutKey = null; updateBanner(); render(); });
 const unitRulesCache = new Map();
 function unitRules(u) {
@@ -933,9 +933,27 @@ async function loadMoveLib() {
   if (failed) throw Error(contentError.get(failed));
   return { rules: r, abilities: abilities || {} };
 }
-/** While the move rules load (or after they failed), a move is refused: the notice is shown and true returned. */
-function refuseMove() { const n = moveRules.notice(); if (n) toast(n, 4000); return !!n; }
+/** While the rules load (or after they failed), a game action is refused: true is returned, and the notice is shown once
+    per burst of refused presses (the banner says it all along). */
+let lastRefusal = -Infinity;
+function refuseMove() {
+  const n = moveRules.notice();
+  if (!n) return false;
+  const now = performance.now();
+  if (now - lastRefusal >= 2000) { lastRefusal = now; toast(n, 4000); }
+  return true;
+}
 window.refuseMove = refuseMove;
+/* The controls that change the game without going through act() (saves, undo, set-up, the drawer's unit edits, the unit
+   menu's actions, proposals): while the board is read-only, a press on one is stopped before its handler runs. Viewing,
+   measuring, layers, sign-in, opening games and Retry are not among them. */
+const LOCKED_CONTROLS = "#topDeploy,#topSave,#topUndo,#topRedo,#undo,#redo,#save,#import,#cloudSave,#resetView,#catalogApply,#placementControls,#proposalControls,#movement,#minus,#plus,#barMinus,#barPlus,#clearBonus,#applyDice,#clearUnit,#resetMove,#addModel,#formation,#modelCount,#baseSize,#rotateLeft,#rotateRight,#rotateReset,#unitContext [data-act]:not([data-act=close]):not([data-act=model])";
+function lockedGuard(e) {
+  if (moveRules.ready || !e.target?.closest?.(LOCKED_CONTROLS)) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  refuseMove();
+}
+for (const ev of ["click", "change", "input"]) document.addEventListener(ev, lockedGuard, true);
 
 /* The check is memoised per unit on everything it reads: the unit's models, route, type, ticks and allowance, the phase,
    the enemy positions and the terrain. While a drag is on, it is worked out at most once per animation frame. */
@@ -978,13 +996,12 @@ function movedCheck(u) {
 }
 const liftsFor = (u) => E.moveLifts(unitRules(u), E.moveType(gs(), u), u.moveTicks || []).lifted;
 
-/** On release of a drag that moved: each dragged unit's path joins its route, which is tidied. */
 /** On release of a drag that moved (or a turn): each dragged unit's path joins its route, which is tidied. Returns, per
     unit, the corners the drag added to each model's route ([x, y], the AI's model_routes): the tidied route after the
     part that was there before. */
 window.finishRoute = (d) => {
   const added = new Map();
-  if (replay || !d || E.deploymentStatus(gs()).active) return added;
+  if (replay || !d || !moveRules.ready || E.deploymentStatus(gs()).active) return added;
   const st = gs(), ctx = terrain();
   for (const r of d.raw || [{ id: d.id, paths: [] }]) {
     const u = unitById(r.id);
@@ -1695,7 +1712,8 @@ async function contentDoc(key) {
   let body = null;
   contentError.delete(key);
   try { if (cloudSession) body = (await cloudRequest("/rest/v1/content_documents?key=eq." + key + "&select=body&limit=1"))?.[0]?.body || null; } catch (e) { body = null; contentError.set(key, e.message); }
-  if (body) provisional.delete(key); else provisional.add(key);
+  // A signed-in read that finds no row is real "no content"; signed out, or after a failed read, it is read again later.
+  if (body || (cloudSession && !contentError.has(key))) provisional.delete(key); else provisional.add(key);
   return body || EMPTY_DOC[key]();
 }
 function dropProvisionalContent() {
