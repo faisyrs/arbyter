@@ -2971,6 +2971,8 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
 }
 var legLegal = (state2, u, mi, a, b, ctx, lifted) => legIssues(state2, u, mi, a, b, ctx, lifted, { where: false }).length === 0;
 var MIN_STEP = 0.25;
+var MIN_TURN = 0.5;
+var turnedFrom = (p, q) => Math.abs((((p[2] ?? 0) - (q[2] ?? 0)) % 360 + 540) % 360 - 180) > MIN_TURN;
 var pt = (p, a) => [p.x, p.y, a];
 var lengthOf = (r) => r.reduce((s, p, i) => i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
 var originAngle = (u) => u.origin?.angle ?? u.angle ?? 0;
@@ -2993,7 +2995,7 @@ function extendRoutes(u, paths) {
   const routes = routesOf(u).map((r, i) => [...had ? r : r.slice(0, 1), ...paths?.[i] || []]);
   routes.forEach((r, i) => {
     const now = pt(modelCenter(u, u.models[i]), u.angle ?? 0), l = r[r.length - 1];
-    if (r.length > 1 && Math.hypot(l[0] - now[0], l[1] - now[1]) < MIN_STEP) r[r.length - 1] = now;
+    if (r.length > 1 && Math.hypot(l[0] - now[0], l[1] - now[1]) < MIN_STEP && !turnedFrom(l, now)) r[r.length - 1] = now;
     else r.push(now);
   });
   u.routes = routes;
@@ -3003,7 +3005,7 @@ function tidyPath(state2, u, mi, path, ctx, lifted = /* @__PURE__ */ new Set()) 
   const last = path[path.length - 1], pts = [path[0]];
   for (let i = 1; i < path.length - 1; i++) {
     const p = path[i], k = pts[pts.length - 1];
-    if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP) pts.push(p);
+    if (Math.hypot(p[0] - k[0], p[1] - k[1]) >= MIN_STEP || turnedFrom(p, k)) pts.push(p);
   }
   pts.push(last);
   const problems = (a, b) => new Set(legIssues(state2, u, mi, a, b, ctx, lifted, { where: false }).map((i) => i.check + "|" + (i.against ?? "")));

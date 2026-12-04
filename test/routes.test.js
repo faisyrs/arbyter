@@ -631,18 +631,29 @@ test("a leg through two enemy units has a pass_models problem against each", () 
   const issues = E.legIssues(game([me, a, b]), me, 0, [5, 10, 0], [20, 10, 0], E.terrainContext([]));
   assert.deepEqual(issues.map((i) => [i.check, i.against]), [["pass_models", "U2"], ["pass_models", "U3"]]);
 });
-test("tidyPath drops points under 0.25 inches apart; extendRoutes replaces an end point within 0.25", () => {
-  const me = inf(1, "p1", 5, 10, 1), s = game([me]), ctx = E.terrainContext([]);
-  assert.deepEqual(E.tidyPath(s, me, 0, [[5, 10, 0], [5.1, 10, 0], [5.2, 10, 0], [9, 10, 0]], ctx), [[5, 10, 0], [9, 10, 0]]);
-  E.resetOrigin(me); me.x = 8.1;
-  E.extendRoutes(me, [[[8, 10, 0]]]);
-  assert.deepEqual(xy(me.routes[0]), [[5, 10], [8.1, 10]], "the drawn point 0.1 short of the model is replaced by the model's centre");
-  const far = inf(2, "p1", 5, 10, 1); E.resetOrigin(far); far.x = 8.5;
-  E.extendRoutes(far, [[[8, 10, 0]]]);
-  assert.deepEqual(xy(far.routes[0]), [[5, 10], [8, 10], [8.5, 10]], "0.5 away is kept as its own point");
+test("tidyPath drops a jitter point within 0.25 of the corner a route needs; extendRoutes keeps an end point exactly 0.25 away", () => {
+  const me = inf(1, "p1", 5, 10, 1, { baseSize: 25.4 }), foe = inf(2, "p2", 10, 10, 1, { baseSize: 50.8 });
+  const s = game([me, foe]), ctx = E.terrainContext([]);
+  assert.deepEqual(xy(E.tidyPath(s, me, 0, [[5, 10, 0], [10, 13, 0], [10.1, 13.05, 0], [15, 10, 0]], ctx)), [[5, 10], [10, 13], [15, 10]]);
+  const near = inf(3, "p1", 5, 10, 1); E.resetOrigin(near); near.x = 8.1;
+  E.extendRoutes(near, [[[8, 10, 0]]]);
+  assert.deepEqual(xy(near.routes[0]), [[5, 10], [8.1, 10]], "a drawn point 0.1 short of the model is replaced by the model's centre");
+  const edge = inf(4, "p1", 5, 10, 1); E.resetOrigin(edge); edge.x = 8.25;
+  E.extendRoutes(edge, [[[8, 10, 0]]]);
+  assert.deepEqual(xy(edge.routes[0]), [[5, 10], [8, 10], [8.25, 10]], "exactly 0.25 away is its own point");
+});
+test("a turn in place is its own route point in tidyPath and extendRoutes, however short the move", () => {
+  // One wall the hull clears turning on the spot at (5, 14) but strikes if the turn is spread over a leg, and one across the diagonal.
+  const wall = E.terrainContext([], [{ kind: "solid", polygon: sq(5.8, 13, 5.9, 13.1) }, { kind: "solid", polygon: sq(8, 11.5, 9, 12.5) }]);
+  const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], widthMm: 25.4, lengthMm: 50.8, models: [{ x: 0, y: 0 }] }), s = game([tank]);
+  assert.deepEqual(E.tidyPath(s, tank, 0, [[5, 10, 0], [5, 14, 0], [5, 14, 90], [12, 14, 90]], wall), [[5, 10, 0], [5, 14, 0], [5, 14, 90], [12, 14, 90]]);
+  assert.deepEqual(E.tidyPath(s, tank, 0, [[5, 10, 0], [5, 14, 0], [5, 14.1, 90.2], [12, 14, 90]], E.terrainContext([])), [[5, 10, 0], [12, 14, 90]], "a 0.2 degree change is no turn");
+  E.resetOrigin(tank); tank.y = 14; tank.angle = 90;
+  E.extendRoutes(tank, [[[5, 14, 0]]]);
+  assert.deepEqual(tank.routes[0], [[5, 10, 0], [5, 14, 0], [5, 14, 90]], "the drawn point before an in-place turn stays");
 });
 test("a vehicle that drags, turns 90 degrees and drags again keeps each heading and the turn a wall needs", () => {
-  const wall = E.terrainContext([], [{ kind: "solid", polygon: sq(6, 8, 8, 12) }]);
+  const wall = E.terrainContext([], [{ kind: "solid", polygon: sq(5.8, 13, 5.9, 13.1) }, { kind: "solid", polygon: sq(8, 11.5, 9, 12.5) }]);
   const tank = inf(1, "p1", 5, 10, 1, { vehicle: true, keywords: ["VEHICLE"], widthMm: 25.4, lengthMm: 50.8, models: [{ x: 0, y: 0 }] });
   const s = game([tank]);
   E.resetOrigin(tank);
@@ -650,10 +661,8 @@ test("a vehicle that drags, turns 90 degrees and drags again keeps each heading 
   tank.angle = 90; tank.x = 12; E.extendRoutes(tank, [[[5, 14, 90], [9, 14, 90], [12, 14, 90]]]);
   E.tidyRoutes(s, tank, wall);
   const r = tank.routes[0];
-  assert.equal(r[0][2], 0, "starts at the original heading");
-  assert.equal(r[r.length - 1][2], 90, "ends at the turned heading");
-  assert.ok(r.some((p) => p[0] === 5 && p[1] === 14), "the corner at the turn stays: cutting it would cross the wall");
-  assert.deepEqual(E.legIssues(s, tank, 0, r[0], r[1], wall), []);
+  assert.deepEqual(r, [[5, 10, 0], [5, 14, 0], [5, 14, 90], [12, 14, 90]], "each point carries its heading, the turn in place included");
+  for (let k = 0; k + 1 < r.length; k++) assert.deepEqual(E.legIssues(s, tank, 0, r[k], r[k + 1], wall), [], "leg " + (k + 1));
   // The same turn swinging through a wall beside its corner is flagged.
   const swing = E.terrainContext([], [{ kind: "solid", polygon: sq(4.28, 14.7, 4.30, 14.72) }]);
   assert.ok(E.legIssues(s, tank, 0, [5, 14, 0], [5, 14, 90], swing).some((i) => i.check === "cross_solid"));
