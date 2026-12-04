@@ -3167,14 +3167,18 @@ function deploymentZone(features, role) {
 }
 function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
   if (!zone) return null;
-  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
+  return modelPolygons(u, x, y, angle).every((poly) => polyWithin(poly, zone));
 }
+var polyWithin = (poly, zone) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02);
 function deploymentIssues(state2, u, zone, { coherent = true } = {}) {
+  return deploymentProblems(state2, u, zone, { coherent }).map((x) => x.text);
+}
+function deploymentProblems(state2, u, zone, { coherent = true } = {}) {
   const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
-  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
+  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push({ kind: "zone", text: "not wholly within its deployment zone" });
   const e = placementError(state2, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
-  if (e) out.push(e);
-  if (coherent) for (const i of coherency(state2, u).issues) out.push(i);
+  if (e) out.push({ kind: "placement", text: e });
+  if (coherent) for (const i of coherency(state2, u).issues) out.push({ kind: "coherency", text: i });
   return out;
 }
 function sideRole(setup, side) {

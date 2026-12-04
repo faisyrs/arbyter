@@ -77,17 +77,23 @@ export function deploymentZone(features, role) {
 /** Unit wholly within its deployment zone? role = 'attacker'|'defender'. */
 export function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
   if (!zone) return null;
-  return modelPolygons(u, x, y, angle).every((poly) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02));
+  return modelPolygons(u, x, y, angle).every((poly) => polyWithin(poly, zone));
 }
+/** One model's footprint wholly within the zone (a point on its edge, to 0.02″, counts as within). */
+const polyWithin = (poly, zone) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02);
 
 /** What is wrong with a unit's spot during deployment (it has no movement budget then): outside its deployment zone
  *  (when the zone is known), within 8" of an enemy model, overlapping another model, or out of coherency. */
 export function deploymentIssues(state, u, zone, { coherent = true } = {}) {
+  return deploymentProblems(state, u, zone, { coherent }).map((x) => x.text);
+}
+/** deploymentIssues with each problem's kind: "zone", "placement" or "coherency". */
+function deploymentProblems(state, u, zone, { coherent = true } = {}) {
   const out = [], p = { x: u.x, y: u.y, angle: u.angle ?? 0 };
-  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push("not wholly within its deployment zone");
+  if (zone && whollyWithin(u, zone, p.x, p.y, p.angle) === false) out.push({ kind: "zone", text: "not wholly within its deployment zone" });
   const e = placementError(state, u, p, { action: "drop in", enemy: RULESET.reserves.enemyDistance });
-  if (e) out.push(e);
-  if (coherent) for (const i of coherency(state, u).issues) out.push(i);
+  if (e) out.push({ kind: "placement", text: e });
+  if (coherent) for (const i of coherency(state, u).issues) out.push({ kind: "coherency", text: i });
   return out;
 }
 export function sideRole(setup, side) {
@@ -203,10 +209,13 @@ export function unitWarnings(state, { ctx = null, rulesOf = () => [], zoneOf = (
     if (!rows.has(key)) rows.set(key, { unit: members.map((v) => v.name).join(" + "), units: members.map((v) => v.id), side: u.side, mids: {}, kind, severity: "caution", lines: [] });
     return rows.get(key);
   };
+  // `mids` null adds the line without naming the member; [] names the member as a whole.
   const add = (r, member, mids, line, severity) => {
-    const list = (r.mids[member.id] ??= []);
-    for (const mid of mids) if (!list.includes(mid)) list.push(mid);
-    list.sort((a, b) => a - b);
+    if (mids) {
+      const list = (r.mids[member.id] ??= []);
+      for (const mid of mids) if (!list.includes(mid)) list.push(mid);
+      list.sort((a, b) => a - b);
+    }
     if (!r.lines.includes(line)) r.lines.push(line);
     if (severity === "problem") r.severity = "problem";
   };
@@ -222,8 +231,10 @@ export function unitWarnings(state, { ctx = null, rulesOf = () => [], zoneOf = (
     const c = coherency(state, u);
     if (c.ok) continue;
     const r = row(u, "coherency");
-    for (const line of c.issues) add(r, u, [], line, "problem");
-    for (const s of c.stray) { const v = byId(s.unit); if (v) add(r, v, [s.mid], r.lines[0], "problem"); }
+    for (const line of c.issues) add(r, u, null, line, "problem");
+    for (const s of c.stray) { const v = byId(s.unit); if (v) add(r, v, [s.mid], c.issues[0], "problem"); }
+    // Only the spread is too wide, with no model on its own: the whole unit is named.
+    if (!c.stray.length) for (const v of unitMembers(state, u)) add(r, v, [], c.issues[0], "problem");
   }
   // This phase's moves.
   if (ctx && !dep.active)
@@ -249,12 +260,12 @@ export function unitWarnings(state, { ctx = null, rulesOf = () => [], zoneOf = (
   // Deployment.
   if (dep.active) {
     for (const u of units) {
-      const zone = zoneOf(u) || null, issues = deploymentIssues(state, u, zone, { coherent: false });
-      if (!issues.length) continue;
+      const zone = zoneOf(u) || null, problems = deploymentProblems(state, u, zone, { coherent: false });
+      if (!problems.length) continue;
       const r = row(u, "deployment");
-      const outside = zone && whollyWithin(u, zone) === false
-        ? modelPolygons(u).flatMap((poly, i) => (poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02) ? [] : [midOf(u, i)])) : [];
-      for (const text of issues) add(r, u, /deployment zone/.test(text) ? outside : [], u.name + ": " + text, "problem");
+      // Out of the zone: the models not wholly within it.
+      const outside = () => modelPolygons(u).flatMap((poly, i) => (polyWithin(poly, zone) ? [] : [midOf(u, i)]));
+      for (const x of problems) add(r, u, x.kind === "zone" ? outside() : [], u.name + ": " + x.text, "problem");
     }
     const empty = new Set(Object.values(dep.emptyTransports || {}).flat().map(String));
     for (const u of units) if (empty.has(String(u.id))) add(row(u, "deployment"), u, [], u.name + ": a dedicated transport with no unit embarked", "caution");
