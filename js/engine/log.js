@@ -41,7 +41,8 @@ export function recordMoves(state) {
     const to = at(u), still = distance < 0.05 && Math.abs(to.angle - from.angle) < 0.5;
     // `moveKind` is the move's type (move, advance, fall_back...); the entry's own `kind` is "move".
     const moveKind = moveType(state, u);
-    if (e && still) { state.log.splice(i, 1); continue; }
+    // Back where the move began: its entry goes, and with it the nudge that entry took in.
+    if (e && still) { state.log.splice(i, 1); delete u.origin.nudged; continue; }
     if (still) continue;
     // This move so far, per model: its route, else straight from its origin (or from where it stands) to now.
     const now = models.map((m, k) => [ms[k].x, ms[k].y, heading(u.angle, m.angle)]);

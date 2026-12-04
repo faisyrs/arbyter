@@ -156,17 +156,24 @@ test("a routed move's moved event gives the route's cost, the distance its log e
   me.routes = null; // no route: the straight distance
   assert.equal(E.describeChanges(prev, s).find((c) => c.type === "moved").distance, 10);
 });
-test("tidying 20 models of 200 raw points each takes under 250 ms", () => {
-  const me = inf(1, "p1", 5, 10, 20, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
-  me.models = Array.from({ length: 20 }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 }));
-  const foes = [inf(2, "p2", 20, 12, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } }), inf(3, "p2", 28, 8, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } }), inf(4, "p2", 36, 14, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } })];
-  const s = game([me, ...foes]), ctx = E.terrainContext([]); E.resetOrigin(me);
-  me.x += 40;
-  const paths = me.models.map((_, k) => Array.from({ length: 200 }, (_, i) => [5 + (k % 5) * 1.4 + (i + 1) * 0.2, 10 + Math.floor(k / 5) * 1.4 + 6 * Math.sin(i / 12), 0]));
-  E.extendRoutes(me, paths);
-  const t0 = performance.now(); E.tidyRoutes(s, me, ctx); const ms = performance.now() - t0;
-  assert.ok(ms < 250, `took ${ms.toFixed(0)} ms`);
-  assert.ok(me.routes.every((r) => r.length >= 2 && r.length < 200));
+// A drag's release tidies every model's route at once; this guards against tidying growing much slower than it is
+// (about 110 ms on a development machine). The median of five runs, each on fresh routes (tidying changes them), keeps a slow moment on a
+// busy machine from failing it, while a real slowdown still moves the median past the bound.
+test("tidying 20 models of 200 raw points each takes under 250 ms (median of five)", () => {
+  const run = () => {
+    const me = inf(1, "p1", 5, 10, 20, { footprint: { kind: "base", w: 25.4, l: 25.4 } });
+    me.models = Array.from({ length: 20 }, (_, i) => ({ x: (i % 5) * 1.4, y: Math.floor(i / 5) * 1.4 }));
+    const foes = [inf(2, "p2", 20, 12, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } }), inf(3, "p2", 28, 8, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } }), inf(4, "p2", 36, 14, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } })];
+    const s = game([me, ...foes]), ctx = E.terrainContext([]); E.resetOrigin(me);
+    me.x += 40;
+    const paths = me.models.map((_, k) => Array.from({ length: 200 }, (_, i) => [5 + (k % 5) * 1.4 + (i + 1) * 0.2, 10 + Math.floor(k / 5) * 1.4 + 6 * Math.sin(i / 12), 0]));
+    E.extendRoutes(me, paths);
+    const t0 = performance.now(); E.tidyRoutes(s, me, ctx); const ms = performance.now() - t0;
+    assert.ok(me.routes.every((r) => r.length >= 2 && r.length < 200));
+    return ms;
+  };
+  const times = Array.from({ length: 5 }, run).sort((a, b) => a - b);
+  assert.ok(times[2] < 250, `median ${times[2].toFixed(0)} ms (runs: ${times.map((t) => t.toFixed(0)).join(", ")})`);
 });
 const foeGame = () => {
   const me = inf(1, "p1", 5, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), foe = inf(2, "p2", 10, 10, 1, { footprint: { kind: "base", w: 50.8, l: 50.8 } });
@@ -448,6 +455,24 @@ test("a nudge in a correction visit does not double the path of the move it retu
     assert.equal(open.nudged, true, "the open entry says it takes in the correction");
     assert.ok(fix && fix.seq > open.seq && fix.round === 1 && fix.phase === "command", "the nudge is its own correction entry");
   }
+});
+test("a unit that returns to its start after taking in a nudge moves on as a fresh move", () => {
+  const { s: s0, me } = foeGame(); let s = s0; me.x = 15;
+  E.extendRoutes(me, [[[10, 13, 0], [15, 10, 0]]]); E.tidyRoutes(s, me, E.terrainContext([]));
+  E.recordMoves(s);
+  s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;
+  s.units[0].x += 0.5;
+  s = E.apply(s, { type: "phase", return: true }).state;
+  E.recordMoves(s);
+  const u = s.units[0];
+  assert.equal(u.origin.nudged, true);
+  const start = s.log.findLast((e) => e.kind === "move" && !e.correction).from;
+  u.x = start.x; u.y = start.y; u.routes = null; u.moveCost = undefined; E.recordMoves(s); // back where the move began: the entry goes
+  assert.equal(s.log.filter((e) => e.kind === "move" && !e.correction).length, 0);
+  assert.equal(u.origin.nudged, undefined, "the nudge was taken in by the move that is gone");
+  u.x += 4; E.recordMoves(s); u.x += 1; E.recordMoves(s);
+  const moved = s.log.findLast((e) => e.kind === "move" && !e.correction);
+  assert.equal(moved.nudged, undefined, "the new move does not take in the nudge");
 });
 test("a nudge to a unit that had not moved in the phase returned to stays its own correction", () => {
   let s = visitGame(); s = E.apply(s, { type: "phase", visit: true, round: 1, active: "p1", to: "command" }).state;

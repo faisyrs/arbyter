@@ -3191,6 +3191,7 @@ function recordMoves(state2) {
     const moveKind = moveType(state2, u);
     if (e && still) {
       state2.log.splice(i, 1);
+      delete u.origin.nudged;
       continue;
     }
     if (still) continue;
