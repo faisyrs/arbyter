@@ -1550,6 +1550,12 @@ test("an army list whose unit gets two same-named rules that read differently is
   assert.match(w[0], /Boss \+ Mob/);
   assert.match(w[0], /Big Shout/);
   assert.match(w[0], /only one applies/);
+  // "Leader" only says who leads whom (it differs between a leader and its bodyguard by nature), and two identical
+  // attached units give one warning, not two.
+  const ld = (slug, summary) => sheet(slug, [{ name: "Leader", kind: "leader", summary }, { name: "Big Shout", summary: slug === "Boss" ? "A." : "B." }]);
+  const twice = E.rosterRuleWarnings([1, 1, 2, 2].map((g, i) => ({ roster: { name: i % 2 ? "Mob" : "Boss", group: g }, sheet: ld(i % 2 ? "Mob" : "Boss", i % 2 ? "Can be led by a Boss." : "Can lead a Mob.") })), { rules: {}, abilities: {} }, {});
+  assert.deepEqual(twice.length, 1, JSON.stringify(twice));
+  assert.doesNotMatch(twice[0], /Leader/);
   // A rule from the army or detachment with the same name as a unit's ability, but other words, is flagged too.
   const lib = { rules: { factions: { grunts: { army: [{ name: "Tough", summary: "Halve damage." }] } } }, abilities: {} };
   assert.ok(E.rosterRuleWarnings([{ roster: { name: "Loner2", group: null }, sheet: sheet("Loner2", [{ name: "Tough", summary: "Shrug 5+." }]) }], lib, {}).some((x) => /Tough/.test(x) && /Army/.test(x)));

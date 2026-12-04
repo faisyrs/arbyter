@@ -490,7 +490,8 @@ export function ruleConflicts(rules) {
   const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
   const byName = new Map();
   for (const r of rules || []) {
-    if (r.kind === "weapon" || r.kind === "stratagem" || !norm(r.summary)) continue;
+    // Weapon rules come from the glossary, stratagems are used rather than held, and "Leader" only says who leads whom.
+    if (r.kind === "weapon" || r.kind === "stratagem" || r.kind === "leader" || norm(r.name) === "leader" || !norm(r.summary)) continue;
     const k = norm(r.name);
     byName.set(k, [...(byName.get(k) || []), r]);
   }
@@ -504,13 +505,13 @@ export function ruleConflicts(rules) {
 export function rosterRuleWarnings(plan, lib, opts = {}) {
   const groups = new Map();
   plan.forEach((p, i) => { if (!p.sheet || p.skip) return; const k = p.roster?.group != null ? "g" + p.roster.group : "u" + i; groups.set(k, [...(groups.get(k) || []), p]); });
-  const out = [];
+  const out = new Set(); // two identical attached units give one warning
   for (const rows of groups.values()) {
     const rules = rulesForUnit({ rules: lib?.rules, strats: [], abilities: lib?.abilities }, rows.map((p) => p.sheet), { detachment: opts.detachment || null, faction: opts.faction });
     for (const c of ruleConflicts(rules))
-      out.push(rows.map((p) => p.roster.name).join(" + ") + ": “" + c.name + "” reads differently in " + c.sources.join(" and ") + "; only one applies, so check the data");
+      out.add(rows.map((p) => p.roster.name).join(" + ") + ": “" + c.name + "” reads differently in " + c.sources.join(" and ") + "; only one applies, so check the data");
   }
-  return out;
+  return [...out];
 }
 
 /** Filter tagged rules. q: { event, phase (phaseOnly: leave out rules for any phase), turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */
