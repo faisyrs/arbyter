@@ -211,7 +211,8 @@ test("in the Fight phase an engaged unit stays engaged: only the overlap is fixe
   const t = applied(s, r, ctx);
   assert.ok(!overlaps(t));
   assert.ok(E.moveCheck(t, t.units[0], ctx).issues.some((i) => i.check === "end_engaged"), "still within engagement range");
-  assert.ok(r.positions.every((p) => p.y < 33.5), "nobody stepped back out of combat: " + JSON.stringify(r.positions));
+  const e = t.units[1], foe = E.modelPolygon(e, e.models[0]);
+  t.units[0].models.forEach((m) => assert.ok(E.polyDistance(E.modelPolygon(t.units[0], m), foe) <= E.ENGAGEMENT_RANGE + E.EPS, "model #" + m.mid + " still in combat"));
 });
 
 test("a unit dragged 4″ into a wall walks back out the side it came in", () => {
@@ -244,4 +245,50 @@ test("a unit with nothing wrong comes back ok and not moved", () => {
   const s2 = started([inf(1, "p1", 20, 30, 3)]);
   moveTo(s2, 1, 21, 30, [[0, 0], [0.5, 0], [1, 0]]);
   assert.equal(E.fixUnit(s2, 1, E.terrainContext([])).moved, true);
+});
+
+test("each model already in combat stays within engagement range of its enemy, whichever phase it is", () => {
+  const ctx = E.terrainContext([]);
+  for (const phase of ["fight", "shooting", "movement"]) for (const off of [0.3, 0.6, 0.9]) {
+    // #1 is 1.9″ from the enemy's base; #2 overlaps it on the enemy's side.
+    const s = started([inf(1, "p1", 20, 33.16, 2, { models: [{ mid: 1, x: 0, y: 0 }, { mid: 2, x: 0, y: -off }] }), inf(2, "p2", 20, 30, 1)]);
+    s.turn.phase = phase;
+    const r = E.fixUnit(s, 1, ctx);
+    assert.equal(r.ok, true, phase + " " + off + ": " + JSON.stringify(r.issues));
+    const t = applied(s, r, ctx), u = t.units[0], foe = E.modelPolygon(t.units[1], t.units[1].models[0]);
+    assert.ok(!overlaps(t));
+    u.models.forEach((m) => assert.ok(E.polyDistance(E.modelPolygon(u, m), foe) <= E.ENGAGEMENT_RANGE + E.EPS, phase + " " + off + ": model #" + m.mid));
+  }
+});
+
+test("an engagement with a second enemy unit of the same name is new, and is reported", () => {
+  // In combat with one "Twin" where its move began; dragged into range of another "Twin" too. Solid terrain covers every
+  // place in range of the first Twin but not the second, so the fix cannot get it out.
+  const ctx = E.terrainContext([{ feature_id: "s", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(10, 20, 21, 40)] } }]);
+  const s = started([inf(1, "p1", 18.5, 31.5, 1), inf(2, "p2", 20, 30, 1, { name: "Twin" }), inf(3, "p2", 22.6, 30, 1, { name: "Twin" })]);
+  moveTo(s, 1, 21.8, 32.3, [[0, 0]]);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => /ends within 2″ of Twin/.test(i.text)), JSON.stringify(r.issues));
+});
+
+test("a unit spread more than 8″ is drawn together", () => {
+  const ctx = E.terrainContext([]);
+  const models = Array.from({ length: 10 }, (_, i) => ({ mid: i + 1, x: 0, y: (i - 4.5) * 1.4 }));
+  const s = started([inf(1, "p1", 20, 30, 10, { models })]);
+  assert.ok(E.coherency(s, s.units[0]).issues.some((i) => /apart/.test(i)), "12.6″ end to end");
+  const t0 = performance.now(), r = E.fixUnit(s, 1, ctx), ms = performance.now() - t0;
+  console.log("fixUnit 10-model column over max spread: " + ms.toFixed(0) + " ms");
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx);
+  assert.ok(E.coherency(t, t.units[0]).ok && !overlaps(t) && within(t, 1));
+});
+
+test("fix_unit that changes no position leaves the game as it was, journal included", () => {
+  const s = started([inf(1, "p1", 20, 30, 3)]), u = s.units[0];
+  const positions = u.models.map((m) => ({ unit: 1, mid: m.mid, ...E.modelCenter(u, m) }));
+  const r = E.apply(s, { type: "fix_unit", unit: 1, positions }, { terrain: E.terrainContext([]) });
+  assert.deepEqual(r.state.units, s.units);
+  assert.deepEqual(r.state.journal ?? [], s.journal ?? []);
+  assert.equal(r.applied[0].unchanged, true);
 });

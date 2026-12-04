@@ -973,6 +973,11 @@ function applyAll(input, actions, world = {}, opts = {}) {
         } catch (e) {
           fail(e.message);
         }
+        if (!moved.length) {
+          state2.journal.pop();
+          applied.push({ op, unit: u.name, models: 0, unchanged: true });
+          break;
+        }
         for (const v of moved) touched.add(rootOf(state2, v));
         applied.push({ op, unit: u.name, models: c.positions.length });
         break;
@@ -3408,6 +3413,10 @@ function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
     byUnit.get(u).push([i, Number(p.x), Number(p.y)]);
   }
   const deploying = deploymentStatus(state2).active;
+  for (const [u, list] of [...byUnit]) if (list.every(([i, x, y]) => {
+    const c = modelCenter(u, u.models[i]);
+    return Math.hypot(c.x - x, c.y - y) < 1e-9;
+  })) byUnit.delete(u);
   for (const [u, list] of byUnit) {
     if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
     const a = -((u.angle ?? 0) * Math.PI) / 180, c = Math.cos(a), d = Math.sin(a);

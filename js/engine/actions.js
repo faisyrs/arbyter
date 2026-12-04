@@ -205,13 +205,15 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       case "fix_unit": {
         // Fix Unit's arrangement (E.fixUnit): each model of the unit and the units attached with it set where `positions`
         // says ([{ unit, mid, x, y }]), as a move: routes extended and tidied, the move costed. Applied as given, so a
-        // best try that still has problems can be kept.
+        // best try that still has problems can be kept; positions that change nothing change nothing.
         if (!u) fail("unit required");
         if (!Array.isArray(c.positions) || !c.positions.length) fail("positions required");
         const group = new Set(E.unitMembers(state, u).map((v) => String(v.id)));
         if (c.positions.some((p) => !group.has(String(p?.unit)))) fail("positions name a unit outside " + u.name + "'s unit");
         let moved;
         try { moved = E.placeModels(state, c.positions, ctx, { rulesOf: (v) => world.rules?.(v) ?? [] }); } catch (e) { fail(e.message); }
+        // Nothing changes place: the action leaves no trace, not even in the journal (it was the last entry pushed).
+        if (!moved.length) { state.journal.pop(); applied.push({ op, unit: u.name, models: 0, unchanged: true }); break; }
         for (const v of moved) touched.add(E.rootOf(state, v));
         applied.push({ op, unit: u.name, models: c.positions.length });
         break;

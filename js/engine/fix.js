@@ -14,7 +14,8 @@ const sameId = (a, b) => String(a) === String(b);
  * Put models where `positions` says ([{ unit (id), mid (the model's number), x, y (its centre on the board) }]), as a
  * move of each unit named: during deployment the unit is set up again there (its move starts there); otherwise each
  * model's route is extended to its new place and tidied, and the move is costed (u.moveCost, u.moveCostAt).
- * `rulesOf(u)` gives the rules that can lift a check. Changes `state`; returns the units moved. Throws on a unit not on
+ * `rulesOf(u)` gives the rules that can lift a check. A unit none of whose models changes place is left as it is.
+ * Changes `state`; returns the units moved. Throws on a unit not on
  * the table, a model number the unit lacks, or a position without x and y.
  */
 export function placeModels(state, positions, ctx, { rulesOf = () => [] } = {}) {
@@ -29,6 +30,8 @@ export function placeModels(state, positions, ctx, { rulesOf = () => [] } = {}) 
     byUnit.get(u).push([i, Number(p.x), Number(p.y)]);
   }
   const deploying = deploymentStatus(state).active;
+  // A unit whose models are all where they already stand is left untouched (no origin, route or cost change).
+  for (const [u, list] of [...byUnit]) if (list.every(([i, x, y]) => { const c = modelCenter(u, u.models[i]); return Math.hypot(c.x - x, c.y - y) < 1e-9; })) byUnit.delete(u);
   for (const [u, list] of byUnit) {
     if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
     const a = -((u.angle ?? 0) * Math.PI) / 180, c = Math.cos(a), d = Math.sin(a);
@@ -165,7 +168,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   // no move into combat is being corrected), where it stands. A fix never pushes a model away from them.
   const engagedAt = (it, p) => others.filter((o) => o.enemy && within({ c: p, r: it.r, rin: it.rin, poly: it.shape.map(([x, y]) => [x + p.x, y + p.y]) }, o, ER + EPS)).map((o) => o.unit);
   const inCombatAlready = state.turn?.phase !== "movement";
-  for (const it of items) it.engagedWith = new Set([...engagedAt(it, it.origin), ...(inCombatAlready ? engagedAt(it, it.p0) : [])]);
+  for (const it of items) {
+    const now = engagedAt(it, it.p0);
+    it.engagedWith = new Set([...engagedAt(it, it.origin), ...(inCombatAlready ? now : [])]);
+    // The enemy units it is in combat with now and was already: it must stay within engagement range of each.
+    it.stay = [...new Set(now.filter((id) => it.engagedWith.has(id)))].map((id) => others.filter((o) => o.unit === id));
+  }
   // The group's outline (convex hull) as half-planes { x, y, c }: n·p <= c inside; and each model's reach along each normal.
   // Where the models stand and where their move began: stepping back along the move is always inside it.
   const outline = convexHull(items.flatMap((it) => [it.p0, it.origin].flatMap((p) => it.shape.map(([x, y]) => [x + p.x, y + p.y]))));
@@ -200,9 +208,9 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
       if (d > it.limit) { const s = d > 0 ? it.limit / d : 0; p.x = it.anchor.x + dx * s; p.y = it.anchor.y + dy * s; }
     }
   };
-  /** Does model k at p touch something that does not move: another unit's model, terrain it may not end on, (when its
-      move may not end there) the engagement range of an enemy it was not already engaged with, or (while deploying) the
-      edge of its deployment zone? */
+  /** Is model k at p somewhere it may not end: touching another unit's model, on terrain it may not end on, (when its
+      move may not end there) within the engagement range of an enemy it was not already engaged with, out of range of an
+      enemy it is in combat with, or (while deploying) outside its deployment zone? */
   const blocked = (k, p) => {
     const it = items[k], d = disc(k, p), b = boxAt(k, p);
     for (const o of others) {
@@ -210,6 +218,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
       if (g <= GAP && within(d, o, GAP / 2)) return true;
       if (o.enemy && it.mem.engage && !it.engagedWith.has(o.unit) && g <= ER + GAP && within(d, o, ER + GAP)) return true;
     }
+    if (it.stay.some((foe) => !foe.some((o) => boxGap(b, o.b) <= ER && within(d, o, ER)))) return true;
     if (it.mem.zone && !footprintWithin(polyAt(k, p), it.mem.zone)) return true;
     return it.mem.terrain && footprintTerrain(ctx, polyAt(k, p)).length > 0;
   };
@@ -305,6 +314,21 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
           }
         }
       }
+      // Max spread: the widest pair beyond it each step toward the other by half the excess (within outline, allowance,
+      // and only to a place the model may end).
+      if (items.length > 1) {
+        let w = null;
+        for (let k = 0; k < items.length; k++) for (let j = k + 1; j < items.length; j++) {
+          const sp = Math.hypot(ps[j].x - ps[k].x, ps[j].y - ps[k].y) - items[j].r - items[k].r;
+          if (sp > SPREAD + EPS && (!w || sp > w.sp)) w = { k, j, sp };
+        }
+        if (w) for (const [a, b] of [[w.k, w.j], [w.j, w.k]]) {
+          const dx = ps[b].x - ps[a].x, dy = ps[b].y - ps[a].y, l = Math.hypot(dx, dy) || 1, step = (w.sp - SPREAD) / 2 + 0.05;
+          const q = { x: ps[a].x + (dx / l) * step, y: ps[a].y + (dy / l) * step };
+          project(a, q, grow);
+          if (!blocked(a, q)) ps[a] = q;
+        }
+      }
       if (!problems(ps, grow)) break;
       if (ps.every((p, k) => Math.hypot(p.x - before[k].x, p.y - before[k].y) < 1e-4)) break;
     }
@@ -314,8 +338,6 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   // The engine's own checks of an arrangement, on a copy of the group placed there: what is still wrong with it.
   const legKey = (is) => is.check + "|" + (is.against ?? "") + "|" + is.model;
   const legBefore = new Map(group.map((v) => [String(v.id), new Set(moveCheck(state, v, ctx, { rules: ruleFor(v) ?? [] }).issues.map(legKey))]));
-  // An end_engaged problem with an enemy the model was already engaged with is not the fix's to solve.
-  const engagedBefore = (v, is) => { const it = items.find((x) => sameId(x.v.id, v.id) && x.i === is.model); return !!it && others.some((o) => o.name === is.against && it.engagedWith.has(o.unit)); };
   const LEGS = new Set(["pass_models", "cross_dense", "cross_solid", "off_board"]);
   const TERRAIN_WORD = { solid: "solid terrain", low: "low terrain", piece: "a terrain piece" };
   const validate = (ps) => {
@@ -327,8 +349,8 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
       const mem = members.find((x) => sameId(x.v.id, v.id)), chk = moveCheck(copy, v, ctx, { rules: ruleFor(mem.v) ?? [] });
       for (const is of chk.issues) {
         const text = is.text.replace(/ \(model \d+(, leg \d+)?\)$/, "");
-        if (is.check === "end_engaged") { if (!engagedBefore(v, is)) issues.push({ text: label(v, is.model) + ": " + text, unit: v.id, mid: midOf(v, is.model) }); }
-        else if (LEGS.has(is.check) && !legBefore.get(String(v.id)).has(legKey(is)) && !issues.some((x) => x.unit === v.id && x.mid === midOf(v, is.model) && x.text.endsWith(text)))
+        if (is.check === "end_engaged") continue; // worked out per enemy unit below, leaving out combats it was already in
+        if (LEGS.has(is.check) && !legBefore.get(String(v.id)).has(legKey(is)) && !issues.some((x) => x.unit === v.id && x.mid === midOf(v, is.model) && x.text.endsWith(text)))
           issues.push({ text: label(v, is.model) + ": " + text, unit: v.id, mid: midOf(v, is.model) });
         else if (is.check === "allowance") {
           const over = chk.models.map((m, i) => [m, i]).filter(([m, i]) => !v.models[i].slain && m.cost > chk.allowance + EPS);
@@ -340,6 +362,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
         if (m.slain) return;
         const poly = modelPolygon(v, m);
         if (poly.some(([x, y]) => x < -EPS || y < -EPS || x > W + EPS || y > H + EPS)) issues.push({ text: label(v, i) + ": off the battlefield", unit: v.id, mid: midOf(v, i) });
+        const it = items.find((x) => sameId(x.v.id, v.id) && x.i === i), here = { c: modelCenter(v, m), r: it.r, rin: it.rin, poly };
+        if (mem.engage)
+          for (const id of new Set(others.filter((o) => o.enemy && !it.engagedWith.has(o.unit) && within(here, o, ER + EPS)).map((o) => o.unit)))
+            issues.push({ text: label(v, i) + ": ends within " + ER + "″ of " + others.find((o) => o.unit === id).name, unit: v.id, mid: midOf(v, i) });
+        for (const foe of it.stay)
+          if (!foe.some((o) => within(here, o, ER + EPS))) issues.push({ text: label(v, i) + ": no longer within " + ER + "″ of " + foe[0].name, unit: v.id, mid: midOf(v, i) });
         if (mem.zone && !footprintWithin(poly, mem.zone)) issues.push({ text: label(v, i) + ": not wholly within its deployment zone", unit: v.id, mid: midOf(v, i) });
         if (mem.terrain) for (const t of footprintTerrain(ctx, poly)) issues.push({ text: label(v, i) + ": would end on " + TERRAIN_WORD[t], unit: v.id, mid: midOf(v, i) });
       });

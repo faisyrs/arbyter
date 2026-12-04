@@ -51,7 +51,7 @@ test("Fix Unit with a full solution applies it as one action and saves", () => {
 
 test("Fix Unit without a full solution lists the problems; Keep best try applies it, Reset leaves the unit", () => {
   const positions = [{ unit: 7, mid: 1, x: 3, y: 4 }], issues = [{ text: "Crew7 model #1: overlaps Crew7 model #2", unit: 7, mid: 1 }];
-  let { fix, calls, sheets, u } = fixUnitWith({ ok: false, positions, issues });
+  let { fix, calls, sheets, u } = fixUnitWith({ ok: false, moved: true, positions, issues });
   fix(u);
   assert.equal(sheets.length, 1);
   assert.equal(sheets[0].title, "Fix Unit can't find a full solution");
@@ -62,7 +62,7 @@ test("Fix Unit without a full solution lists the problems; Keep best try applies
   keep.fn();
   assert.ok(sheets[0].d.closed);
   assert.deepEqual(calls.filter((c) => c[0] !== "fixUnit" && c[0] !== "refuse"), [["snap"], ["act", { type: "fix_unit", unit: 7, positions }], ["commit", "move", "Fix Unit best try · Crew7"]]);
-  ({ fix, calls, sheets, u } = fixUnitWith({ ok: false, positions, issues }));
+  ({ fix, calls, sheets, u } = fixUnitWith({ ok: false, moved: true, positions, issues }));
   fix(u);
   buttons({ kids: sheets[0].body.kids })[1].fn();
   assert.ok(sheets[0].d.closed);
@@ -93,4 +93,14 @@ test("the unit menu's Fix Unit goes to the engine's fix; the page's own push-apa
   const page = pageText();
   assert.match(page, /act==='fix'\)\{[^}]*window\.fixUnit\?\.\(/);
   for (const name of ["fixSelectedUnit", "fixHull", "fixSeparation"]) assert.ok(!page.includes(name), name);
+});
+
+test("a best try that moves nothing offers only Reset, saying there is nothing to keep", () => {
+  const { fix, calls, sheets, u } = fixUnitWith({ ok: false, moved: false, positions: [{ unit: 7, mid: 1, x: 1, y: 1 }], issues: [{ text: "Crew7 model #1: overlaps Crew7 model #2", unit: 7, mid: 1 }] });
+  fix(u);
+  const bs = buttons({ kids: sheets[0].body.kids });
+  assert.deepEqual(bs.map((b) => b.label), ["Reset"]);
+  assert.match(JSON.stringify(sheets[0].body.kids), /Nothing to keep/);
+  bs[0].fn();
+  assert.ok(!calls.some((c) => ["snap", "act", "commit"].includes(c[0])));
 });

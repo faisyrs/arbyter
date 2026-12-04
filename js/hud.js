@@ -258,8 +258,10 @@ window.fixUnit = (u) => {
     b.append(el("p", {}, "The best try for " + name + " still has " + (r.issues.length === 1 ? "this problem" : "these problems") + ":"),
       el("ul", { style: "margin:4px 0 8px;padding-left:18px;font-size:12.5px" }, r.issues.slice(0, SHOWN).map((i) => el("li", {}, i.text))),
       el("p", { class: "muted", hidden: rest <= 0 }, "and " + rest + " more"),
+      // A best try that moves nothing has nothing to keep: only Reset is offered.
+      el("p", { class: "muted", hidden: !!r.moved }, "Nothing to keep: the best try leaves every model where it is."),
       el("div", { class: "btns" },
-        btn("Keep best try", () => { d.close(); keep("Fix Unit best try · " + name); }, { cls: "primary", title: "Move the models to the best try; the Unit warnings layer shows what is left" }),
+        r.moved ? btn("Keep best try", () => { d.close(); keep("Fix Unit best try · " + name); }, { cls: "primary", title: "Move the models to the best try; the Unit warnings layer shows what is left" }) : null,
         btn("Reset", () => d.close(), { title: "Leave the unit as it was" })));
   });
 };
