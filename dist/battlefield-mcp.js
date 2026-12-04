@@ -4021,7 +4021,8 @@ function terrainLabels(features) {
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     const id = String(f.feature_id), m = /^(logical|layer)-(\d+)$/.exec(id);
     const label2 = m ? (m[1] === "logical" ? "A" : "F") + m[2] : id;
-    out.push(area ? { id, label: label2, kind: "area", x: x0, y: y0 } : { id, label: label2, kind: "piece", x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+    const top = pts.reduce((b, p) => p[1] < b[1] - 1e-9 || Math.abs(p[1] - b[1]) <= 1e-9 && p[0] < b[0] ? p : b);
+    out.push(area ? { id, label: label2, kind: "area", x: top[0], y: top[1] } : { id, label: label2, kind: "piece", x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
   }
   return out;
 }

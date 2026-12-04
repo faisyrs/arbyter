@@ -68,7 +68,7 @@ export function placeTerrain(catalogue, placements, traced) {
 
 /** A short name for every terrain area and piece on the table, from its map id (logical-13 → A13, layer-10 → F10;
     any other id as it is), so players and the AI can name one unambiguously. Areas are the merged areas players see,
-    labelled at their top-left corner; pieces at their centre. Returns [{ id, label, kind: "area"|"piece", x, y }]. */
+    labelled at their topmost corner; pieces at their centre. Returns [{ id, label, kind: "area"|"piece", x, y }]. */
 export function terrainLabels(features) {
   const out = [];
   for (const f of features || []) {
@@ -81,7 +81,9 @@ export function terrainLabels(features) {
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     const id = String(f.feature_id), m = /^(logical|layer)-(\d+)$/.exec(id);
     const label = m ? (m[1] === "logical" ? "A" : "F") + m[2] : id;
-    out.push(area ? { id, label, kind: "area", x: x0, y: y0 } : { id, label, kind: "piece", x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+    // An area's label hangs from its topmost corner (the leftmost of a flat top), which is on the area however it is turned.
+    const top = pts.reduce((b, p) => (p[1] < b[1] - 1e-9 || (Math.abs(p[1] - b[1]) <= 1e-9 && p[0] < b[0]) ? p : b));
+    out.push(area ? { id, label, kind: "area", x: top[0], y: top[1] } : { id, label, kind: "piece", x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
   }
   return out;
 }

@@ -95,8 +95,12 @@ test("terrain labels give every area and piece a short, unique name from its map
   assert.deepEqual(got.map((l) => [l.label, l.id, l.kind]), [
     ["A13", "logical-13", "area"], ["F10", "layer-10", "piece"], ["F24", "layer-24", "piece"], ["odd-name", "odd-name", "piece"]]);
   const a = got[0], f = got[1], f24 = got[2];
-  assert.deepEqual([a.x, a.y], [10, 20], "an area's label sits at its top-left corner");
+  assert.deepEqual([a.x, a.y], [10, 20], "an area's label sits at its topmost corner (the leftmost of a flat top)");
   assert.deepEqual([f.x, f.y], [12, 22], "a piece's label sits at its centre");
   assert.deepEqual([f24.x, f24.y], [32, 31]);
   assert.equal(new Set(got.map((l) => l.label)).size, got.length);
+  // A turned area is labelled at its topmost corner, on the area itself, not at its bounding box's empty corner.
+  const diamond = [{ feature_id: "logical-6", feature_type: "terrain_area", geometry: { type: "Polygon", coordinates: [[[20, 10], [26, 16], [20, 22], [14, 16], [20, 10]]], physical_component: false } }];
+  const [d] = E.terrainLabels(diamond);
+  assert.deepEqual([d.x, d.y], [20, 10]);
 });

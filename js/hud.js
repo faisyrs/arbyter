@@ -574,7 +574,7 @@ window.drawTerrainIds = function (g) {
   g.save(); g.font = "bold 12px system-ui"; g.textBaseline = "middle";
   for (const l of E.terrainLabels(features())) {
     const w = g.measureText(l.label).width + 8, h = 16;
-    const x = l.kind === "area" ? l.x * Sx + 2 : l.x * Sx - w / 2, y = l.kind === "area" ? l.y * Sx + 2 : l.y * Sx - h / 2;
+    const x = l.x * Sx - w / 2, y = l.kind === "area" ? l.y * Sx + 3 : l.y * Sx - h / 2; // an area's hangs just below its top corner
     g.fillStyle = l.kind === "area" ? "#1d2b36e6" : "#27633ee6"; g.strokeStyle = "#fff"; g.lineWidth = 1;
     g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, 4) : g.rect(x, y, w, h); g.fill(); g.stroke();
     g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(l.label, x + 4, y + h / 2 + 0.5);
