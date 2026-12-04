@@ -516,7 +516,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const takeBack = Number(c.delta) < 0 && c.gain === true, key = c.key != null ? String(c.key) : null;
         if (key && !takeBack && (sc.cpRulesApplied || []).includes(key)) fail("already applied: " + key);
         // A take-back of an earlier round's occasion is a plain change: it doesn't lower this round's gained.
-        const earlier = takeBack && key && Number(key.split("/")[0]) !== Number(E.moment(state).round);
+        const keyRound = /^(\d+)\//.exec(String(key || ""))?.[1]; // offer keys start with their round; other keys belong to this round
+        const earlier = takeBack && keyRound != null && Number(keyRound) !== Number(E.moment(state).round);
         const r = E.cpChange(state, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule, ...(earlier ? { gain: false } : c.gain != null ? { gain: !!c.gain } : {}) });
         if (key && takeBack) sc.cpRulesApplied = (sc.cpRulesApplied || []).filter((k) => k !== key);
         else if (key) (sc.cpRulesApplied ??= []).push(key);

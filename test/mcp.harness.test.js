@@ -964,7 +964,9 @@ test("the brief shows each side's CP against the cap, the CP its rules offer at 
     db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "command", started: true };
     const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
     assert.equal(b.error, undefined, b.error);
-    for (const x of ["p1", "p2"]) assert.deepEqual(Object.keys(b.cp[x]).sort(), ["cap", "cp", "gained"]);
+    // held: the command-phase CP the round still owes; room: what the cap leaves for other gains now.
+    for (const x of ["p1", "p2"]) assert.deepEqual(Object.keys(b.cp[x]).sort(), ["cap", "cp", "gained", "held", "room"]);
+    assert.equal(b.cp.p1.held, 1, "the round's first turn holds 1 for the opponent's command phase");
     assert.equal(b.cp.p1.cap, 3);
     const drum = b.cp.offers.find((o) => o.rule === "Drum Roll"), hail = b.cp.offers.find((o) => o.rule === "Hail Mary");
     assert.deepEqual([drum.cp, drum.auto, drum.key], [1, true, "1/p1/Drum Roll"]);

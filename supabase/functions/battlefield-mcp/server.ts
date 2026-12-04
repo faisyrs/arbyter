@@ -324,7 +324,7 @@ Deno.serve(async (req) => {
       deployment: (() => { const d = E.deploymentStatus(s); if (!d.active) return undefined; const nm = (id: any) => s.units.find((u: any) => u.id === id)?.name; return { attacker: d.attacker, defender: d.defender, next: d.next, yourTurnToPlace: d.next === me, done: d.done, placements: d.placed, remaining: Object.fromEntries(E.SIDES.map((x) => [x, d.remaining[x].map(nm)])), inReserves: Object.fromEntries(E.SIDES.map((x) => [x, d.reserves[x].map(nm)])) }; })(),
       score: Object.fromEntries(E.SIDES.map((x) => [x, { vp: E.vpTotal(s.score[x]), primary: s.score[x].primary, secondary: s.score[x].secondary, cp: s.score[x].cp, secondaries: s.score[x].secondaries }])),
       cp: await (async () => {
-        const numbers = Object.fromEntries(E.SIDES.map((x) => { const c = E.cpStatus(s, x); return [x, { cp: c.cp, gained: c.gained, cap: c.cap }]; }));
+        const numbers = Object.fromEntries(E.SIDES.map((x) => { const c = E.cpStatus(s, x); return [x, { cp: c.cp, gained: c.gained, cap: c.cap, held: c.held, room: c.room }]; }));
         try {
           const { lib, sheetsOf } = await cpLibFor(s, me);
           const offers = await cpOffersFor(s, me);

@@ -310,7 +310,7 @@ test("room holds back the CP the round's second command phase still owes", () =>
   const e = E.setSecondary(s, "p1", { name: "A", discard: true });
   assert.equal(e.cp, 0); assert.equal(e.capped, true);
   E.advancePhase(s); // p2's command phase
-  assert.equal(E.cpGained(s, "p1"), 3); assert.equal(E.cpStatus(s, "p1").over, undefined);
+  assert.equal(E.cpGained(s, "p1"), 3); assert.equal(E.cpStatus(s, "p1").room, 0);
   assert.equal(s.score.p1.cpLog.some((r) => r.over), false, "never over the cap");
   assert.equal(E.cpStatus(s, "p2").room, 1, "nothing more is due in the round's second turn");
 });
@@ -439,4 +439,14 @@ test("taking back a rule's CP with a key from an earlier round is a plain -1", (
 test("a rule with a second CP gain is not automatic", () => {
   const c = E.cpRule({ name: "r", summary: "Gain 1CP at the start of each battle round. Gain 2CP in your Command phase." });
   assert.ok(c); assert.equal(typeof c.condition, "string");
+});
+
+test("taking back a gain under a key that names no round counts as this round's take-back", () => {
+  const s = E.upgradeState({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], setup: { deployed: true } });
+  s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  const g0 = E.cpGained(s, "p1");
+  let r = E.apply(s, { type: "cp", side: "p1", delta: 1, reason: "Made Up", key: "manual-x" }).state;
+  assert.equal(E.cpGained(r, "p1"), g0 + 1);
+  r = E.apply(r, { type: "cp", side: "p1", delta: -1, gain: true, reason: "Made Up", key: "manual-x" }).state;
+  assert.equal(E.cpGained(r, "p1"), g0, "the take-back lowers this round's gained");
 });

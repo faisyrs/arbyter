@@ -1372,7 +1372,8 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const sc = state2.score[c.side];
         const takeBack = Number(c.delta) < 0 && c.gain === true, key = c.key != null ? String(c.key) : null;
         if (key && !takeBack && (sc.cpRulesApplied || []).includes(key)) fail("already applied: " + key);
-        const earlier = takeBack && key && Number(key.split("/")[0]) !== Number(moment(state2).round);
+        const keyRound = /^(\d+)\//.exec(String(key || ""))?.[1];
+        const earlier = takeBack && keyRound != null && Number(keyRound) !== Number(moment(state2).round);
         const r = cpChange(state2, c.side, Number(c.delta), { reason: c.reason || c.rule || "manual", source: c.source || (c.rule ? "rule" : "manual"), rule: c.rule, ...earlier ? { gain: false } : c.gain != null ? { gain: !!c.gain } : {} });
         if (key && takeBack) sc.cpRulesApplied = (sc.cpRulesApplied || []).filter((k) => k !== key);
         else if (key) (sc.cpRulesApplied ??= []).push(key);
@@ -4630,7 +4631,7 @@ Deno.serve(async (req) => {
       cp: await (async () => {
         const numbers = Object.fromEntries(SIDES.map((x) => {
           const c = cpStatus(s, x);
-          return [x, { cp: c.cp, gained: c.gained, cap: c.cap }];
+          return [x, { cp: c.cp, gained: c.gained, cap: c.cap, held: c.held, room: c.room }];
         }));
         try {
           const { lib, sheetsOf } = await cpLibFor(s, me);

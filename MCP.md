@@ -13,7 +13,7 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
 ## Playing against an AI opponent
 
 1. `get_turn_brief(game_id, side)` — one compact call per phase: turn, VP/CP, both armies, objective control, threats, pending proposals.
-   `cp` gives each side's `{cp, gained, cap}` (CP gained this round against the per-round cap), `offers` (in a command phase
+   `cp` gives each side's `{cp, gained, cap, held, room}` (CP gained this round against the per-round cap; held is the command-phase CP the round still owes, room what is left for other gains now), `offers` (in a command phase
    reached by advancing, not during a correction visit or after the turn marker was set by hand, the extra CP your army's
    rules offer: `{rule, source, cp, key, auto, reason}`; `auto` ones are certain (the rule's whole text is a plain gain with
    its timing, at most conditioned on the Warlord having the ability; any other wording is offered, and a gain by the
