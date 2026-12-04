@@ -268,13 +268,29 @@ export function tidyRoutes(state, u, ctx, lifted = new Set()) {
 
 export const MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
 
+/* Engagement range between models. A bounding box is never farther from another than its model is, so a model or a unit
+   whose box is out of range is passed over before the exact edge-to-edge distance is worked out. */
+const boxed = (poly) => ({ poly, ...boundsOf(poly) });
+const boxGap = (a, b) => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
+/** Each enemy unit on the table with its living models boxed, and a box round them all. */
+function enemyBoxes(state, u) {
+  return (state.units || []).filter((e) => e.side !== u.side && isOnTable(e)).map((e) => {
+    const models = (e.models || []).filter((em) => !em.slain).map((em) => boxed(modelPolygon(e, em)));
+    const all = { x0: Math.min(...models.map((b) => b.x0)), y0: Math.min(...models.map((b) => b.y0)), x1: Math.max(...models.map((b) => b.x1)), y1: Math.max(...models.map((b) => b.y1)) };
+    return { unit: e, models, ...all };
+  }).filter((f) => f.models.length);
+}
+/** Is the boxed model `own` within engagement range of a model of the boxed enemy unit `foe`? */
+const inRangeOf = (own, foe) => boxGap(own, foe) <= ENGAGEMENT_RANGE + EPS
+  && foe.models.some((b) => boxGap(own, b) <= ENGAGEMENT_RANGE + EPS && polyDistance(own.poly, b.poly) <= ENGAGEMENT_RANGE + EPS);
+
 /** Did any of the unit's models start its move within engagement range of an enemy? */
 function startedEngaged(state, u) {
   const o = u.origin;
   if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
-  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, originAngle(u)));
-  return (state.units || []).some((e) => e.side !== u.side && isOnTable(e) && (e.models || []).some((em) => !em.slain
-    && mine.some((p) => polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS)));
+  const mine = u.models.map((m, i) => boxed(modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, originAngle(u))));
+  const foes = enemyBoxes(state, u);
+  return foes.some((f) => mine.some((p) => inRangeOf(p, f)));
 }
 
 /** What kind of move the unit is making: the override, else the move mode, else what the game state says. */
@@ -319,15 +335,14 @@ export function moveCheck(state, u, ctx, { rules = [], where = false } = {}) {
     for (let k = 0; k + 1 < r.length; k++)
       for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted, { where })) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
-  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
+  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind)) {
+    const foes = enemyBoxes(state, u);
     (u.models || []).forEach((m, i) => {
-      const p = modelPolygon(u, m);
-      for (const e of state.units || []) {
-        if (e.side === u.side || !isOnTable(e)) continue;
-        if ((e.models || []).some((em) => !em.slain && polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS))
-          issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}″ of ${e.name} (model ${i + 1})`, against: e.name });
-      }
+      const p = boxed(modelPolygon(u, m));
+      for (const f of foes)
+        if (inRangeOf(p, f)) issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}″ of ${f.unit.name} (model ${i + 1})`, against: f.unit.name });
     });
+  }
   for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
   const al = allowance(u);
   if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}″ is over the ${al}″ allowance` });

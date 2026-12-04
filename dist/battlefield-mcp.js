@@ -2924,11 +2924,22 @@ function tidyRoutes(state2, u, ctx, lifted = /* @__PURE__ */ new Set()) {
   u.moveCostAt = centresOf(u);
 }
 var MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
+var boxed = (poly) => ({ poly, ...boundsOf(poly) });
+var boxGap = (a, b) => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
+function enemyBoxes(state2, u) {
+  return (state2.units || []).filter((e) => e.side !== u.side && isOnTable(e)).map((e) => {
+    const models = (e.models || []).filter((em) => !em.slain).map((em) => boxed(modelPolygon(e, em)));
+    const all = { x0: Math.min(...models.map((b) => b.x0)), y0: Math.min(...models.map((b) => b.y0)), x1: Math.max(...models.map((b) => b.x1)), y1: Math.max(...models.map((b) => b.y1)) };
+    return { unit: e, models, ...all };
+  }).filter((f) => f.models.length);
+}
+var inRangeOf = (own, foe) => boxGap(own, foe) <= ENGAGEMENT_RANGE + EPS && foe.models.some((b) => boxGap(own, b) <= ENGAGEMENT_RANGE + EPS && polyDistance(own.poly, b.poly) <= ENGAGEMENT_RANGE + EPS);
 function startedEngaged(state2, u) {
   const o = u.origin;
   if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
-  const mine = u.models.map((m, i) => modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, originAngle(u)));
-  return (state2.units || []).some((e) => e.side !== u.side && isOnTable(e) && (e.models || []).some((em) => !em.slain && mine.some((p) => polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS)));
+  const mine = u.models.map((m, i) => boxed(modelPolygon(u, { ...m, x: 0, y: 0 }, o.models[i].x, o.models[i].y, originAngle(u))));
+  const foes = enemyBoxes(state2, u);
+  return foes.some((f) => mine.some((p) => inRangeOf(p, f)));
 }
 function moveType(state2, u) {
   if (u.moveKind) return u.moveKind;
@@ -2968,15 +2979,14 @@ function moveCheck(state2, u, ctx, { rules = [], where = false } = {}) {
     for (let k = 0; k + 1 < r.length; k++)
       for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted, { where })) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
-  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind))
+  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind)) {
+    const foes = enemyBoxes(state2, u);
     (u.models || []).forEach((m, i) => {
-      const p = modelPolygon(u, m);
-      for (const e of state2.units || []) {
-        if (e.side === u.side || !isOnTable(e)) continue;
-        if ((e.models || []).some((em) => !em.slain && polyDistance(p, modelPolygon(e, em)) <= ENGAGEMENT_RANGE + EPS))
-          issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}\u2033 of ${e.name} (model ${i + 1})`, against: e.name });
-      }
+      const p = boxed(modelPolygon(u, m));
+      for (const f of foes)
+        if (inRangeOf(p, f)) issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}\u2033 of ${f.unit.name} (model ${i + 1})`, against: f.unit.name });
     });
+  }
   for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
   const al = allowance(u);
   if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}\u2033 is over the ${al}\u2033 allowance` });
@@ -3197,7 +3207,7 @@ function deploymentProblems(state2, u, zone, { coherent = true } = {}) {
 function sideRole(setup, side) {
   return setup?.players?.[side]?.role || null;
 }
-var boxed = (polys) => polys.map((poly) => {
+var boxed2 = (polys) => polys.map((poly) => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of poly) {
     if (x < x0) x0 = x;
@@ -3214,7 +3224,7 @@ var anyWithin = (as, bs, d, cmp) => as.some((a) => bs.some((b) => {
 }));
 function placementError(state2, u, p, rule) {
   const W = Number(state2.board?.width || 44), H = Number(state2.board?.height || 60);
-  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat(), own = boxed(polys);
+  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat(), own = boxed2(polys);
   if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
   const units = state2.units;
   if (rule.action === "disembark") {
@@ -3224,15 +3234,15 @@ function placementError(state2, u, p, rule) {
     if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "\u2033 of transport.";
     const er = rule.engage ?? ENGAGEMENT_RANGE;
     for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
-      if (anyWithin(own, boxed(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
+      if (anyWithin(own, boxed2(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
   } else {
     if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
       return "Entire unit must be wholly within " + rule.edge + "\u2033 of one battlefield edge.";
     for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
-      if (anyWithin(own, boxed(modelPolygons(v)), rule.enemy + EPS, "<=")) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
+      if (anyWithin(own, boxed2(modelPolygons(v)), rule.enemy + EPS, "<=")) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
   }
   for (const v of units.filter((v2) => v2.id !== u.id && v2.locationState === "deployed"))
-    if (anyWithin(own, boxed(modelPolygons(v)), EPS, "<")) return "Models overlap " + v.name + ".";
+    if (anyWithin(own, boxed2(modelPolygons(v)), EPS, "<")) return "Models overlap " + v.name + ".";
   return null;
 }
 function coherency(state2, u) {

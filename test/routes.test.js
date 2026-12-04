@@ -702,3 +702,39 @@ test("a vehicle that drags, turns 90 degrees and drags again keeps each heading 
   assert.deepEqual(E.legIssues(s, tank, 0, [5, 14, 90], [5, 14, 90], swing), [], "clear of the end footprint");
   assert.deepEqual(E.legIssues(s, tank, 0, [5, 14, 0], [5, 14, 90], wall), []);
 });
+
+test("the end-in-engagement check and the fall-back test give the same results as measuring every pair of models", () => {
+  const er = E.ENGAGEMENT_RANGE, d = 1 + er; // centre gap at which 1″ bases are exactly in range
+  const me = inf(1, "p1", 10, 10, 3, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 30 });
+  const diag = (d + 0.15) / Math.SQRT2; // edges just out of range diagonally, boxes within it
+  const foes = [
+    inf(2, "p2", 10 + 2 * 1.4 + d - 0.01, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), // just in range of model 3
+    inf(3, "p2", 10 - diag, 10 - diag, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), // diagonal, just out
+    inf(4, "p2", 10 + 1.4, 10 + d + 0.01, 2, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), // just out below model 2
+    inf(5, "p2", 10, 10 - d, 2, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), // model 1 in range of model 1
+    inf(6, "p2", 30, 40, 5), // far off
+    inf(7, "p2", 10 + 1.4, 10 + d - 0.2, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } }), // in range, but slain
+  ];
+  foes[5].models[0].slain = true;
+  const s = game([me, ...foes]), ctx = E.terrainContext([]);
+  s.turn.phase = "movement";
+  E.resetOrigin(me);
+  me.moveKind = "move";
+  const brute = (u) => u.models.flatMap((m, i) => s.units.filter((e) => e.side !== u.side && E.isOnTable(e)
+    && e.models.some((em) => !em.slain && E.polyDistance(E.modelPolygon(u, m), E.modelPolygon(e, em)) <= er + E.EPS)).map((e) => [i, e.name]));
+  const got = E.moveCheck(s, me, ctx).issues.filter((i) => i.check === "end_engaged").map((i) => [i.model, i.against]);
+  assert.deepEqual(got, brute(me));
+  assert.deepEqual(got, [[0, "U5"], [1, "U5"], [2, "U2"]]);
+  // Started engaged: falls back. Moved clear of everything: no problem left, and still a fall back.
+  delete me.moveKind;
+  me.y += 20;
+  assert.equal(E.moveCheck(s, me, ctx).kind, "fall_back");
+  assert.deepEqual(E.moveCheck(s, me, ctx).issues.filter((i) => i.check === "end_engaged"), []);
+  // Started only diagonally near (boxes within range, edges not): a plain move.
+  const lone = inf(8, "p1", 10, 10, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 }, move: 30 });
+  const s2 = game([lone, inf(9, "p2", 10 - diag, 10 - diag, 1, { footprint: { kind: "base", w: 25.4, l: 25.4 } })]);
+  s2.turn.phase = "movement";
+  E.resetOrigin(lone);
+  lone.y += 5;
+  assert.equal(E.moveCheck(s2, lone, ctx).kind, "move");
+});
