@@ -13,6 +13,7 @@ import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
 import { idlePoller } from "./ui/idle.js";
 import { autoLayer, autoLayerState } from "./ui/autoLayer.js";
+import { groupNotes } from "./ui/warnNotes.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 pinPage(); // the page goes back to the top if a browser scrolls it (js/ui/viewport.js)
 
@@ -591,8 +592,10 @@ window.drawTerrainIds = function (g) {
   g.restore();
 };
 
+let layersSheet = null; // the open Map layers sheet, rebuilt when the warnings layer switches itself
 function openLayers() {
-  sheet("Map layers", (b, rebuild) => {
+  layersSheet = sheet("Map layers", (b, rebuild, d) => {
+    d.rebuild = rebuild;
     for (const [k, label] of LAYERS) {
       const cb = el("input", { type: "checkbox" }); cb.checked = show(k);
       cb.onchange = () => { putLayer(k, cb.checked); saveLayers(); render(); };
@@ -1196,8 +1199,8 @@ window.drawRouteRings = function (g) {
 /* ---------- unit warnings and unit IDs ----------
    The table's warnings (E.unitWarnings): coherency for both armies, this phase's move problems once the rules are in,
    deployment problems while deploying. Worked out again only when something they read changes, and at most once an
-   animation frame. During a drag only the dragged unit's coherency is worked out; every other warning is kept from the
-   last full check, which runs again on release. */
+   animation frame. During a drag only the dragged unit's coherency is worked out, and every other unit's warnings are
+   kept from the last full check, which runs again on release; the layer switches itself on or off only on a full check. */
 const WARN_COLOR = { problem: "#ff3b30", caution: "#ffb300" };
 const warnMemo = { key: null, full: [], busy: false, stale: false };
 const warnZoneOf = (u) => { const role = E.sideRole(gs().setup, u.side); return role && activeCatalogMap?.features ? E.deploymentZone(activeCatalogMap.features, role) : null; };
@@ -1212,22 +1215,23 @@ function draggedIds(st) {
 function tableWarnings() {
   if (replay) return warnRows;
   const st = gs(), live = dragOn() && warnMemo.key != null;
-  const key = JSON.stringify([st.turn, st.setup, st.units, st.obstacles || [], activeCatalogMap?.map?.id ?? null, moveRules.ready, live]);
+  const key = JSON.stringify([st.turn, st.setup, st.units, st.obstacles || [], activeCatalogMap?.map?.id ?? null, moveRules.ready, !!sheets, fixesKey, live]);
   if (key === warnMemo.key) return warnRows;
   if (warnMemo.busy) { warnMemo.stale = true; return warnRows; }
   let rows;
   try {
     if (live) {
-      // Only the dragged units' coherency, on a table holding just them and with deployment over.
+      // The dragged units show only their coherency as it is now, worked out on a table holding just them with
+      // deployment over; their other warnings return on release.
       const ids = draggedIds(st), touched = (r) => r.units.some((id) => ids.has(String(id)));
       const sub = { ...st, setup: { ...st.setup, deploying: false }, units: st.units.filter((v) => ids.has(String(v.id))) };
-      rows = warnMemo.full.filter((r) => !(r.kind === "coherency" && touched(r))).concat(E.unitWarnings(sub, {}));
+      rows = warnMemo.full.filter((r) => !touched(r)).concat(E.unitWarnings(sub, {}));
     } else {
       rows = E.unitWarnings(st, { ctx: moveRules.ready ? terrain() : null, rulesOf: (u) => unitRules(u), zoneOf: warnZoneOf });
       warnMemo.full = rows;
     }
   } catch (e) { console.warn("warnings", e); return warnRows; }
-  warnMemo.key = key; warnRows = rows;
+  warnMemo.key = key; warnMemo.live = live; warnRows = rows;
   warnMemo.busy = true;
   requestAnimationFrame(() => { warnMemo.busy = false; if (warnMemo.stale) { warnMemo.stale = false; render(); } });
   return rows;
@@ -1235,63 +1239,55 @@ function tableWarnings() {
 /** A model of unit u by its number (its mid, or its place in the list when it has none). */
 const modelByMid = (u, mid) => u.models?.find((m, i) => (Number(m.mid) > 0 ? Number(m.mid) : i + 1) === Number(mid));
 const liveModels = (u) => (u.models || []).filter((m) => !m.slain);
-/** A row's note line without the unit's own name in front: the note sits by the unit. */
-function noteLine(line, names) {
-  let t = String(line);
-  const n = names.find((x) => x && (t.startsWith(x + ": ") || t.startsWith(x + " model ")));
-  if (n) t = t.slice(n.length).replace(/^(: | )/, "");
-  return t.length > 60 ? t.slice(0, 59) + "…" : t;
-}
-/** A row's lines as short notes. A stray model's coherency line becomes one note per model, by number and with how far
-    its nearest fellow model is ("model #3 out of coherency (2.14″)"), the member's name in front only in an attached unit. */
-function noteLines(r, names) {
-  const out = [];
-  for (const line of r.lines) {
-    const strays = r.kind === "coherency" ? [...String(line).matchAll(/([^,:]+?) model #(\d+) \(nearest ([\d.]+)″\)/g)] : [];
-    if (!strays.length) { out.push(noteLine(line, names)); continue; }
-    for (const [, who, mid, d] of strays) out.push((r.units.length > 1 ? who.trim() + " " : "") + "model #" + mid + " out of coherency (" + d + "″)");
-  }
-  return out;
-}
+/** A ring's radius in inches: round bases by their size, any other shape so its corners are inside. */
+const ringRadius = (u, m) => { const d = E.modelDims(u, m); return (d.shape === "circle" || d.shape === "oval" ? Math.max(d.w, d.h) : Math.hypot(d.w, d.h)) / 2 + 0.4; };
 window.drawUnitWarnings = function (g) {
   try {
     if (replay) return;
-    const rows = tableWarnings(), next = autoLayer(warnAuto, { hasWarnings: rows.length > 0 });
-    if (next.on !== warnAuto.on || next.auto !== warnAuto.auto || next.prior !== warnAuto.prior) { putWarnAuto(next); saveLayers(); }
+    const rows = tableWarnings();
+    if (!warnMemo.live) {
+      const next = autoLayer(warnAuto, { hasWarnings: rows.length > 0 });
+      if (next.on !== warnAuto.on || next.auto !== warnAuto.auto || next.prior !== warnAuto.prior) {
+        const flipped = next.on !== warnAuto.on;
+        putWarnAuto(next); saveLayers();
+        if (flipped && layersSheet?.open) layersSheet.rebuild();
+      }
+    }
     if (!show("warnings") || !rows.length) return;
     const Sx = 20, byId = (id) => units.find((v) => String(v.id) === String(id) && v.locationState === "deployed");
     const ring = (u, m, sev, lw) => {
-      const c = E.modelCenter(u, m), d = E.modelDims(u, m);
+      const c = E.modelCenter(u, m);
       g.save(); g.strokeStyle = WARN_COLOR[sev]; g.lineWidth = lw; g.setLineDash(sev === "caution" ? [6, 4] : []);
-      g.beginPath(); g.arc(c.x * Sx, c.y * Sx, (Math.max(d.w, d.h) / 2 + 0.4) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
+      g.beginPath(); g.arc(c.x * Sx, c.y * Sx, ringRadius(u, m) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
     };
+    // The models the move check already rings (drawRouteRings): a move row doesn't ring them again.
+    const routeRinged = (u) => { const chk = movedCheck(u); return new Set((chk?.issues || []).filter((x) => x.model != null).map((x) => u.models[x.model])); };
     // Cautions first, so a problem's ring on the same model is on top.
     const ordered = [...rows].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "caution" ? -1 : 1));
-    const notes = new Map(); // by the attached unit's first member: { at, lines: [[text, severity]] }
     for (const r of ordered) {
       const keys = Object.keys(r.mids || {}), named = keys.length ? keys : r.units.map(String);
-      let at = null;
       for (const id of named) {
         const u = byId(id);
         if (!u) continue;
-        const mids = r.mids?.[id];
+        const mids = r.mids?.[id], skip = r.kind === "move" ? routeRinged(u) : null;
         const ms = mids?.length ? mids.map((mid) => modelByMid(u, mid)).filter((m) => m && !m.slain) : liveModels(u);
-        for (const m of ms) ring(u, m, r.severity, mids?.length ? 3 : 2);
-        if (!at && ms[0]) at = { u, m: ms[0] };
+        for (const m of ms) if (!skip?.has(m)) ring(u, m, r.severity, mids?.length ? 3 : 2);
       }
-      if (!at) { const u = r.units.map(byId).find(Boolean), m = u && liveModels(u)[0]; if (m) at = { u, m }; }
-      if (!at) continue;
-      const k = String(r.units[0]), n = notes.get(k) || { at, lines: [] };
-      const names = r.units.map((id) => units.find((v) => String(v.id) === String(id))?.name).sort((a, b) => (b || "").length - (a || "").length);
-      for (const line of noteLines(r, names)) n.lines.push([line, r.severity]);
-      notes.set(k, n);
     }
-    // One note per unit, by the first model it names: its warnings stacked.
+    // One note per attached unit, by the first model its warnings name; to the model's left at the board's right edge.
+    const nameOf = (id) => units.find((v) => String(v.id) === String(id))?.name;
     g.save(); g.font = "bold 11px system-ui"; g.textBaseline = "middle"; g.textAlign = "left";
-    for (const { at, lines } of notes.values()) {
-      const c = E.modelCenter(at.u, at.m), d = E.modelDims(at.u, at.m), h = 15;
-      const w = Math.max(...lines.map(([t]) => g.measureText(t).width)) + 10;
-      const x = (c.x + Math.max(d.w, d.h) / 2 + 0.5) * Sx, y = c.y * Sx - (lines.length * h) / 2;
+    for (const n of groupNotes(rows, nameOf)) {
+      let u = byId(n.anchor?.unit), m = u && (n.anchor.mid != null ? modelByMid(u, n.anchor.mid) : null);
+      if (m?.slain) m = null;
+      if (u && !m) m = liveModels(u)[0];
+      if (!m) { u = n.units.map(byId).find((v) => v && liveModels(v).length); m = u && liveModels(u)[0]; }
+      if (!m) continue;
+      const c = E.modelCenter(u, m), r = ringRadius(u, m), h = 15, lines = n.lines;
+      const w = Math.max(...lines.map(([t]) => g.measureText(t).width)) + 10, bw = Number(gs().board?.width || 44) * Sx;
+      let x = (c.x + r + 0.1) * Sx;
+      if (x + w > bw) x = (c.x - r - 0.1) * Sx - w;
+      const y = c.y * Sx - (lines.length * h) / 2;
       g.fillStyle = "#14242de6"; g.strokeStyle = "#fff"; g.lineWidth = 1;
       g.beginPath(); g.roundRect ? g.roundRect(x, y, w, lines.length * h, 4) : g.rect(x, y, w, lines.length * h); g.fill(); g.stroke();
       lines.forEach(([t, sev], i) => { g.fillStyle = sev === "problem" ? "#ff8a80" : "#ffd36b"; g.fillText(t, x + 5, y + i * h + h / 2 + 0.5); });

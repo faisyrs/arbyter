@@ -127,7 +127,7 @@ export function placementError(state, u, p, rule) {
     if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "″ of transport.";
     const er = rule.engage ?? ENGAGEMENT_RANGE;
     for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
-      if (anyWithin(boxed(polys), boxed(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "″) of " + v.name + ".";
+      if (anyWithin(own, boxed(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "″) of " + v.name + ".";
   } else {
     if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
       return "Entire unit must be wholly within " + rule.edge + "″ of one battlefield edge.";
