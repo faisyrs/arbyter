@@ -12,6 +12,7 @@ import { cpRoundRows, splitCpOffers, appliedRuleKey, cpGainedText, discardLabel 
 import { rulesGate } from "./ui/rulesGate.js";
 import { pinPage } from "./ui/viewport.js";
 import { idlePoller } from "./ui/idle.js";
+import { autoLayer, autoLayerState } from "./ui/autoLayer.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 pinPage(); // the page goes back to the top if a browser scrolls it (js/ui/viewport.js)
 
@@ -215,15 +216,7 @@ document.addEventListener("keydown", (e) => {
   phaseStep(e.key === "]" ? 1 : -1);
 });
 /** Is the unit (or the model mi, when 0 or more) away from where its current move began? */
-window.awayFromStart = (u, mi = -1) => {
-  const o = u?.origin;
-  if (!o || !Array.isArray(o.models) || o.models.length !== (u.models || []).length) return false;
-  const wrap = (d) => Math.abs((((d % 360) + 540) % 360) - 180);
-  // Headings are compared in the world: a model's angle is local to its unit's.
-  const far = (m, i) => { const c = E.modelCenter(u, m), w = o.models[i]; return Math.hypot(c.x - w.x, c.y - w.y) > 0.05 || (w.angle != null && wrap((m.angle ?? 0) + (u.angle ?? 0) - w.angle - (o.angle ?? 0)) > 0.5); };
-  if (mi >= 0) return !!u.models[mi] && far(u.models[mi], mi);
-  return wrap((u.angle ?? 0) - (o.angle ?? 0)) > 0.5 || u.models.some(far);
-};
+window.awayFromStart = E.awayFromStart;
 /** Back to start: the unit (or one model, mi) returns to where its current move began, with its route cleared. */
 window.resetToStart = (u, mi = -1) => {
   if (!u || replay) return;
@@ -495,13 +488,24 @@ const LAYERS = [
   ["dense", "Dense / light terrain", true], ["objectives", "Objective control", true], ["markers", "Objective markers", false],
   ["joins", "Terrain join marks", false], ["terrainIds", "Terrain IDs (A = area, F = piece)", false], ["obstacles", "Solid / low terrain", true], ["labels", "Unit names", true],
   ["status", "Wounds & effects", true], ["paths", "Movement paths", true], ["sight", "Line-of-sight shading (selected unit)", false], ["los", "Line-of-sight lines to target", true],
+  ["warnings", "Unit warnings", false], ["unitIds", "Unit IDs (unit#model)", false],
 ];
 let layers = {};
 try { layers = JSON.parse(localStorage.getItem("gdb-layers") || "{}"); } catch {}
 for (const [k, , d] of LAYERS) layers[k] ??= d;
 const show = (k) => layers[k] !== false;
 const saveLayers = () => { try { localStorage.setItem("gdb-layers", JSON.stringify(layers)); } catch {} };
-const setLayer = (k, v) => { layers[k] = v; saveLayers(); render(); };
+/* The Unit warnings layer switches itself on while any unit has a warning and back to the player's setting when the
+   last one clears (js/ui/autoLayer.js); what it remembers is saved with the layers. */
+let warnAuto = autoLayerState({ ...(layers.warningsAuto || {}), on: layers.warnings === true });
+let warnRows = []; // the table's warnings as last worked out (drawUnitWarnings)
+const putWarnAuto = (next) => { warnAuto = next; layers.warnings = next.on; layers.warningsAuto = { auto: next.auto, prior: next.prior }; };
+/** Set one layer; the warnings layer through its auto state, as the player's own toggle. */
+const putLayer = (k, v) => {
+  if (k !== "warnings") { layers[k] = v; return; }
+  if (!!v !== show("warnings")) putWarnAuto(autoLayer(warnAuto, { hasWarnings: warnRows.length > 0, userToggled: true }));
+};
+const setLayer = (k, v) => { putLayer(k, v); saveLayers(); render(); };
 
 const MAP_STYLE = {
   attacker_territory: ["territory", "#b94b4b18", "#b94b4b88", 1], defender_territory: ["territory", "#4579b518", "#4579b588", 1],
@@ -591,12 +595,12 @@ function openLayers() {
   sheet("Map layers", (b, rebuild) => {
     for (const [k, label] of LAYERS) {
       const cb = el("input", { type: "checkbox" }); cb.checked = show(k);
-      cb.onchange = () => { layers[k] = cb.checked; saveLayers(); render(); };
+      cb.onchange = () => { putLayer(k, cb.checked); saveLayers(); render(); };
       b.append(el("label", { style: "display:flex;gap:8px;align-items:center;padding:5px 0;font-size:14px" }, cb, label));
     }
     b.append(el("div", { class: "btns", style: "margin-top:8px" },
-      btn("Board only", () => { for (const [k] of LAYERS) layers[k] = ["terrain", "dense", "zones"].includes(k); saveLayers(); render(); rebuild(); }),
-      btn("Defaults", () => { for (const [k, , d] of LAYERS) layers[k] = d; saveLayers(); render(); rebuild(); })));
+      btn("Board only", () => { for (const [k] of LAYERS) putLayer(k, ["terrain", "dense", "zones"].includes(k)); saveLayers(); render(); rebuild(); }),
+      btn("Defaults", () => { for (const [k, , d] of LAYERS) putLayer(k, d); saveLayers(); render(); rebuild(); })));
   });
 }
 
@@ -1188,6 +1192,127 @@ window.drawRouteRings = function (g) {
       g.fillText("!", x * Sx, y * Sx + 0.5); g.restore();
     }
   } catch (e) { console.warn("routes", e); }
+};
+/* ---------- unit warnings and unit IDs ----------
+   The table's warnings (E.unitWarnings): coherency for both armies, this phase's move problems once the rules are in,
+   deployment problems while deploying. Worked out again only when something they read changes, and at most once an
+   animation frame. During a drag only the dragged unit's coherency is worked out; every other warning is kept from the
+   last full check, which runs again on release. */
+const WARN_COLOR = { problem: "#ff3b30", caution: "#ffb300" };
+const warnMemo = { key: null, full: [], busy: false, stale: false };
+const warnZoneOf = (u) => { const role = E.sideRole(gs().setup, u.side); return role && activeCatalogMap?.features ? E.deploymentZone(activeCatalogMap.features, role) : null; };
+const dragOn = () => ["move", "rotate", "rotateModel"].includes(drag?.type);
+/** The ids of the units a drag moves: the unit and its attached members, and the other units placed with it. */
+function draggedIds(st) {
+  const u = unitById(drag.id), ids = new Set((drag.group || []).map((g) => String(g.id)));
+  if (u) for (const v of E.unitMembers(st, u)) ids.add(String(v.id));
+  ids.add(String(drag.id));
+  return ids;
+}
+function tableWarnings() {
+  if (replay) return warnRows;
+  const st = gs(), live = dragOn() && warnMemo.key != null;
+  const key = JSON.stringify([st.turn, st.setup, st.units, st.obstacles || [], activeCatalogMap?.map?.id ?? null, moveRules.ready, live]);
+  if (key === warnMemo.key) return warnRows;
+  if (warnMemo.busy) { warnMemo.stale = true; return warnRows; }
+  let rows;
+  try {
+    if (live) {
+      // Only the dragged units' coherency, on a table holding just them and with deployment over.
+      const ids = draggedIds(st), touched = (r) => r.units.some((id) => ids.has(String(id)));
+      const sub = { ...st, setup: { ...st.setup, deploying: false }, units: st.units.filter((v) => ids.has(String(v.id))) };
+      rows = warnMemo.full.filter((r) => !(r.kind === "coherency" && touched(r))).concat(E.unitWarnings(sub, {}));
+    } else {
+      rows = E.unitWarnings(st, { ctx: moveRules.ready ? terrain() : null, rulesOf: (u) => unitRules(u), zoneOf: warnZoneOf });
+      warnMemo.full = rows;
+    }
+  } catch (e) { console.warn("warnings", e); return warnRows; }
+  warnMemo.key = key; warnRows = rows;
+  warnMemo.busy = true;
+  requestAnimationFrame(() => { warnMemo.busy = false; if (warnMemo.stale) { warnMemo.stale = false; render(); } });
+  return rows;
+}
+/** A model of unit u by its number (its mid, or its place in the list when it has none). */
+const modelByMid = (u, mid) => u.models?.find((m, i) => (Number(m.mid) > 0 ? Number(m.mid) : i + 1) === Number(mid));
+const liveModels = (u) => (u.models || []).filter((m) => !m.slain);
+/** A row's note line without the unit's own name in front: the note sits by the unit. */
+function noteLine(line, names) {
+  let t = String(line);
+  const n = names.find((x) => x && (t.startsWith(x + ": ") || t.startsWith(x + " model ")));
+  if (n) t = t.slice(n.length).replace(/^(: | )/, "");
+  return t.length > 60 ? t.slice(0, 59) + "…" : t;
+}
+/** A row's lines as short notes. A stray model's coherency line becomes one note per model, by number and with how far
+    its nearest fellow model is ("model #3 out of coherency (2.14″)"), the member's name in front only in an attached unit. */
+function noteLines(r, names) {
+  const out = [];
+  for (const line of r.lines) {
+    const strays = r.kind === "coherency" ? [...String(line).matchAll(/([^,:]+?) model #(\d+) \(nearest ([\d.]+)″\)/g)] : [];
+    if (!strays.length) { out.push(noteLine(line, names)); continue; }
+    for (const [, who, mid, d] of strays) out.push((r.units.length > 1 ? who.trim() + " " : "") + "model #" + mid + " out of coherency (" + d + "″)");
+  }
+  return out;
+}
+window.drawUnitWarnings = function (g) {
+  try {
+    if (replay) return;
+    const rows = tableWarnings(), next = autoLayer(warnAuto, { hasWarnings: rows.length > 0 });
+    if (next.on !== warnAuto.on || next.auto !== warnAuto.auto || next.prior !== warnAuto.prior) { putWarnAuto(next); saveLayers(); }
+    if (!show("warnings") || !rows.length) return;
+    const Sx = 20, byId = (id) => units.find((v) => String(v.id) === String(id) && v.locationState === "deployed");
+    const ring = (u, m, sev, lw) => {
+      const c = E.modelCenter(u, m), d = E.modelDims(u, m);
+      g.save(); g.strokeStyle = WARN_COLOR[sev]; g.lineWidth = lw; g.setLineDash(sev === "caution" ? [6, 4] : []);
+      g.beginPath(); g.arc(c.x * Sx, c.y * Sx, (Math.max(d.w, d.h) / 2 + 0.4) * Sx, 0, Math.PI * 2); g.stroke(); g.restore();
+    };
+    // Cautions first, so a problem's ring on the same model is on top.
+    const ordered = [...rows].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "caution" ? -1 : 1));
+    const notes = new Map(); // by the attached unit's first member: { at, lines: [[text, severity]] }
+    for (const r of ordered) {
+      const keys = Object.keys(r.mids || {}), named = keys.length ? keys : r.units.map(String);
+      let at = null;
+      for (const id of named) {
+        const u = byId(id);
+        if (!u) continue;
+        const mids = r.mids?.[id];
+        const ms = mids?.length ? mids.map((mid) => modelByMid(u, mid)).filter((m) => m && !m.slain) : liveModels(u);
+        for (const m of ms) ring(u, m, r.severity, mids?.length ? 3 : 2);
+        if (!at && ms[0]) at = { u, m: ms[0] };
+      }
+      if (!at) { const u = r.units.map(byId).find(Boolean), m = u && liveModels(u)[0]; if (m) at = { u, m }; }
+      if (!at) continue;
+      const k = String(r.units[0]), n = notes.get(k) || { at, lines: [] };
+      const names = r.units.map((id) => units.find((v) => String(v.id) === String(id))?.name).sort((a, b) => (b || "").length - (a || "").length);
+      for (const line of noteLines(r, names)) n.lines.push([line, r.severity]);
+      notes.set(k, n);
+    }
+    // One note per unit, by the first model it names: its warnings stacked.
+    g.save(); g.font = "bold 11px system-ui"; g.textBaseline = "middle"; g.textAlign = "left";
+    for (const { at, lines } of notes.values()) {
+      const c = E.modelCenter(at.u, at.m), d = E.modelDims(at.u, at.m), h = 15;
+      const w = Math.max(...lines.map(([t]) => g.measureText(t).width)) + 10;
+      const x = (c.x + Math.max(d.w, d.h) / 2 + 0.5) * Sx, y = c.y * Sx - (lines.length * h) / 2;
+      g.fillStyle = "#14242de6"; g.strokeStyle = "#fff"; g.lineWidth = 1;
+      g.beginPath(); g.roundRect ? g.roundRect(x, y, w, lines.length * h, 4) : g.rect(x, y, w, lines.length * h); g.fill(); g.stroke();
+      lines.forEach(([t, sev], i) => { g.fillStyle = sev === "problem" ? "#ff8a80" : "#ffd36b"; g.fillText(t, x + 5, y + i * h + h / 2 + 0.5); });
+    }
+    g.restore();
+  } catch (e) { console.warn("warnings", e); }
+};
+/* Unit IDs: every model on the table named <unit id>#<model number>, the numbers the AI's tools use. */
+window.drawUnitIds = function (g) {
+  if (!show("unitIds")) return;
+  const Sx = 20;
+  g.save(); g.font = "bold 9px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 2.5; g.strokeStyle = "#000c"; g.fillStyle = "#fff";
+  for (const u of units) {
+    if (u.locationState !== "deployed") continue;
+    (u.models || []).forEach((m, i) => {
+      if (m.slain) return;
+      const c = E.modelCenter(u, m), t = u.id + "#" + (Number(m.mid) > 0 ? Number(m.mid) : i + 1);
+      g.strokeText(t, c.x * Sx, c.y * Sx); g.fillText(t, c.x * Sx, c.y * Sx);
+    });
+  }
+  g.restore();
 };
 /** The cost and what is left of a unit's move, as the move check counts them (null before it has moved): the info chip
     and the status line show these. */

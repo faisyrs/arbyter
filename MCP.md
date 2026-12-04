@@ -80,6 +80,8 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    proposal before accepting it; its `proposal` log entry then has `modified: true`.
    `remove_models` takes `model_ids`: the models' numbers as `get_unit` lists them (`#3 Gunner Grunt (Heavy gun) · 1/1W`).
    Every model keeps its number (`mid`) for the whole game; numbers are never reused. `count` (from the back) and `indexes` still work.
+   The board's Unit IDs layer labels every model `<unit id>#<mid>` (`36#1` is unit 36's model #1): when a player names a model
+   this way, it is that unit and number.
 4. The player approves or rejects in the app (top-bar Approve/Reject), or says so to the AI by voice or chat while looking at
    the preview. `get_events_since(game_id, since_revision, wait_seconds=25)` long-polls so the AI sees approvals, the player's
    moves, casualties, phase changes and chat without being told; its `proposals` list says how each was resolved

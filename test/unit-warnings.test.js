@@ -114,3 +114,21 @@ test("a clean table has no warnings", () => {
   a.x += 3;
   assert.deepEqual(E.unitWarnings(s, opts()), []);
 });
+
+test("placement checks pass over far-off units but still catch overlaps, too-close enemies and engagement", () => {
+  const rule = { action: "drop in", enemy: 9 };
+  const mine = inf(1, "p1", 10, 10, 1), friend = inf(2, "p1", 30, 10, 1), enemy = inf(3, "p2", 10, 40, 1);
+  const s = game([mine, friend, enemy]);
+  const at = (x, y) => E.placementError(s, mine, { x, y, angle: 0 }, rule);
+  assert.equal(at(10, 10), null, "far from everything");
+  assert.match(at(30.5, 10), /^Models overlap Squad 2/);
+  assert.equal(at(30 - 1.02, 10), null, "bases just apart do not overlap");
+  // 9″ between edges straight on is too close; edges more than 9″ apart diagonally (boxes nearer than 9″) are not.
+  assert.match(at(10, 40 - 1 - 9), /^Too close to Squad 3/);
+  const diag = 10.3 / Math.SQRT2; // edges 9.3″ apart, boxes about 8.9″
+  assert.equal(at(10 - diag, 40 - diag), null, "a diagonal gap over 9″ is far enough");
+  // Disembarking: within engagement range of an enemy.
+  const ride = inf(4, "p1", 0, 0, 1, { locationState: "embarked", transportId: 2 });
+  const s2 = game([ride, friend, inf(5, "p2", 33, 10, 1)]);
+  assert.match(E.placementError(s2, ride, { x: 31.5, y: 10, angle: 0 }, { action: "disembark", disembark: 3, engage: 2 }), /^Within engagement range \(2″\) of Squad 5/);
+});

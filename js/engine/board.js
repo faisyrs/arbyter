@@ -102,9 +102,22 @@ export function sideRole(setup, side) {
 
 /* ---------- placement checks (moved from the MCP) ---------- */
 
+/** Model polygons with their bounding boxes, so a pair far apart is passed over without working out its distance. */
+const boxed = (polys) => polys.map((poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return { poly, x0, y0, x1, y1 };
+});
+/** Is any model of `as` within distance `d` of any model of `bs` (by `cmp`, "<" or "<=")? The boxes' gap is never more
+    than the models' distance, so a pair whose boxes are farther apart than d is not checked. */
+const anyWithin = (as, bs, d, cmp) => as.some((a) => bs.some((b) => {
+  if (Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1)) > d) return false;
+  const dist = polyDistance(a.poly, b.poly);
+  return cmp === "<" ? dist < d : dist <= d;
+}));
 export function placementError(state, u, p, rule) {
   const W = Number(state.board?.width || 44), H = Number(state.board?.height || 60);
-  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat();
+  const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat(), own = boxed(polys);
   if (points.some(([x, y]) => x < -EPS || x > W + EPS || y < -EPS || y > H + EPS)) return "All models must be on the battlefield.";
   const units = state.units;
   if (rule.action === "disembark") {
@@ -114,15 +127,15 @@ export function placementError(state, u, p, rule) {
     if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "″ of transport.";
     const er = rule.engage ?? ENGAGEMENT_RANGE;
     for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
-      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < er - EPS) return "Within engagement range (" + er + "″) of " + v.name + ".";
+      if (anyWithin(boxed(polys), boxed(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "″) of " + v.name + ".";
   } else {
     if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
       return "Entire unit must be wholly within " + rule.edge + "″ of one battlefield edge.";
     for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
-      for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) <= rule.enemy + EPS) return "Too close to " + v.name + " (must be more than " + rule.enemy + "″).";
+      if (anyWithin(own, boxed(modelPolygons(v)), rule.enemy + EPS, "<=")) return "Too close to " + v.name + " (must be more than " + rule.enemy + "″).";
   }
   for (const v of units.filter((v) => v.id !== u.id && v.locationState === "deployed"))
-    for (const a of polys) for (const b of modelPolygons(v)) if (polyDistance(a, b) < EPS) return "Models overlap " + v.name + ".";
+    if (anyWithin(own, boxed(modelPolygons(v)), EPS, "<")) return "Models overlap " + v.name + ".";
   return null;
 }
 
