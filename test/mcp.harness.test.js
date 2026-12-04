@@ -923,6 +923,7 @@ test("get_applicable_scoring in End of turn scores the end-of-turn conditions", 
 test("the rule and stratagem filters accept the End of turn phase", async () => {
   const t = await (await handler(new Request("https://x", { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }) }))).json();
   for (const n of ["search_rules", "get_stratagems"]) assert.ok(t.result.tools.find((x) => x.name === n).inputSchema.properties.phase.enum.includes("end"), n);
+  assert.match(t.result.tools.find((x) => x.name === "agent_notes").description, /\|end\b/, "notes can be scoped to End of turn");
   const r = await call("get_stratagems", { side: "p1", phase: "end" });
   assert.equal(r.error, undefined, r.error);
 });

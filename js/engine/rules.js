@@ -515,6 +515,17 @@ export function rosterRuleWarnings(plan, lib, opts = {}) {
 }
 
 /** Filter tagged rules. q: { event, phase (phaseOnly: leave out rules for any phase), turn ('yours'|'opponents'), condition, affects, text } (all optional, any-of within lists). */
+/** Whether a rule tagged with the end_of_turn event belongs to the End of turn phase: its text names the end of the turn,
+    or at least not the end of one particular phase ("at the end of your Shooting phase" has passed by End of turn). */
+const WHOSE = "(?:the |your |your opponent's |each |either player's |a |that )?";
+const TURN_END = new RegExp("end of " + WHOSE + "turn", "i");
+const PHASE_END = new RegExp("end of " + WHOSE + "(?:command|movement|shooting|charge|fight) phase", "i");
+export function endOfTurnRule(rule) {
+  // "until the end of the turn" is how long an effect lasts, not when the rule happens.
+  const txt = [rule.name, rule.summary, rule.text, rule.when_text, rule.target_text].filter(Boolean).join(" ").replace(/until (?:the )?end of [^.,;]*/gi, "");
+  return TURN_END.test(txt) || !PHASE_END.test(txt);
+}
+
 export function queryRules(rules, q = {}) {
   const list = (v) => (v == null ? null : [].concat(v).filter(Boolean));
   const list2 = (v) => list(v)?.map(canonicalTag) ?? null;

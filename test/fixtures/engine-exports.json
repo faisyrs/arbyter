@@ -89,6 +89,7 @@
  "dispositionName",
  "drawSecondary",
  "effectName",
+ "endOfTurnRule",
  "endTerrainIssues",
  "engagedUnits",
  "entryMoment",

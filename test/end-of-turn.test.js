@@ -74,6 +74,7 @@ test("the AI is guided through End of turn", () => {
   assert.match(E.PHASE_GUIDE.end.yours, /CP/);
   assert.match(E.PHASE_GUIDE.end.yours, /op:"phase", to:"next"/);
   assert.ok(E.PHASE_GUIDE.end.opponents);
+  assert.match(E.PHASE_GUIDE.end.yours, /search_rules event=\['end_of_turn'\]/);
 });
 
 test("the app opens Objectives on entering End of turn and passes the turn from it", () => {
@@ -82,4 +83,20 @@ test("the app opens Objectives on entering End of turn and passes the turn from 
   assert.match(src, /"Pass the turn to "/);
   assert.match(src, /"End the battle"/);
   assert.doesNotMatch(src, /endTurn = t\.phase === "fight"/);
+});
+
+test("End of turn rules are those tied to the end of the turn, not to the end of a phase", () => {
+  const rules = [
+    { name: "Last Word", summary: "At the end of your turn, one unit may make a Normal move of D6″." },
+    { name: "Parting Volley", summary: "At the end of your opponent's Shooting phase, one unit may shoot." },
+    { name: "Hold Fast", summary: "At the end of the Fight phase, each engaged unit gains 1 OC until the end of the turn." },
+    { name: "Regroup", summary: "At the end of your Movement phase, a unit may embark." },
+  ];
+  const hits = E.queryRules(rules, { event: "end_of_turn" });
+  assert.deepEqual(hits.map((r) => r.name), ["Last Word", "Parting Volley", "Hold Fast", "Regroup"], "the tag matches all four");
+  assert.deepEqual(hits.filter(E.endOfTurnRule).map((r) => r.name), ["Last Word"]);
+});
+
+test("the app's End of turn tips leave out end-of-phase rules", () => {
+  assert.match(appSource(), /E\.endOfTurnRule/);
 });

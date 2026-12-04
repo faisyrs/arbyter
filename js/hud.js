@@ -2561,7 +2561,7 @@ async function phaseRules(phase, active) {
   const hits = E.SIDES.flatMap((side) => {
     const all = E.rulesForUnit(lib, [], { detachment: E.playerSetup(st, side).detachment || null, faction: E.sideFaction(st, side) }).filter((r) => ["army", "detachment", "stratagem"].includes(r.kind));
     const mine = side === active;
-    return E.queryRules(all, { ...q, turn: mine ? "yours" : "opponents" }).filter((r) => mine || r.turn === "opponents").map((r) => (mine ? r : { ...r, name: r.name + " (" + SIDE_SHORT[side] + ")" }));
+    return E.queryRules(all, { ...q, turn: mine ? "yours" : "opponents" }).filter((r) => (mine || r.turn === "opponents") && (phase !== "end" || E.endOfTurnRule(r))).map((r) => (mine ? r : { ...r, name: r.name + " (" + SIDE_SHORT[side] + ")" }));
   });
   showTips(E.PHASE_LABEL[phase] + " phase rules", hits.slice(0, 12), hits.length);
 }
