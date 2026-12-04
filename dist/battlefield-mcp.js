@@ -3198,7 +3198,8 @@ function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
   if (!zone) return null;
   return modelPolygons(u, x, y, angle).every((poly) => polyWithin(poly, zone));
 }
-var polyWithin = (poly, zone) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02);
+var footprintWithin = (poly, zone) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02);
+var polyWithin = footprintWithin;
 function deploymentIssues(state2, u, zone, { coherent = true } = {}) {
   return deploymentProblems(state2, u, zone, { coherent }).map((x) => x.text);
 }
@@ -3429,7 +3430,7 @@ function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
   return [...byUnit.keys()];
 }
 var DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos(k * Math.PI / 12), Math.sin(k * Math.PI / 12)]);
-var RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25)];
+var RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25), ...Array.from({ length: 12 }, (_, k) => 6.5 + k * 0.5)];
 
 // js/engine/history.js
 var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));

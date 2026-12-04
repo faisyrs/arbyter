@@ -235,13 +235,15 @@ window.resetToStart = (u, mi = -1) => {
   commit("move", u.name + " back to start");
 };
 /** Fix Unit (the unit menu): the engine rearranges the unit and the units attached with it (E.fixUnit), with the table's
-    terrain and the unit's rules. A full solution is applied and saved. Otherwise a sheet lists what is still wrong with
+    terrain, the unit's rules and, while deploying, its deployment zone. A unit with nothing wrong is left alone ("Nothing
+    to fix"); a full solution is applied and saved. Otherwise a sheet lists what is still wrong with
     the best try: Keep best try applies and saves it (the Unit warnings layer then shows what is left), Reset leaves the
     unit as it was. */
 window.fixUnit = (u) => {
   if (!u || replay || u.locationState !== "deployed") return;
   if (refuseMove()) return; // the rules say which checks are lifted: no fix without them
-  const r = E.fixUnit(gs(), u.id, terrain(), { rulesOf: (v) => unitRules(unitById(v.id) || v) });
+  if (window.canDrag?.(u) === false) { if (!refuseMove()) toast(u.name + " can't move now, so Fix Unit leaves it as it is."); return; } // only a unit the player may move now
+  const st = gs(), r = E.fixUnit(st, u.id, terrain(), { rulesOf: (v) => unitRules(unitById(v.id) || v), zoneOf: warnZones(st) });
   const name = membersOf(u).map((v) => v.name).join(" + ") || u.name;
   const keep = (why) => {
     snap();
@@ -249,6 +251,7 @@ window.fixUnit = (u) => {
     for (const v of membersOf(unitById(u.id))) measureOrigin(v);
     commit("move", why);
   };
+  if (r.ok && !r.moved) { toast("Nothing to fix: " + name + " has no overlaps, terrain, range, allowance or coherency problems."); return; }
   if (r.ok) { keep("Fix Unit · " + name); return; }
   const SHOWN = 12, rest = r.issues.length - SHOWN;
   sheet("Fix Unit can't find a full solution", (b, _rb, d) => {

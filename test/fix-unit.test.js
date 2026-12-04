@@ -200,3 +200,48 @@ test("on a ruin, a model on the wall strip comes off it and models on the floor 
   assert.deepEqual(E.endTerrainIssues(ctx, v, v.x, v.y), []);
   for (const i of [0, 1]) assert.ok(Math.hypot(r.positions[i].x - before[i].x, r.positions[i].y - before[i].y) < 1e-9, "model " + (i + 1) + " on the floor stays");
 });
+
+test("in the Fight phase an engaged unit stays engaged: only the overlap is fixed", () => {
+  const s = started([inf(1, "p1", 20, 31.3, 3), inf(2, "p2", 20, 30, 1)]);
+  s.turn.phase = "fight";
+  moveTo(s, 1, 20, 31.3, [[-0.5, 0], [0, 0], [0.5, 0]]);
+  const ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx);
+  assert.ok(!overlaps(t));
+  assert.ok(E.moveCheck(t, t.units[0], ctx).issues.some((i) => i.check === "end_engaged"), "still within engagement range");
+  assert.ok(r.positions.every((p) => p.y < 33.5), "nobody stepped back out of combat: " + JSON.stringify(r.positions));
+});
+
+test("a unit dragged 4″ into a wall walks back out the side it came in", () => {
+  const ctx = E.terrainContext([dense("w", sq(10, 5, 16, 25))]);
+  const s = started([inf(1, "p1", 5, 15, 5, { models: Array.from({ length: 5 }, (_, i) => ({ mid: i + 1, x: 0, y: (i - 2) * 1.4 })) })]);
+  moveTo(s, 1, 9.37 + 4, 15, Array.from({ length: 5 }, (_, i) => [0, (i - 2) * 1.4]));
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.ok(r.positions.every((p) => p.x < 10), "out on the west side: " + JSON.stringify(r.positions));
+});
+
+test("while deploying, the fix keeps every model wholly within the deployment zone", () => {
+  const zone = [[0, 0], [44, 0], [44, 12], [0, 12]];
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [inf(1, "p1", 20, 11, 5)] });
+  E.startDeployment(s, { attacker: "p1" });
+  assert.ok(E.deploymentStatus(s).active);
+  moveTo(s, 1, 20, 11.2, [[0, 0], [0.4, 0], [0.8, 0], [1.2, 0], [1.6, 0]]);
+  E.resetOrigin(s.units[0]);
+  const r = E.fixUnit(s, 1, E.terrainContext([]), { zoneOf: () => zone });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, E.terrainContext([])), u = t.units[0];
+  assert.ok(u.models.every((m) => E.footprintWithin(E.modelPolygon(u, m), zone)), "all inside the zone");
+  assert.ok(!overlaps(t));
+});
+
+test("a unit with nothing wrong comes back ok and not moved", () => {
+  const s = started([inf(1, "p1", 20, 30, 3)]);
+  const r = E.fixUnit(s, 1, E.terrainContext([]));
+  assert.equal(r.ok, true); assert.equal(r.moved, false);
+  const s2 = started([inf(1, "p1", 20, 30, 3)]);
+  moveTo(s2, 1, 21, 30, [[0, 0], [0.5, 0], [1, 0]]);
+  assert.equal(E.fixUnit(s2, 1, E.terrainContext([])).moved, true);
+});

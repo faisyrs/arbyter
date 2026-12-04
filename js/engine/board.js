@@ -80,7 +80,8 @@ export function whollyWithin(u, zone, x = u.x, y = u.y, angle = u.angle ?? 0) {
   return modelPolygons(u, x, y, angle).every((poly) => polyWithin(poly, zone));
 }
 /** One model's footprint wholly within the zone (a point on its edge, to 0.02″, counts as within). */
-const polyWithin = (poly, zone) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02);
+export const footprintWithin = (poly, zone) => poly.every((p) => insidePoly(p, zone) || pointPoly(p, zone) < 0.02);
+const polyWithin = footprintWithin;
 
 /** What is wrong with a unit's spot during deployment (it has no movement budget then): outside its deployment zone
  *  (when the zone is known), within 8" of an enemy model, overlapping another model, or out of coherency. */

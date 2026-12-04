@@ -5,7 +5,7 @@ import { EPS, centresOf, convexHull, footprintTerrain, modelCenter, modelPolygon
 import { unitMembers } from "./datasheets.js";
 import { ENGAGEMENT_RANGE, allowance, deploymentStatus, isOnTable, resetOrigin } from "./state.js";
 import { END_ENGAGED_KINDS, extendRoutes, moveCheck, moveCost, moveLifts, moveType, routesOf, tidyPath } from "./routes.js";
-import { coherency } from "./board.js";
+import { coherency, footprintWithin } from "./board.js";
 
 const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1);
 const sameId = (a, b) => String(a) === String(b);
@@ -50,7 +50,7 @@ const GAP = 0.02; // inches: how far apart a push leaves two bases, and the marg
 const HULL_STEPS = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3]; // inches the group's outline may grow by
 const MAX_ITER = 60;
 const DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos((k * Math.PI) / 12), Math.sin((k * Math.PI) / 12)]);
-const RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25)];
+const RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25), ...Array.from({ length: 12 }, (_, k) => 6.5 + k * 0.5)];
 
 const boundsOf = (poly) => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -101,28 +101,32 @@ function separation(a, b, m = 0) {
 /**
  * Fix Unit: rearrange the models of unit `unitId` and the units attached with it so that none overlaps another model,
  * stands on terrain a move may not end on (endTerrainIssues; unless a rule lifts `end_terrain`), ends within engagement
- * range of an enemy when its move kind may not (unless a rule lifts `end_engaged`), leaves the board, or goes further
- * than its allowance from where its move began; and so the unit is in coherency. Models move as little as they can and
- * stay inside the group's outline, grown by up to 3″ when they must.
- * ctx: the terrain context; rules: the rules that can lift a check (or rulesOf(u), per member).
- * Returns { ok, positions: [{ unit, mid, x, y }] (every model's centre), issues: [{ text, unit, mid }] }: ok when nothing
- * is left wrong; otherwise the best try (fewest problems, then least movement) and what is still wrong with it (mid
- * null: the unit as a whole). The positions are what the `fix_unit` action takes.
+ * range of an enemy it was not already engaged with when its move kind may not (unless a rule lifts `end_engaged`),
+ * leaves the board, goes further than its allowance from where its move began, or (while deploying) leaves its
+ * deployment zone; and so the unit is in coherency. Models move as little as they can and stay inside the outline of
+ * where they stand and where their move began, grown by up to 3″ when they must.
+ * ctx: the terrain context; rules: the rules that can lift a check (or rulesOf(u), per member); zoneOf(u): the unit's
+ * deployment zone, or null.
+ * Returns { ok, moved, positions: [{ unit, mid, x, y }] (every model's centre), issues: [{ text, unit, mid }] }: ok when
+ * nothing is left wrong; otherwise the best try (fewest problems, then least movement) and what is still wrong with it
+ * (mid null: the unit as a whole). moved: whether any model is placed away from where it stands. The positions are what
+ * the `fix_unit` action takes.
  */
-export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {}) {
+export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null } = {}) {
   const ruleFor = rulesOf || (() => rules);
   const u0 = (state.units || []).find((v) => sameId(v.id, unitId));
   if (!u0 || !isOnTable(u0)) return { ok: false, positions: [], issues: [{ text: "The unit is not on the table", unit: unitId, mid: null }] };
   const group = unitMembers(state, u0).filter(isOnTable), ids = new Set(group.map((v) => String(v.id)));
   const W = Number(state.board?.width) || 44, H = Number(state.board?.height) || 60;
   const ER = ENGAGEMENT_RANGE, RANGE = RULESET.coherency.range, SPREAD = RULESET.coherency.maxSpread;
+  const deploying = deploymentStatus(state).active;
 
   // Each member: the checks its rules lift for its kind of move, and what its move has cost so far.
   const members = group.map((v) => {
     const kind = moveType(state, v), { lifted } = moveLifts(ruleFor(v) ?? [], kind, v.moveTicks || []);
     const hasOrigin = !!v.origin && v.origin.models?.length === v.models.length, al = allowance(v);
     const mc = hasOrigin && al != null ? moveCost(state, v, ctx, lifted) : null;
-    return { v, routes: routesOf(v), lifted, terrain: !lifted.has("end_terrain"), engage: !lifted.has("end_engaged") && END_ENGAGED_KINDS.includes(kind), hasOrigin, al, mc };
+    return { v, routes: routesOf(v), zone: deploying ? zoneOf(v) || null : null, lifted, terrain: !lifted.has("end_terrain"), engage: !lifted.has("end_engaged") && END_ENGAGED_KINDS.includes(kind), hasOrigin, al, mc };
   });
   // Each living model: its footprint about its centre, and how far from where it may go (its anchor). A model measures
   // from where its move began, unless its route has corners and costs more than the straight line: then it has what is
@@ -137,11 +141,11 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
       const anchor = straight ? { x: origin.x, y: origin.y } : { x: c.x, y: c.y };
       const limit = mem.al == null ? Infinity : straight ? mem.al : Math.max(0, mem.al - used.cost);
       const xs = shape.map((p) => p[0]), ys = shape.map((p) => p[1]);
-      items.push({ mem, v: mem.v, i, mid: midOf(mem.v, i), shape, conv: convexHull(shape),
+      items.push({ mem, v: mem.v, i, origin: { x: origin.x, y: origin.y }, mid: midOf(mem.v, i), shape, conv: convexHull(shape),
         r: Math.max(...shape.map(([x, y]) => Math.hypot(x, y))), rin: inRadius(convexHull(shape)), minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys), p0: c, anchor, limit });
     });
   const positionsOf = (ps) => items.map((it, k) => ({ unit: it.v.id, mid: it.mid, x: ps[k].x, y: ps[k].y }));
-  if (!items.length) return { ok: true, positions: [], issues: [] };
+  if (!items.length) return { ok: true, moved: false, positions: [], issues: [] };
 
   // What a model may not touch, culled to what is within its reach: other units' models (enemies also for engagement).
   const maxR = Math.max(...items.map((it) => it.r)), reach = 12 + ER + maxR;
@@ -154,11 +158,17 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
       const poly = modelPolygon(v, m), b = boundsOf(poly);
       if (boxGap(b, area) > 0) continue;
       const conv = convexHull(poly), c = { x: poly.reduce((t, p) => t + p[0], 0) / poly.length, y: poly.reduce((t, p) => t + p[1], 0) / poly.length };
-      others.push({ poly, conv, b, c, r: Math.max(...poly.map(([x, y]) => Math.hypot(x - c.x, y - c.y))), rin: inRadius(conv, c.x, c.y), enemy: v.side !== u0.side });
+      others.push({ poly, conv, b, c, r: Math.max(...poly.map(([x, y]) => Math.hypot(x - c.x, y - c.y))), rin: inRadius(conv, c.x, c.y), enemy: v.side !== u0.side, unit: String(v.id), name: v.name });
     }
   }
+  // The enemy units each model was already engaged with: where its move began, and, outside the Movement phase (where
+  // no move into combat is being corrected), where it stands. A fix never pushes a model away from them.
+  const engagedAt = (it, p) => others.filter((o) => o.enemy && within({ c: p, r: it.r, rin: it.rin, poly: it.shape.map(([x, y]) => [x + p.x, y + p.y]) }, o, ER + EPS)).map((o) => o.unit);
+  const inCombatAlready = state.turn?.phase !== "movement";
+  for (const it of items) it.engagedWith = new Set([...engagedAt(it, it.origin), ...(inCombatAlready ? engagedAt(it, it.p0) : [])]);
   // The group's outline (convex hull) as half-planes { x, y, c }: n·p <= c inside; and each model's reach along each normal.
-  const outline = convexHull(items.flatMap((it) => it.shape.map(([x, y]) => [x + it.p0.x, y + it.p0.y])));
+  // Where the models stand and where their move began: stepping back along the move is always inside it.
+  const outline = convexHull(items.flatMap((it) => [it.p0, it.origin].flatMap((p) => it.shape.map(([x, y]) => [x + p.x, y + p.y]))));
   const mid0 = outline.reduce((s, p) => ({ x: s.x + p[0] / outline.length, y: s.y + p[1] / outline.length }), { x: 0, y: 0 });
   const planes = outline.length < 3 ? [] : outline.map((p, i) => {
     const q = outline[(i + 1) % outline.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1;
@@ -190,15 +200,17 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
       if (d > it.limit) { const s = d > 0 ? it.limit / d : 0; p.x = it.anchor.x + dx * s; p.y = it.anchor.y + dy * s; }
     }
   };
-  /** Does model k at p touch something that does not move: another unit's model, terrain it may not end on, or (when
-      its move may not end there) an enemy model's engagement range? */
+  /** Does model k at p touch something that does not move: another unit's model, terrain it may not end on, (when its
+      move may not end there) the engagement range of an enemy it was not already engaged with, or (while deploying) the
+      edge of its deployment zone? */
   const blocked = (k, p) => {
     const it = items[k], d = disc(k, p), b = boxAt(k, p);
     for (const o of others) {
       const g = boxGap(b, o.b);
       if (g <= GAP && within(d, o, GAP / 2)) return true;
-      if (o.enemy && it.mem.engage && g <= ER + GAP && within(d, o, ER + GAP)) return true;
+      if (o.enemy && it.mem.engage && !it.engagedWith.has(o.unit) && g <= ER + GAP && within(d, o, ER + GAP)) return true;
     }
+    if (it.mem.zone && !footprintWithin(polyAt(k, p), it.mem.zone)) return true;
     return it.mem.terrain && footprintTerrain(ctx, polyAt(k, p)).length > 0;
   };
   const touching = (j, k, ps) => within(disc(j, ps[j]), disc(k, ps[k]), EPS);
@@ -254,7 +266,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
 
   /** One push-apart with the outline grown by `grow`: from where the models stand, until nothing moves or it looks right. */
   const solve = (grow) => {
-    const ps = items.map((it) => ({ ...it.p0 })), stuck = new Set();
+    const ps = items.map((it) => ({ ...it.p0 }));
     for (let iter = 0; iter < MAX_ITER; iter++) {
       const before = ps.map((p) => ({ ...p }));
       // Apart from each other: each of an overlapping pair goes half the way.
@@ -281,7 +293,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
         }
         project(k, ps[k], grow);
         // Out of terrain and engagement range: to the nearest free place.
-        if (!stuck.has(k) && blocked(k, ps[k])) { const q = escape(k, ps, grow); if (q) ps[k] = q; else stuck.add(k); }
+        if (blocked(k, ps[k])) { const q = escape(k, ps, grow); if (q) ps[k] = q; }
         // Back into coherency: a stray model goes toward its nearest fellow model until it is in range.
         if (items.length > 1) {
           const [j, gap] = nearestMate(k, ps);
@@ -302,6 +314,8 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
   // The engine's own checks of an arrangement, on a copy of the group placed there: what is still wrong with it.
   const legKey = (is) => is.check + "|" + (is.against ?? "") + "|" + is.model;
   const legBefore = new Map(group.map((v) => [String(v.id), new Set(moveCheck(state, v, ctx, { rules: ruleFor(v) ?? [] }).issues.map(legKey))]));
+  // An end_engaged problem with an enemy the model was already engaged with is not the fix's to solve.
+  const engagedBefore = (v, is) => { const it = items.find((x) => sameId(x.v.id, v.id) && x.i === is.model); return !!it && others.some((o) => o.name === is.against && it.engagedWith.has(o.unit)); };
   const LEGS = new Set(["pass_models", "cross_dense", "cross_solid", "off_board"]);
   const TERRAIN_WORD = { solid: "solid terrain", low: "low terrain", piece: "a terrain piece" };
   const validate = (ps) => {
@@ -313,7 +327,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
       const mem = members.find((x) => sameId(x.v.id, v.id)), chk = moveCheck(copy, v, ctx, { rules: ruleFor(mem.v) ?? [] });
       for (const is of chk.issues) {
         const text = is.text.replace(/ \(model \d+(, leg \d+)?\)$/, "");
-        if (is.check === "end_engaged") issues.push({ text: label(v, is.model) + ": " + text, unit: v.id, mid: midOf(v, is.model) });
+        if (is.check === "end_engaged") { if (!engagedBefore(v, is)) issues.push({ text: label(v, is.model) + ": " + text, unit: v.id, mid: midOf(v, is.model) }); }
         else if (LEGS.has(is.check) && !legBefore.get(String(v.id)).has(legKey(is)) && !issues.some((x) => x.unit === v.id && x.mid === midOf(v, is.model) && x.text.endsWith(text)))
           issues.push({ text: label(v, is.model) + ": " + text, unit: v.id, mid: midOf(v, is.model) });
         else if (is.check === "allowance") {
@@ -326,6 +340,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
         if (m.slain) return;
         const poly = modelPolygon(v, m);
         if (poly.some(([x, y]) => x < -EPS || y < -EPS || x > W + EPS || y > H + EPS)) issues.push({ text: label(v, i) + ": off the battlefield", unit: v.id, mid: midOf(v, i) });
+        if (mem.zone && !footprintWithin(poly, mem.zone)) issues.push({ text: label(v, i) + ": not wholly within its deployment zone", unit: v.id, mid: midOf(v, i) });
         if (mem.terrain) for (const t of footprintTerrain(ctx, poly)) issues.push({ text: label(v, i) + ": would end on " + TERRAIN_WORD[t], unit: v.id, mid: midOf(v, i) });
       });
     }
@@ -353,7 +368,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
   const tries = [{ ps: start, quick: problems(start, 0), moved: 0 }];
   if (!tries[0].quick) {
     const issues = validate(start);
-    if (!issues.length) return { ok: true, positions: positionsOf(start), issues: [] };
+    if (!issues.length) return { ok: true, moved: false, positions: positionsOf(start), issues: [] };
     tries[0].issues = issues;
   }
   for (const grow of HULL_STEPS) {
@@ -361,12 +376,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null } = {})
     tries.push(t);
     if (quick) continue;
     t.issues = validate(ps);
-    if (!t.issues.length) return { ok: true, positions: positionsOf(ps), issues: [] };
+    if (!t.issues.length) return { ok: true, moved: t.moved > 1e-9, positions: positionsOf(ps), issues: [] };
   }
   // No full solution: of the tries that look best, the one with the fewest problems, then the least movement.
   const byQuick = [...tries].sort((a, b) => a.quick - b.quick || a.moved - b.moved).slice(0, 3);
   if (!byQuick.includes(tries[0])) byQuick.push(tries[0]);
   for (const t of byQuick) t.issues ??= validate(t.ps);
   const best = byQuick.sort((a, b) => a.issues.length - b.issues.length || a.moved - b.moved)[0];
-  return { ok: false, positions: positionsOf(best.ps), issues: best.issues };
+  return { ok: false, moved: best.moved > 1e-9, positions: positionsOf(best.ps), issues: best.issues };
 }

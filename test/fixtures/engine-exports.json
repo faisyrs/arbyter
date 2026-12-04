@@ -113,6 +113,7 @@
  "fireQuery",
  "fixUnit",
  "footprintTerrain",
+ "footprintWithin",
  "footprintsFromSheet",
  "gearMatches",
  "genericModifiers",
