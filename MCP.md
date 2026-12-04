@@ -270,8 +270,10 @@ in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with
   `roster_import`, `terrain`, `layout`, `move_type` (`kind` from `E.MOVE_KINDS`: the type of the unit's current move, which
   picks the checks and rule exceptions that apply), `move_start` (a move of a chosen `mode` (`E.MOVE_MODES`) in any phase, with its
   own `allowance`; the unit can be dragged until the phase changes), `move_reset` (a unit, or one model with `model`, goes back to where its
-  current move began and the move leaves the log). Rules can lift move checks: the rule tag group `lifts` holds `"<check>"` or `"<check>:<move type>"`
-  strings (checks `pass_models`, `cross_dense`, `cross_solid`, `end_engaged`), derived from the rule text or given explicitly as a fourth
+  current move began and the move leaves the log), `fix_unit` (`positions` [{ unit, mid, x, y }], as `E.fixUnit` returns them:
+  each model of the unit and the units attached with it is put there, its route extended and tidied and the move costed; applied as
+  given, so a best try that still has problems can be kept). Rules can lift move checks: the rule tag group `lifts` holds `"<check>"` or `"<check>:<move type>"`
+  strings (checks `pass_models`, `cross_dense`, `cross_solid`, `end_engaged`, and `end_terrain`, ending on terrain a move may not end on, which only an explicit tag lifts), derived from the rule text or given explicitly as a fourth
   ability-row element `{ lifts: [...] }` or a `lifts` field. From text, a move type named in an earlier sentence of the same rule
   text carries to the lifting sentence; "cannot", "never", "does not" and "unable to" make no lift. A lift with a condition the engine can't
   check comes back from `E.moveLifts` as one reminder per rule, `{ rule, checks: [...], when }`, until the player ticks the rule.

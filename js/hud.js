@@ -234,6 +234,32 @@ window.resetToStart = (u, mi = -1) => {
   try { act({ type: "move_reset", unit: u.id, ...(mi >= 0 ? { model: mi } : {}) }); } catch (e) { if (e.rulesLocked) return; history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
   commit("move", u.name + " back to start");
 };
+/** Fix Unit (the unit menu): the engine rearranges the unit and the units attached with it (E.fixUnit), with the table's
+    terrain and the unit's rules. A full solution is applied and saved. Otherwise a sheet lists what is still wrong with
+    the best try: Keep best try applies and saves it (the Unit warnings layer then shows what is left), Reset leaves the
+    unit as it was. */
+window.fixUnit = (u) => {
+  if (!u || replay || u.locationState !== "deployed") return;
+  if (refuseMove()) return; // the rules say which checks are lifted: no fix without them
+  const r = E.fixUnit(gs(), u.id, terrain(), { rulesOf: (v) => unitRules(unitById(v.id) || v) });
+  const name = membersOf(u).map((v) => v.name).join(" + ") || u.name;
+  const keep = (why) => {
+    snap();
+    try { act({ type: "fix_unit", unit: u.id, positions: r.positions }); } catch (e) { if (e.rulesLocked) return; history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
+    for (const v of membersOf(unitById(u.id))) measureOrigin(v);
+    commit("move", why);
+  };
+  if (r.ok) { keep("Fix Unit · " + name); return; }
+  const SHOWN = 12, rest = r.issues.length - SHOWN;
+  sheet("Fix Unit can't find a full solution", (b, _rb, d) => {
+    b.append(el("p", {}, "The best try for " + name + " still has " + (r.issues.length === 1 ? "this problem" : "these problems") + ":"),
+      el("ul", { style: "margin:4px 0 8px;padding-left:18px;font-size:12.5px" }, r.issues.slice(0, SHOWN).map((i) => el("li", {}, i.text))),
+      el("p", { class: "muted", hidden: rest <= 0 }, "and " + rest + " more"),
+      el("div", { class: "btns" },
+        btn("Keep best try", () => { d.close(); keep("Fix Unit best try · " + name); }, { cls: "primary", title: "Move the models to the best try; the Unit warnings layer shows what is left" }),
+        btn("Reset", () => d.close(), { title: "Leave the unit as it was" })));
+  });
+};
 /** The readout's Back to start: the whole unit in Unit mode; in Model mode only the model last pressed (greyed out until
     one of this unit's models has been pressed). */
 function backToStart(u, dragged) {
@@ -988,7 +1014,7 @@ window.drawPendingProposals = function () {
    tidied by the engine. The check (cost, problems, move type, the rules that apply) is the engine's moveCheck, the same
    one the MCP server runs for the AI's moves. Every problem is a warning, never a block. */
 const KIND_LABEL = { move: "Move", advance: "Advance", fall_back: "Fall Back", charge: "Charge", pile_in: "Pile In", consolidate: "Consolidate", surge: "Surge", reactive: "Reactive move", other: "Other move" };
-const LIFT_LABEL = { pass_models: "moving through models", cross_dense: "crossing dense walls", cross_solid: "crossing solid terrain", end_engaged: "ending within engagement range" };
+const LIFT_LABEL = { pass_models: "moving through models", cross_dense: "crossing dense walls", cross_solid: "crossing solid terrain", end_engaged: "ending within engagement range", end_terrain: "ending on terrain" };
 const ROUTE_RED = "#ff5252";
 // The rules that can lift a move's checks: the unit's own and its attached units', the army's and the detachment's, built
 // as the MCP server builds them. They load as part of loading a game (and of opening the offline board); until they are

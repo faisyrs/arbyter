@@ -39,11 +39,12 @@ branch and no pull requests. Bugs and features are tracked in GitHub issues
   - `routes.js`: routed moves: the swept leg test, route tidying, cost, move type, terrain crossing, the move check
     and rule lifts.
   - `attack.js`: weapon keywords and the attack steps from dice.
+  - `fix.js`: Fix Unit: rearranging a unit's models so the move can end where they stand, and placing models by number.
   - `scoring.js`: scoring and secondaries. `agent.js`: guidance for AI players.
   - `history.js`: saved history as keyframes and field-level changes, and the app's memory of a game's history.
   Engine files import each other in one direction only (`test/engine-layers.test.js`): from the bottom,
   `vocabulary`, `terrain`, `corrections` and `history`; `geometry`; `datasheets`; `state`; `attack`, `rules`, `allocation`
-  and `steps`; `routes`; `log`, `firing`, `board`, `scoring` and `agent`; `turns`; `actions`. A function that
+  and `steps`; `routes`; `log`, `firing`, `board`, `scoring` and `agent`; `fix`; `turns`; `actions`. A function that
   needs a higher file moves up, or takes what it needs as an argument.
   - `actions.js`: `apply`/`applyAll`, the action vocabulary and the journal. Change a game only through an action
     (`E.apply` in the engine, `act()` in the HUD); board gestures record theirs with `E.recordAction`.

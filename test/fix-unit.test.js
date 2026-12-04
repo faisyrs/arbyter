@@ -1,0 +1,188 @@
+// Fix Unit: the engine rearranges a unit's models so none overlaps, stands on terrain it may not end on, ends within
+// engagement range when the move doesn't allow it, leaves the board or its allowance, and the unit stays in coherency.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../js/engine.js";
+
+const inf = (id, side, x, y, n = 5, extra = {}) => ({
+  id, name: "Crew" + id, side, x, y, angle: 0, move: 6, bonus: 0, footprint: { kind: "base", w: 32, l: 32 }, locationState: "deployed",
+  models: Array.from({ length: n }, (_, i) => ({ mid: i + 1, x: i * 1.4, y: 0 })), ...extra,
+});
+const started = (units, extra = {}) => {
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units, ...extra });
+  s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  for (const u of s.units) E.resetOrigin(u);
+  return s;
+};
+const sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+const dense = (id, ring) => ({ feature_id: id, feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [ring] } });
+/** Move unit `id`'s models to the given offsets from (x, y) after its origin was set, as a drag would. */
+const moveTo = (s, id, x, y, offsets) => {
+  const u = s.units.find((v) => v.id === id);
+  u.x = x; u.y = y;
+  offsets.forEach(([dx, dy], i) => { u.models[i].x = dx; u.models[i].y = dy; });
+  return u;
+};
+/** The state after the fix's positions are applied by the action. */
+const applied = (s, r, ctx) => E.apply(s, { type: "fix_unit", unit: r.unit ?? s.units[0].id, positions: r.positions }, { terrain: ctx }).state;
+const overlaps = (s) => {
+  const polys = s.units.filter(E.isOnTable).flatMap((u) => u.models.map((m) => E.modelPolygon(u, m)));
+  for (let i = 0; i < polys.length; i++) for (let j = i + 1; j < polys.length; j++) if (E.polyDistance(polys[i], polys[j]) < E.EPS) return true;
+  return false;
+};
+const within = (s, id) => {
+  const u = s.units.find((v) => v.id === id);
+  return u.models.every((m, i) => { const c = E.modelCenter(u, m), o = u.origin.models[i]; return Math.hypot(c.x - o.x, c.y - o.y) <= E.allowance(u) + 1e-6; });
+};
+
+test("overlapping models are pushed apart, within their allowance and in coherency", () => {
+  const s = started([inf(1, "p1", 20, 30, 5)]);
+  moveTo(s, 1, 22, 30, [[0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0]]);
+  const ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.deepEqual(r.issues, []);
+  assert.equal(r.positions.length, 5);
+  for (const p of r.positions) assert.ok(p.unit === 1 && p.mid >= 1 && Number.isFinite(p.x) && Number.isFinite(p.y));
+  const t = applied(s, r, ctx);
+  assert.ok(!overlaps(t));
+  assert.ok(within(t, 1));
+  assert.ok(E.coherency(t, t.units[0]).ok);
+});
+
+test("a unit with nothing wrong is ok and nothing moves", () => {
+  const s = started([inf(1, "p1", 20, 30, 3)]);
+  const before = s.units[0].models.map((m) => E.modelCenter(s.units[0], m));
+  const r = E.fixUnit(s, 1, E.terrainContext([]));
+  assert.equal(r.ok, true);
+  r.positions.forEach((p, i) => { assert.ok(Math.abs(p.x - before[i].x) < 1e-9 && Math.abs(p.y - before[i].y) < 1e-9); });
+});
+
+test("a model on a dense piece's wall is pushed off it", () => {
+  const ctx = E.terrainContext([dense("w", sq(10, 10, 14, 14))]);
+  const s = started([inf(1, "p1", 5, 12, 3)]);
+  moveTo(s, 1, 8, 12, [[0, 0], [1.4, 0], [2.8, 0]]); // the third model's base reaches 1.4″ into the piece
+  assert.ok(E.endTerrainIssues(ctx, s.units[0], s.units[0].x, s.units[0].y).length, "it starts on the piece");
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx), u = t.units[0];
+  assert.deepEqual(E.endTerrainIssues(ctx, u, u.x, u.y), []);
+  assert.ok(!overlaps(t) && within(t, 1) && E.coherency(t, u).ok);
+});
+
+test("a model on a solid obstacle is pushed off it", () => {
+  const s = started([inf(1, "p1", 5, 30, 3)], { obstacles: [{ kind: "solid", polygon: [[10, 28], [13, 28], [13, 32], [10, 32]] }] });
+  const ctx = E.terrainContext([], s.obstacles);
+  moveTo(s, 1, 8.5, 30, [[0, 0], [1.4, 0], [2.4, 0]]);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx), u = t.units[0];
+  assert.deepEqual(E.endTerrainIssues(ctx, u, u.x, u.y), []);
+});
+
+test("a rule that lifts the end-of-move terrain check lets the model stay on the piece", () => {
+  const ctx = E.terrainContext([dense("w", sq(10, 10, 14, 14))]);
+  const s = started([inf(1, "p1", 5, 12, 3)]);
+  moveTo(s, 1, 8, 12, [[0, 0], [1.4, 0], [2.8, 0]]);
+  const before = s.units[0].models.map((m) => E.modelCenter(s.units[0], m));
+  const rules = [{ name: "Phase Step", summary: "Ghostly.", lifts: ["end_terrain"] }];
+  const r = E.fixUnit(s, 1, ctx, { rules });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  r.positions.forEach((p, i) => { assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y) < 1e-9, "model " + p.mid + " stays"); });
+  assert.ok(!E.moveCheck(s, s.units[0], ctx, { rules }).issues.some((i) => i.check === "end_terrain"), "the move check honours the lift too");
+  assert.ok(E.moveCheck(s, s.units[0], ctx).issues.some((i) => i.check === "end_terrain"), "without the rule it is flagged");
+});
+
+test("a model within engagement range after a normal move is pushed out of it", () => {
+  const s = started([inf(1, "p1", 20, 37, 3), inf(2, "p2", 20, 30, 1)]);
+  moveTo(s, 1, 20, 32.6, [[-1.4, 0], [0, 0], [1.4, 0]]); // middle model's base 1.34″ from the enemy's
+  const ctx = E.terrainContext([]);
+  assert.ok(E.moveCheck(s, s.units[0], ctx).issues.some((i) => i.check === "end_engaged"));
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx);
+  assert.ok(!E.moveCheck(t, t.units[0], ctx).issues.some((i) => i.check === "end_engaged"));
+  assert.ok(within(t, 1) && E.coherency(t, t.units[0]).ok);
+});
+
+test("on a charge a model may end within engagement range, so it is left there", () => {
+  const s = started([inf(1, "p1", 20, 37, 3), inf(2, "p2", 20, 30, 1)]);
+  const u = moveTo(s, 1, 20, 32.6, [[-1.4, 0], [0, 0], [1.4, 0]]);
+  u.moveKind = "charge";
+  const before = u.models.map((m) => E.modelCenter(u, m));
+  const r = E.fixUnit(s, 1, E.terrainContext([]));
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  r.positions.forEach((p, i) => { assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y) < 1e-9); });
+});
+
+test("a stray model is brought back into coherency", () => {
+  const s = started([inf(1, "p1", 20, 30, 4)]);
+  moveTo(s, 1, 21, 30, [[0, 0], [1.4, 0], [2.8, 0], [7, 0]]); // the last model is 2.94″ from the rest
+  assert.equal(E.coherency(s, s.units[0]).ok, false);
+  const r = E.fixUnit(s, 1, E.terrainContext([]));
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, E.terrainContext([]));
+  assert.ok(E.coherency(t, t.units[0]).ok && within(t, 1) && !overlaps(t));
+});
+
+test("when nothing fits, the best try comes back not ok, with its problems by unit and model", () => {
+  // No allowance left: the overlapping models cannot move at all.
+  const s = started([inf(1, "p1", 20, 30, 3, { move: 0 })]);
+  moveTo(s, 1, 20, 30, [[0, 0], [0.5, 0], [1.0, 0]]);
+  E.resetOrigin(s.units[0]);
+  const r = E.fixUnit(s, 1, E.terrainContext([]));
+  assert.equal(r.ok, false);
+  assert.equal(r.positions.length, 3);
+  assert.ok(r.issues.length > 0);
+  for (const i of r.issues) assert.ok(typeof i.text === "string" && i.text && i.unit === 1, JSON.stringify(i));
+  assert.ok(r.issues.some((i) => i.mid != null && /overlaps/.test(i.text)), JSON.stringify(r.issues));
+});
+
+test("an impossible terrain case returns the try with the fewest problems", () => {
+  // The whole unit stands deep inside a wall it may not end on, with too little allowance to leave it.
+  const ctx = E.terrainContext([dense("w", sq(10, 10, 30, 30))]);
+  const s = started([inf(1, "p1", 20, 20, 2, { move: 1 })]);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => /terrain piece/.test(i.text) && i.mid != null), JSON.stringify(r.issues));
+});
+
+test("the fix_unit action places the models, extends their routes and costs the move", () => {
+  const s = started([inf(1, "p1", 20, 30, 3)]);
+  moveTo(s, 1, 22, 30, [[0, 0], [0.5, 0], [1, 0]]);
+  const ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 1, ctx), t = applied(s, r, ctx), u = t.units[0];
+  r.positions.forEach((p) => { const i = u.models.findIndex((m) => m.mid === p.mid), c = E.modelCenter(u, u.models[i]); assert.ok(Math.hypot(c.x - p.x, c.y - p.y) < 1e-9); });
+  assert.equal(u.routes.length, 3);
+  u.routes.forEach((route, i) => { const c = E.modelCenter(u, u.models[i]), l = route[route.length - 1]; assert.ok(Math.hypot(l[0] - c.x, l[1] - c.y) < 1e-9); });
+  assert.equal(u.moveCost, E.moveCheck(t, u, ctx).cost);
+  assert.ok(E.ACTION_TYPES.includes("fix_unit") && !E.AGENT_ACTIONS.includes("fix_unit"));
+  assert.throws(() => E.apply(s, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 9, x: 1, y: 1 }] }), /model/);
+});
+
+test("a leader and its bodyguard are fixed together", () => {
+  const body = inf(1, "p1", 20, 30, 3), lead = inf(2, "p1", 17, 30, 1, { attachedTo: 1 });
+  const s = started([body, lead]);
+  moveTo(s, 1, 22, 30, [[0, 0], [1.4, 0], [2.8, 0]]);
+  moveTo(s, 2, 22.3, 30, [[0, 0]]); // the leader on top of the first bodyguard model
+  const ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 2, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.deepEqual([...new Set(r.positions.map((p) => p.unit))].sort(), [1, 2]);
+  const t = E.apply(s, { type: "fix_unit", unit: 2, positions: r.positions }, { terrain: ctx }).state;
+  assert.ok(!overlaps(t) && E.coherency(t, t.units[0]).ok);
+});
+
+test("a twenty-model unit beside terrain is fixed well under a second", () => {
+  const ctx = E.terrainContext([dense("a", sq(14, 20, 18, 26)), dense("b", sq(26, 20, 30, 26)), { feature_id: "c", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(19, 14, 25, 16)] } }]);
+  const grid = Array.from({ length: 20 }, (_, i) => ({ mid: i + 1, x: ((i % 5) - 2) * 1.6, y: (Math.floor(i / 5) - 1.5) * 1.6 }));
+  const s = started([inf(1, "p1", 22, 27, 20, { models: grid }), inf(2, "p2", 22, 8, 5)]);
+  // Twenty models bunched up between two ruins and under a solid block, some on the walls, many overlapping.
+  moveTo(s, 1, 22, 22, Array.from({ length: 20 }, (_, i) => [((i % 5) - 2) * 1.6, (Math.floor(i / 5) - 1.5) * 1.0]));
+  const t0 = performance.now();
+  const r = E.fixUnit(s, 1, ctx);
+  const ms = performance.now() - t0;
+  console.log("fixUnit 20 models near terrain: " + ms.toFixed(0) + " ms, ok " + r.ok + ", issues " + r.issues.length);
+  assert.ok(ms < 1000, ms + " ms");
+  assert.ok(r.ok, JSON.stringify(r.issues));
+});

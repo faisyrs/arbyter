@@ -267,6 +267,8 @@ export function tidyRoutes(state, u, ctx, lifted = new Set()) {
 /* ---------- move type, lifts and the full check ---------- */
 
 export const MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
+/** The kinds of move that may not end within engagement range of an enemy model. */
+export const END_ENGAGED_KINDS = ["move", "advance", "fall_back", "reactive"];
 
 /* Engagement range between models. A bounding box is never farther from another than its model is, so a model or a unit
    whose box is out of range is passed over before the exact edge-to-edge distance is worked out. */
@@ -335,7 +337,7 @@ export function moveCheck(state, u, ctx, { rules = [], where = false } = {}) {
     for (let k = 0; k + 1 < r.length; k++)
       for (const is of legIssues(state, u, i, r[k], r[k + 1], ctx, lifted, { where })) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
-  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind)) {
+  if (!lifted.has("end_engaged") && END_ENGAGED_KINDS.includes(kind)) {
     const foes = enemyBoxes(state, u);
     (u.models || []).forEach((m, i) => {
       const p = boxed(modelPolygon(u, m));
@@ -343,7 +345,7 @@ export function moveCheck(state, u, ctx, { rules = [], where = false } = {}) {
         if (inRangeOf(p, f)) issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}″ of ${f.unit.name} (model ${i + 1})`, against: f.unit.name });
     });
   }
-  for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
+  if (!lifted.has("end_terrain")) for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
   const al = allowance(u);
   if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}″ is over the ${al}″ allowance` });
   return { kind, allowance: al, cost: mc.cost, left: al == null ? null : round2(al - mc.cost), used: mc.models.some((m) => m.used === "route") ? "route" : "straight",

@@ -17,7 +17,7 @@ export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "char
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
-  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done", "muster_clear_army"];
+  "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "fix_unit", "muster_map", "muster_done", "muster_clear_army"];
 
 const MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
 /** Both sides' dispositions as one text, to tell whether an action changed either. */
@@ -200,6 +200,20 @@ export function applyAll(input, actions, world = {}, opts = {}) {
           for (const v of mates(u)) if (v.origin?.models?.length === v.models.length) back(v);
         }
         applied.push({ op: "move_reset", unit: u.name, ...(c.model != null ? { model: Number(c.model) } : {}) });
+        break;
+      }
+      case "fix_unit": {
+        // Fix Unit's arrangement (E.fixUnit): each model of the unit and the units attached with it set where `positions`
+        // says ([{ unit, mid, x, y }]), as a move: routes extended and tidied, the move costed. Applied as given, so a
+        // best try that still has problems can be kept.
+        if (!u) fail("unit required");
+        if (!Array.isArray(c.positions) || !c.positions.length) fail("positions required");
+        const group = new Set(E.unitMembers(state, u).map((v) => String(v.id)));
+        if (c.positions.some((p) => !group.has(String(p?.unit)))) fail("positions name a unit outside " + u.name + "'s unit");
+        let moved;
+        try { moved = E.placeModels(state, c.positions, ctx, { rulesOf: (v) => world.rules?.(v) ?? [] }); } catch (e) { fail(e.message); }
+        for (const v of moved) touched.add(E.rootOf(state, v));
+        applied.push({ op, unit: u.name, models: c.positions.length });
         break;
       }
       case "move_start": {

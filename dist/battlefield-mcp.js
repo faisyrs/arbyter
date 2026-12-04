@@ -494,27 +494,16 @@ function onPiece(pc, poly) {
   if (outlinePoints(poly, 0.2).some((p) => insidePoly(p, pc.poly) && edgeDist(p, pc.poly) > EPS && !onFloor(p))) return true;
   return outlinePoints(pc.poly, 0.2).some((p) => insidePoly(p, poly) && edgeDist(p, poly) > EPS && !onFloor(p));
 }
+function footprintTerrain(ctx, poly) {
+  const out = [], b = polyBounds(poly), off = (q) => q.x1 < b.x0 || q.x0 > b.x1 || q.y1 < b.y0 || q.y0 > b.y1;
+  for (const kind of ["solid", "low"]) if ((ctx[kind] || []).some((r) => !off(polyBounds(r)) && polyDistance(poly, r) < EPS)) out.push(kind);
+  if (pieceList(ctx).some((pc) => !off(pc.b) && onPiece(pc, poly))) out.push("piece");
+  return out;
+}
+var TERRAIN_WORD = { solid: "solid terrain", low: "low terrain", piece: "a terrain piece" };
 function endTerrainIssues(ctx, u, x, y, angle = u.angle ?? 0, verb = "would end on") {
   const issues = [];
-  const after = modelPolygons(u, x, y, angle);
-  for (const poly of after) {
-    for (const s of ctx.solid) if (polyDistance(poly, s) < EPS) {
-      issues.push("Model " + verb + " solid terrain");
-      break;
-    }
-    for (const s of ctx.low) if (polyDistance(poly, s) < EPS) {
-      issues.push("Model " + verb + " low terrain");
-      break;
-    }
-    const b = polyBounds(poly);
-    for (const pc of pieceList(ctx)) {
-      if (pc.b.x1 < b.x0 || pc.b.x0 > b.x1 || pc.b.y1 < b.y0 || pc.b.y0 > b.y1) continue;
-      if (onPiece(pc, poly)) {
-        issues.push("Model " + verb + " a terrain piece");
-        break;
-      }
-    }
-  }
+  for (const poly of modelPolygons(u, x, y, angle)) for (const k of footprintTerrain(ctx, poly)) issues.push("Model " + verb + " " + TERRAIN_WORD[k]);
   return [...new Set(issues)];
 }
 
@@ -783,6 +772,7 @@ var ACTION_TYPES = [
   "move_start",
   "move_type",
   "move_reset",
+  "fix_unit",
   "muster_map",
   "muster_done",
   "muster_clear_army"
@@ -970,6 +960,21 @@ function applyAll(input, actions, world = {}, opts = {}) {
           for (const v of mates(u)) if (v.origin?.models?.length === v.models.length) back(v);
         }
         applied.push({ op: "move_reset", unit: u.name, ...c.model != null ? { model: Number(c.model) } : {} });
+        break;
+      }
+      case "fix_unit": {
+        if (!u) fail("unit required");
+        if (!Array.isArray(c.positions) || !c.positions.length) fail("positions required");
+        const group = new Set(unitMembers(state2, u).map((v) => String(v.id)));
+        if (c.positions.some((p) => !group.has(String(p?.unit)))) fail("positions name a unit outside " + u.name + "'s unit");
+        let moved;
+        try {
+          moved = placeModels(state2, c.positions, ctx, { rulesOf: (v) => world.rules?.(v) ?? [] });
+        } catch (e) {
+          fail(e.message);
+        }
+        for (const v of moved) touched.add(rootOf(state2, v));
+        applied.push({ op, unit: u.name, models: c.positions.length });
         break;
       }
       case "move_start": {
@@ -2924,6 +2929,7 @@ function tidyRoutes(state2, u, ctx, lifted = /* @__PURE__ */ new Set()) {
   u.moveCostAt = centresOf(u);
 }
 var MOVE_KINDS = ["move", "advance", "fall_back", "charge", "pile_in", "consolidate", "surge", "reactive", "other"];
+var END_ENGAGED_KINDS = ["move", "advance", "fall_back", "reactive"];
 var boxed = (poly) => ({ poly, ...boundsOf(poly) });
 var boxGap = (a, b) => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
 function enemyBoxes(state2, u) {
@@ -2979,7 +2985,7 @@ function moveCheck(state2, u, ctx, { rules = [], where = false } = {}) {
     for (let k = 0; k + 1 < r.length; k++)
       for (const is of legIssues(state2, u, i, r[k], r[k + 1], ctx, lifted, { where })) issues.push({ ...is, leg: k, text: `${is.text} (model ${i + 1}, leg ${k + 1})` });
   });
-  if (!lifted.has("end_engaged") && ["move", "advance", "fall_back", "reactive"].includes(kind)) {
+  if (!lifted.has("end_engaged") && END_ENGAGED_KINDS.includes(kind)) {
     const foes = enemyBoxes(state2, u);
     (u.models || []).forEach((m, i) => {
       const p = boxed(modelPolygon(u, m));
@@ -2987,7 +2993,7 @@ function moveCheck(state2, u, ctx, { rules = [], where = false } = {}) {
         if (inRangeOf(p, f)) issues.push({ check: "end_engaged", model: i, text: `ends within ${ENGAGEMENT_RANGE}\u2033 of ${f.unit.name} (model ${i + 1})`, against: f.unit.name });
     });
   }
-  for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
+  if (!lifted.has("end_terrain")) for (const text of endTerrainIssues(ctx, u, u.x, u.y, u.angle ?? 0)) issues.push({ check: "end_terrain", model: null, text });
   const al = allowance(u);
   if (al != null && mc.cost > al + EPS) issues.push({ check: "allowance", model: null, text: `${mc.cost}\u2033 is over the ${al}\u2033 allowance` });
   return {
@@ -3385,6 +3391,45 @@ function correctSheets(sheets, fixes) {
     return out;
   });
 }
+
+// js/engine/fix.js
+var midOf2 = (u, i) => Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1;
+var sameId = (a, b) => String(a) === String(b);
+function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
+  const byUnit = /* @__PURE__ */ new Map();
+  for (const p of positions || []) {
+    const u = (state2.units || []).find((v) => sameId(v.id, p?.unit));
+    if (!u || !isOnTable(u)) throw Error("unit " + p?.unit + " is not on the table");
+    const i = (u.models || []).findIndex((m, k) => midOf2(u, k) === Number(p.mid));
+    if (i < 0) throw Error(u.name + " has no model #" + p.mid);
+    if (!Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) throw Error("x and y required");
+    if (!byUnit.has(u)) byUnit.set(u, []);
+    byUnit.get(u).push([i, Number(p.x), Number(p.y)]);
+  }
+  const deploying = deploymentStatus(state2).active;
+  for (const [u, list] of byUnit) {
+    if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
+    const a = -((u.angle ?? 0) * Math.PI) / 180, c = Math.cos(a), d = Math.sin(a);
+    for (const [i, x, y] of list) {
+      const dx = x - u.x, dy = y - u.y;
+      u.models[i].x = dx * c - dy * d;
+      u.models[i].y = dx * d + dy * c;
+    }
+    if (deploying) {
+      resetOrigin(u);
+      continue;
+    }
+    const { lifted } = moveLifts(rulesOf(u) ?? [], moveType(state2, u), u.moveTicks || []);
+    if (!(Array.isArray(u.routes) && u.routes.length === u.models.length)) delete u.routes;
+    extendRoutes(u, []);
+    u.routes = u.routes.map((r, i) => tidyPath(state2, u, i, r, ctx, lifted));
+    u.moveCost = moveCost(state2, u, ctx, lifted).cost;
+    u.moveCostAt = centresOf(u);
+  }
+  return [...byUnit.keys()];
+}
+var DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos(k * Math.PI / 12), Math.sin(k * Math.PI / 12)]);
+var RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25)];
 
 // js/engine/history.js
 var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
