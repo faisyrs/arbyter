@@ -1,7 +1,7 @@
 // Engine module: board. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
 import { EPS, insidePoly, modelPolygons, pointPoly, polyDistance, rings, round2 } from "./geometry.js";
-import { attachedGroup, rootOf } from "./datasheets.js";
+import { attachedGroup, rootOf, unitMembers } from "./datasheets.js";
 import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, hasEffect, isOnTable } from "./state.js";
 import { meleeReach } from "./firing.js";
 
@@ -141,20 +141,22 @@ export function engagedUnits(state, unit) {
 
 export function coherency(state, u) {
   const group = attachedGroup(state, u).filter(isOnTable);
-  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
+  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " model #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
   const n = polys.length;
   if (n < 2) return { ok: true, issues: [] };
-  const near = Array(n).fill(0);
+  const near = Array(n).fill(0), nearest = Array(n).fill(Infinity);
   const issues = [];
   let worst = 0;
   for (let i = 0; i < n; i++)
     for (let j = i + 1; j < n; j++) {
       const d = polyDistance(polys[i].poly, polys[j].poly);
       if (d <= RULESET.coherency.range + EPS) { near[i]++; near[j]++; }
+      nearest[i] = Math.min(nearest[i], d); nearest[j] = Math.min(nearest[j], d);
       worst = Math.max(worst, d);
     }
-  const isolated = polys.filter((_, i) => !near[i]).map((p) => p.label);
-  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "″ from the rest of its unit: " + isolated.join(", "));
+  // Each stray model by its own unit's name and number, with how far its nearest fellow model is.
+  const isolated = polys.map((p, i) => (near[i] ? null : p.label + " (nearest " + nearest[i].toFixed(2) + "″)")).filter(Boolean);
+  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "″ from the rest of the unit: " + isolated.join(", "));
   if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "″ apart (max " + worst.toFixed(2) + "″)");
   return { ok: !issues.length, issues, maxSeparation: round2(worst) };
 }
@@ -167,7 +169,7 @@ export function coherencyAll(state, side) {
     if (seen.has(r)) continue;
     seen.add(r);
     const c = coherency(state, u);
-    if (!c.ok) out.push({ unit: u.name, ...c });
+    if (!c.ok) out.push({ unit: unitMembers(state, u).map((v) => v.name).join(" + "), ...c }); // the attached unit as a whole, bodyguard first
   }
   return out;
 }

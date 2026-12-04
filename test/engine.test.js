@@ -1192,7 +1192,7 @@ test("coherency (11th edition): every model within 2″ of another model of its 
   gap.models.forEach((m, i) => { m.x = i * 1.5; m.y = 0; });
   gap.models[2].x = 7;
   const c = E.coherency(game([gap]), gap);
-  assert.match(c.issues.join(" | "), /More than 2″ from the rest of its unit: /);
+  assert.match(c.issues.join(" | "), /More than 2″ from the rest of the unit: /);
   assert.doesNotMatch(c.issues.join(" | "), /neighbour/);
 });
 
@@ -1562,4 +1562,18 @@ test("an army list whose unit gets two same-named rules that read differently is
   // A rule from the army or detachment with the same name as a unit's ability, but other words, is flagged too.
   const lib = { rules: { factions: { grunts: { army: [{ name: "Tough", summary: "Halve damage." }] } } }, abilities: {} };
   assert.ok(E.rosterRuleWarnings([{ roster: { name: "Loner2", group: null }, sheet: sheet("Loner2", [{ name: "Tough", summary: "Shrug 5+." }]) }], lib, {}).some((x) => /Tough/.test(x) && /Army/.test(x)));
+});
+
+test("a coherency warning names the model and its own unit plainly, with how far it is, and the attached unit as a whole", () => {
+  const body = inf(40, "p1", 10, 10, 3), lead = inf(41, "p1", 10, 10, 1, { attachedTo: 40, name: "Leader 2" });
+  body.name = "Crew 2";
+  body.models.forEach((m, i) => { m.x = i * 1.5; m.y = 0; });
+  body.models[0].x = -4; // the first model stands off on its own
+  lead.models[0].x = 4.5; lead.models[0].y = 0;
+  const s = game([body, lead]);
+  const c = E.coherency(s, lead);
+  assert.match(c.issues[0], /^More than 2″ from the rest of the unit: Crew 2 model #1 \(nearest \d+\.\d\d″\)$/, c.issues[0]);
+  const all = E.coherencyAll(s, "p1");
+  assert.equal(all.length, 1);
+  assert.equal(all[0].unit, "Crew 2 + Leader 2", "the attached unit as a whole, bodyguard first, whichever member is checked");
 });

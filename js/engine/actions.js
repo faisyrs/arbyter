@@ -570,6 +570,6 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       applied.push({ op: "muster_map", map_id: null, dropped: true });
     }
   }
-  for (const r of touched) { const u = state.units.find((v) => String(v.id) === r); if (u) { const c = E.coherency(state, u); if (!c.ok) warnings.push(u.name + " coherency: " + c.issues.join("; ")); } }
+  for (const r of touched) { const u = state.units.find((v) => String(v.id) === r); if (u) { const c = E.coherency(state, u); if (!c.ok) warnings.push(E.unitMembers(state, u).map((v) => v.name).join(" + ") + " coherency: " + c.issues.join("; ")); } } // one warning per attached unit
   return { state, events: (state.log || []).slice(logBefore), warnings: [...new Set(warnings)], applied };
 }

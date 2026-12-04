@@ -417,7 +417,7 @@ test("pile_in / consolidate apply positions with the 3″ allowance; plain pile_
   assert.equal(c.error, undefined, c.error);
   assert.deepEqual([grunts().x, grunts().y, grunts().models[0].x], [10, 30, -1.5], "per-model offsets persisted, unit centre kept");
   assert.equal(c.applied[0].op, "consolidate");
-  assert.ok(c.warnings.some((w) => /^Grunts coherency: More than 2″ from the rest of its unit/.test(w)), JSON.stringify(c.warnings));
+  assert.ok(c.warnings.some((w) => /^Grunts coherency: More than 2″ from the rest of the unit/.test(w)), JSON.stringify(c.warnings));
   const plain = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Grunts" }] });
   assert.deepEqual(plain.applied, [{ op: "pile_in", unit: "Grunts", allowance: 3 }]);
   assert.deepEqual([grunts().x, grunts().y], [10, 30]);

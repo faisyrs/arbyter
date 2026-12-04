@@ -1452,7 +1452,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
     const u = state2.units.find((v) => String(v.id) === r);
     if (u) {
       const c = coherency(state2, u);
-      if (!c.ok) warnings.push(u.name + " coherency: " + c.issues.join("; "));
+      if (!c.ok) warnings.push(unitMembers(state2, u).map((v) => v.name).join(" + ") + " coherency: " + c.issues.join("; "));
     }
   }
   return { state: state2, events: (state2.log || []).slice(logBefore), warnings: [...new Set(warnings)], applied };
@@ -2127,10 +2127,10 @@ function placementError(state2, u, p, rule) {
 }
 function coherency(state2, u) {
   const group = attachedGroup(state2, u).filter(isOnTable);
-  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
+  const polys = group.flatMap((v) => modelPolygons(v).map((poly, i) => ({ poly, label: v.name + " model #" + (i + 1), slain: v.models[i]?.slain })).filter((x) => !x.slain));
   const n = polys.length;
   if (n < 2) return { ok: true, issues: [] };
-  const near2 = Array(n).fill(0);
+  const near2 = Array(n).fill(0), nearest = Array(n).fill(Infinity);
   const issues = [];
   let worst = 0;
   for (let i = 0; i < n; i++)
@@ -2140,10 +2140,12 @@ function coherency(state2, u) {
         near2[i]++;
         near2[j2]++;
       }
+      nearest[i] = Math.min(nearest[i], d);
+      nearest[j2] = Math.min(nearest[j2], d);
       worst = Math.max(worst, d);
     }
-  const isolated = polys.filter((_, i) => !near2[i]).map((p) => p.label);
-  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "\u2033 from the rest of its unit: " + isolated.join(", "));
+  const isolated = polys.map((p, i) => near2[i] ? null : p.label + " (nearest " + nearest[i].toFixed(2) + "\u2033)").filter(Boolean);
+  if (isolated.length) issues.push("More than " + RULESET.coherency.range + "\u2033 from the rest of the unit: " + isolated.join(", "));
   if (worst > RULESET.coherency.maxSpread + EPS) issues.push("Models more than " + RULESET.coherency.maxSpread + "\u2033 apart (max " + worst.toFixed(2) + "\u2033)");
   return { ok: !issues.length, issues, maxSeparation: round2(worst) };
 }
@@ -2155,7 +2157,7 @@ function coherencyAll(state2, side) {
     if (seen.has(r)) continue;
     seen.add(r);
     const c = coherency(state2, u);
-    if (!c.ok) out.push({ unit: u.name, ...c });
+    if (!c.ok) out.push({ unit: unitMembers(state2, u).map((v) => v.name).join(" + "), ...c });
   }
   return out;
 }
