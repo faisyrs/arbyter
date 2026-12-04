@@ -17,6 +17,7 @@ export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charg
   "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "muster_map", "muster_done"];
 
 const MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
+const MUSTER_FIRST = "Finish Muster first: both armies and the map are needed before deployment";
 const typeOf = (a) => a?.type ?? a?.op;
 /** What is wrong with an action's shape, or null. */
 export function validateAction(a) {
@@ -416,8 +417,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         applied.push({ op, unit: u.name, status: c.status, ...(t ? { transport: t.name } : {}) });
         break;
       }
-      case "start_deployment": { if (!E.SIDES.includes(c.attacker)) fail("attacker must be " + E.SIDES.join(" or ")); E.startDeployment(state, { attacker: c.attacker, rolloff: c.rolloff ?? null }); applied.push({ op, attacker: c.attacker }); break; }
-      case "finish_deployment": { if (!E.SIDES.includes(c.firstSide)) fail("firstSide must be " + E.SIDES.join(" or ")); E.finishDeployment(state, { firstSide: c.firstSide, rolloff: c.rolloff }); applied.push({ op, firstSide: c.firstSide }); break; }
+      case "start_deployment": { if (E.musterActive(state)) fail(MUSTER_FIRST); if (!E.SIDES.includes(c.attacker)) fail("attacker must be " + E.SIDES.join(" or ")); E.startDeployment(state, { attacker: c.attacker, rolloff: c.rolloff ?? null }); applied.push({ op, attacker: c.attacker }); break; }
+      case "finish_deployment": { if (E.musterActive(state)) fail(MUSTER_FIRST); if (!E.SIDES.includes(c.firstSide)) fail("firstSide must be " + E.SIDES.join(" or ")); E.finishDeployment(state, { firstSide: c.firstSide, rolloff: c.rolloff }); applied.push({ op, firstSide: c.firstSide }); break; }
       case "roster_import": {
         // An army list already parsed and matched (parsed, plan from E.parseArmyList / E.rosterPlan): units linked or added.
         if (!E.SIDES.includes(c.side)) fail("side must be " + E.SIDES.join(" or "));
@@ -488,6 +489,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       case "phase": {
+        if (E.musterActive(state)) fail(MUSTER_FIRST);
         // to: "next" advances (effects expire, CP is gained); otherwise the turn marker is set (reopen: a finished game resumes).
         if (c.visit) { E.visitPhase(state, { round: c.round, active: c.active, phase: c.to || c.phase }); applied.push({ op: "phase", to: { ...state.turn }, visit: true }); }
         else if (c.return) { const was = !!state.turn?.visit; E.returnFromVisit(state); applied.push({ op: "phase", to: { ...state.turn }, returned: was }); }

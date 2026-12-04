@@ -252,6 +252,7 @@ export function entryText(e, state) {
       case "effect": return e.name + ": " + e.label;
       case "phase": case "phase_set": return "Round " + e.to?.round + " · " + side(e.to?.active) + " · " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "score": return side(e.side) + " " + (e.mission ? "score " + e.mission : (e.score === "cp" ? "CP" : e.score) + " " + (e.delta > 0 ? "+" : "") + e.delta) + (e.reason ? " (" + e.reason + ")" : "");
+      case "muster": return "Muster: " + (e.armies?.p1 ?? side("p1")) + " vs " + (e.armies?.p2 ?? side("p2")) + " · map " + (e.map?.id ?? "plain board") + " (" + (e.map?.how === "rolled" ? "rolled " + e.map.roll : e.map?.how || "picked") + ")";
       case "deployment_start": return "Deployment starts · attacker " + side(e.attacker);
       case "deployment_end": return "Deployment done · " + side(e.first) + " go first";
       case "datasheet_fix": { const sh = catalog.find((x) => x.slug === e.sheet)?.name || e.sheet; return sh + " " + e.name + ": " + e.key + (e.value == null ? " correction removed" : " " + (e.was ?? "–") + " → " + e.value); }

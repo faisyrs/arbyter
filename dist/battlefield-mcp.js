@@ -780,6 +780,7 @@ var ACTION_TYPES = [
   "muster_done"
 ];
 var MUSTER_OVER = "Muster is over: armies and the map are fixed for this game";
+var MUSTER_FIRST = "Finish Muster first: both armies and the map are needed before deployment";
 var typeOf = (a) => a?.type ?? a?.op;
 function validateAction(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) return "an action is an object";
@@ -1250,12 +1251,14 @@ function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       case "start_deployment": {
+        if (musterActive(state2)) fail(MUSTER_FIRST);
         if (!SIDES.includes(c.attacker)) fail("attacker must be " + SIDES.join(" or "));
         startDeployment(state2, { attacker: c.attacker, rolloff: c.rolloff ?? null });
         applied.push({ op, attacker: c.attacker });
         break;
       }
       case "finish_deployment": {
+        if (musterActive(state2)) fail(MUSTER_FIRST);
         if (!SIDES.includes(c.firstSide)) fail("firstSide must be " + SIDES.join(" or "));
         finishDeployment(state2, { firstSide: c.firstSide, rolloff: c.rolloff });
         applied.push({ op, firstSide: c.firstSide });
@@ -1344,6 +1347,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       case "phase": {
+        if (musterActive(state2)) fail(MUSTER_FIRST);
         if (c.visit) {
           visitPhase(state2, { round: c.round, active: c.active, phase: c.to || c.phase });
           applied.push({ op: "phase", to: { ...state2.turn }, visit: true });
@@ -3426,6 +3430,8 @@ function entryText(e, state2) {
         return "Round " + e.to?.round + " \xB7 " + side(e.to?.active) + " \xB7 " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "score":
         return side(e.side) + " " + (e.mission ? "score " + e.mission : (e.score === "cp" ? "CP" : e.score) + " " + (e.delta > 0 ? "+" : "") + e.delta) + (e.reason ? " (" + e.reason + ")" : "");
+      case "muster":
+        return "Muster: " + (e.armies?.p1 ?? side("p1")) + " vs " + (e.armies?.p2 ?? side("p2")) + " \xB7 map " + (e.map?.id ?? "plain board") + " (" + (e.map?.how === "rolled" ? "rolled " + e.map.roll : e.map?.how || "picked") + ")";
       case "deployment_start":
         return "Deployment starts \xB7 attacker " + side(e.attacker);
       case "deployment_end":

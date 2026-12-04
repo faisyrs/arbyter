@@ -89,3 +89,20 @@ test("a new game keeping armies opens Muster; keeping deployment does not", () =
   assert.deepEqual(a.rosters, rosters);
   assert.equal(E.newGameState(s, { keep: "deployment" }).setup.muster, undefined);
 });
+
+test("deployment and the battle can't start while Muster is active", () => {
+  const s = base({ map: { id: "m-a", how: "picked" } }, { rosters });
+  const first = /Finish Muster first: both armies and the map are needed before deployment/;
+  assert.throws(() => E.apply(s, { type: "start_deployment", attacker: "p1" }), first);
+  assert.throws(() => E.apply(s, { type: "finish_deployment", firstSide: "p1" }), first);
+  assert.throws(() => E.apply(s, { type: "phase", to: "next" }), first);
+  const done = E.apply(s, { type: "muster_done" }).state;
+  assert.doesNotThrow(() => E.apply(done, { type: "start_deployment", attacker: "p1" }));
+});
+
+test("the muster log entry reads as a sentence", () => {
+  const mk = (map) => { const s = base({ map }, { rosters }); const r = E.apply(s, { type: "muster_done" }).state; return E.entryText(r.log.at(-1), r); };
+  assert.equal(mk({ id: "m-b", how: "rolled", roll: 2, options: ["m-a", "m-b", "m-c"] }), "Muster: Alpha vs Bravo · map m-b (rolled 2)");
+  assert.equal(mk({ id: null, how: "picked" }), "Muster: Alpha vs Bravo · map plain board (picked)");
+  assert.equal(mk({ id: "m-a", how: "preset" }), "Muster: Alpha vs Bravo · map m-a (preset)");
+});
