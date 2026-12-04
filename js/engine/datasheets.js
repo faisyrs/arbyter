@@ -251,6 +251,17 @@ export function equippedProfiles(sheet, u, kind = "ranged") {
   return list.filter((w) => u.models.some((m) => modelCarries(m, w.name)));
 }
 
+/** A player's saved army from a parsed list: its name, the export text unchanged, and the faction and points shown in the list of armies. */
+export function savedArmy(parsed) {
+  return { name: String(parsed.name || "").trim().slice(0, 120) || "Army list", raw: parsed.raw, faction: parsed.faction || null, points: parsed.points || null };
+}
+
+/** The roster_import action for a parsed list and its plan (from rosterPlan, possibly edited): plan rows name units by id and sheets by slug. */
+export function rosterAction(side, parsed, plan, create) {
+  return { type: "roster_import", side, parsed, create: !!create,
+    plan: plan.map(({ unit, sheet, ...p }) => ({ ...p, unit: unit?.id ?? null, sheet: sheet?.slug ?? null })) };
+}
+
 /**
  * Plan how a parsed list maps onto a game: each roster unit gets its datasheet and, where one exists, the matching
  * unlinked game unit on that side (same datasheet, closest model count). Nothing is changed.

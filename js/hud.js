@@ -2421,9 +2421,42 @@ function loadoutLines(loadout) {
   for (const m of loadout) { const k = m.kind + ": " + (m.gear.join(", ") || "—"); tally.set(k, (tally.get(k) || 0) + 1); }
   return [...tally].map(([k, n]) => n + "× " + k);
 }
+/* ---------- saved armies: every imported list is kept as the player's army, to pick in later games ---------- */
+const armyCols = "id,name,faction,points,updated_at";
+const fetchArmies = () => cloudRequest("/rest/v1/tabletop_armies?select=" + armyCols + "&order=name.asc");
+const armyLabel = (a) => a.name + (a.points ? " · " + a.points + " pts" : "") + (a.faction ? " · " + a.faction : "");
+/** Saves a parsed list to the player's armies (the same text again keeps the army already saved). Returns the army, or null when it couldn't be saved. */
+async function saveArmy(parsed) {
+  if (!cloudSession) return null;
+  const a = E.savedArmy(parsed);
+  try { return (await cloudRequest("/rest/v1/rpc/tabletop_save_army", { method: "POST", body: { p_name: a.name, p_raw: a.raw, p_faction: a.faction, p_points: a.points } }))?.[0] || null; }
+  catch (e) { console.warn("Army not saved to your armies", e.message); return null; }
+}
+/** Imports a parsed list on one side of the current game (plan from E.rosterPlan, possibly edited) and lays out the new units. Not saved yet. */
+function importRoster(side, parsed, plan, create) {
+  const done = act(E.rosterAction(side, parsed, plan, create)).applied[0];
+  const created = done.created.map(unitById).filter(Boolean);
+  for (const u of created) { if (typeof initModels === "function") initModels(u); if (typeof arrange === "function") arrange(u); } // lay the new models out on the board
+  applySheets();
+  return { linked: done.linked, created, skipped: done.skipped };
+}
+/** A saved army on one side of the current game, every unit added undeployed, as importing its text would. */
+async function importSavedArmy(side, id) {
+  const row = (await cloudRequest("/rest/v1/tabletop_armies?id=eq." + encodeURIComponent(id) + "&select=name,raw"))?.[0];
+  if (!row) throw Error("That army is no longer saved.");
+  const sh = await loadSheets();
+  if (!sh) throw Error("Sign in to load datasheets before importing.");
+  const parsed = E.parseArmyList(row.raw);
+  return { name: row.name, ...importRoster(side, parsed, E.rosterPlan(gs(), side, parsed, sh), true) };
+}
+
 function openArmy(initialSide) {
-  let side = initialSide || gs().turn?.active || "p1", text = "", parsed = null, plan = null, showRaw = false, busy = false;
+  let side = initialSide || gs().turn?.active || "p1", text = "", parsed = null, plan = null, showRaw = false, busy = false, armies = null;
+  let redraw = null;
+  const loadArmies = () => cloudSession && fetchArmies().then((a) => { armies = a; redraw?.(); }, (e) => console.warn("Armies unavailable", e.message));
+  loadArmies();
   const d = sheet("Army lists", (b, rebuild) => {
+    redraw = rebuild;
     const st = gs(), roster = st.rosters?.[side];
     b.append(el("div", { class: "tabs" }, ...E.SIDES.map((x) => btn(SIDE_NAME[x] + (st.rosters?.[x] ? " ✓" : ""), () => { side = x; parsed = plan = null; showRaw = false; rebuild(); }, { cls: x === side ? "on" : "" }))));
     if (roster && !parsed) {
@@ -2445,6 +2478,15 @@ function openArmy(initialSide) {
     // Paste + preview
     const ta = el("textarea", { rows: 8, placeholder: "Paste the text export from the official army-builder app (Share → Copy as text)…", style: "width:100%;font-size:12px;background:#0d1a22;color:#eaf1f6;border:1px solid #5d7786;border-radius:6px" });
     ta.value = text; ta.oninput = () => { text = ta.value; };
+    if (armies?.length && !parsed) {
+      const pick = el("select", { title: "One of your saved armies: every list you import is saved" }, el("option", { value: "" }, "Your armies…"), armies.map((a) => el("option", { value: a.id }, armyLabel(a))));
+      pick.onchange = async () => {
+        if (!pick.value) return;
+        try { const row = (await cloudRequest("/rest/v1/tabletop_armies?id=eq." + encodeURIComponent(pick.value) + "&select=raw"))?.[0]; text = row?.raw || ""; rebuild(); }
+        catch (e) { toast("Couldn't load that army: " + e.message); }
+      };
+      b.append(el("div", { class: "btns" }, el("span", { class: "muted" }, "Load a saved army"), pick));
+    }
     b.append(ta, el("div", { class: "btns" }, btn("Preview", async () => {
       if (!text.trim()) return toast("Paste the export first.");
       parsed = E.parseArmyList(text);
@@ -2491,13 +2533,12 @@ function openArmy(initialSide) {
       if (busy) return; busy = true;
       try {
         snap();
-        const done = act({ type: "roster_import", side, parsed, create,
-          plan: plan.map(({ unit, sheet, ...p }) => ({ ...p, unit: unit?.id ?? null, sheet: sheet?.slug ?? null })) }).applied[0];
-        const res = { linked: { length: done.linked }, created: done.created.map(unitById).filter(Boolean), skipped: done.skipped };
-        for (const u of res.created) { if (typeof initModels === "function") initModels(u); if (typeof arrange === "function") arrange(u); } // lay the new models out on the board
-        applySheets();
-        await commit("save", "Imported " + SIDE_NAME[side] + " list" + (parsed.name ? " “" + parsed.name + "”" : "") + ": " + res.linked.length + " linked, " + res.created.length + " added");
-        toast(res.linked.length + " units linked" + (res.created.length ? ", " + res.created.length + " added (deploy them from Deploy)" : "") + (res.skipped.length ? ", " + res.skipped.length + " skipped" : "") + ".");
+        const res = importRoster(side, parsed, plan, create);
+        await commit("save", "Imported " + SIDE_NAME[side] + " list" + (parsed.name ? " “" + parsed.name + "”" : "") + ": " + res.linked + " linked, " + res.created.length + " added");
+        const army = await saveArmy(parsed);
+        toast(res.linked + " units linked" + (res.created.length ? ", " + res.created.length + " added (deploy them from Deploy)" : "") + (res.skipped.length ? ", " + res.skipped.length + " skipped" : "") + "."
+          + (army ? (army.created ? " Saved to your armies as “" + army.name + "”." : " Already in your armies as “" + army.name + "”.") : cloudSession ? " Not saved to your armies (see console)." : ""));
+        if (army?.created) loadArmies();
         parsed = plan = null; text = ""; rebuild(); render();
       } finally { busy = false; }
     };
@@ -3211,9 +3252,9 @@ const mapLabel = (m) => m ? m.disposition_a + " / " + m.disposition_b + (m.varia
 let mapList = null;
 async function loadMaps() { if (!mapList) mapList = await cloudRequest("/rest/v1/battlefield_maps?status=eq.verified&select=id,disposition_a,disposition_b,variant&order=source_page"); return mapList; }
 function openGames() {
-  let games = null, user = null, msg = "", hist = null, renaming = null, busy = false;
+  let games = null, user = null, msg = "", hist = null, renaming = null, busy = false, armies = [], renamingArmy = null;
   const run = async (fn, done) => { if (busy) return; busy = true; msg = "Working…"; rebuild(); try { msg = (await fn()) || ""; } catch (e) { msg = "⚠ " + e.message; } busy = false; if (done) done(); else rebuild(); };
-  const refresh = async () => { user = cloudSession ? await cloudRequest("/auth/v1/user") : null; games = user ? await cloudRequest("/rest/v1/tabletop_games?select=id,name,revision,updated_at,parent_game_id,parent_revision&order=updated_at.desc&limit=100") : []; if (user) await loadMaps().catch(() => (mapList = [])); };
+  const refresh = async () => { user = cloudSession ? await cloudRequest("/auth/v1/user") : null; games = user ? await cloudRequest("/rest/v1/tabletop_games?select=id,name,revision,updated_at,parent_game_id,parent_revision&order=updated_at.desc&limit=100") : []; if (user) { await loadMaps().catch(() => (mapList = [])); armies = await fetchArmies().catch((e) => { console.warn("Armies unavailable", e.message); return []; }); } };
   const mapPick = (value) => el("select", {}, el("option", { value: "" }, "Plain board"), (mapList || []).map((m) => el("option", { value: m.id, selected: m.id === value }, mapLabel(m))));
   const curMap = () => activeCatalogMap?.map?.id || "";
   let rebuild = () => {};
@@ -3271,18 +3312,21 @@ function openGames() {
       const name = el("input", { type: "text", value: SIDE_NAME.p1 + " vs " + SIDE_NAME.p2 + " · " + today });
       const lay = mapPick(curMap());
       const copy = el("input", { type: "radio", name: "ng", checked: true }), empty = el("input", { type: "radio", name: "ng" });
-      const armies = el("input", { type: "radio", name: "ng" }), deployed = el("input", { type: "radio", name: "ng" });
+      const again = el("input", { type: "radio", name: "ng" }), deployed = el("input", { type: "radio", name: "ng" });
+      // A saved army for either side of a new table; picking one chooses the new-table option.
+      const armyPicks = E.SIDES.map((x) => { const s = el("select", { title: SIDE_NAME[x] + "'s army" }, el("option", { value: "" }, SIDE_NAME[x] + ": no army yet"), armies.map((a) => el("option", { value: a.id }, armyLabel(a)))); s.onchange = () => { if (s.value) empty.checked = true; }; s.dataset.side = x; return s; });
       box.append(el("section", {}, el("h3", {}, "New game"),
         el("div", { class: "btns" }, name), el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay),
         el("label", { class: "opt" }, copy, "Copy the units on this table (positions, wounds and turn)"),
-        el("label", { class: "opt" }, armies, "Same armies, from the start: deploy again (turns, score and log reset)"),
+        el("label", { class: "opt" }, again, "Same armies, from the start: deploy again (turns, score and log reset)"),
         el("label", { class: "opt" }, deployed, "Same armies and deployment, from the roll for the first turn (turns, score and log reset)"),
-        el("label", { class: "opt" }, empty, "Empty table: import army lists next"),
+        el("label", { class: "opt" }, empty, armies.length ? "New armies: pick saved ones below, or import lists next" : "Empty table: import army lists next"),
+        armies.length ? el("div", { class: "btns", style: "margin-left:22px" }, ...armyPicks) : null,
         el("div", { class: "btns" }, btn("Create game", () => run(async () => {
           const nmv = name.value.trim(); if (!nmv) throw Error("Give the game a name.");
           let state;
-          if (copy.checked || armies.checked || deployed.checked) {
-            state = copy.checked ? cloudState() : armies.checked ? E.newGameState(cloudState(), { keep: "armies" }) : E.newGameState(await deploymentEndState(), { keep: "deployment" });
+          if (copy.checked || again.checked || deployed.checked) {
+            state = copy.checked ? cloudState() : again.checked ? E.newGameState(cloudState(), { keep: "armies" }) : E.newGameState(await deploymentEndState(), { keep: "deployment" });
             if (lay.value) state.map_id = lay.value; else delete state.map_id;
           }
           else state = { version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], ...(lay.value ? { map_id: lay.value } : {}) };
@@ -3291,6 +3335,13 @@ function openGames() {
           cloudRevision = null; // the new game already holds this table; nothing to lose
           await loadGame(rows[0].id);
           games = null;
+          const picked = empty.checked ? armyPicks.filter((s) => s.value) : [];
+          if (picked.length) {
+            const done = [];
+            for (const s of picked) { const r = await importSavedArmy(s.dataset.side, s.value); done.push(SIDE_NAME[s.dataset.side] + ": “" + r.name + "”, " + r.created.length + " units"); }
+            await commit("save", "Armies: " + done.join("; "));
+            render(); return "Created “" + nmv + "” with " + done.join(" and ") + " (deploy them from Deploy).";
+          }
           if (empty.checked) { d.close(); openArmy(); return; }
           return "Created “" + nmv + "”.";
         }), { cls: "primary" }))));
@@ -3325,6 +3376,31 @@ function openGames() {
           }), { title: "Delete" })));
       }
       box.append(list);
+      // Saved armies: every imported list, to pick when setting up a game.
+      const al = el("section", {}, el("h3", {}, "Your armies (" + armies.length + ")"));
+      if (!armies.length) al.append(el("p", { class: "muted" }, "None yet: every army list you import is saved here."));
+      for (const a of armies) {
+        let nameEl = el("b", {}, a.name);
+        if (renamingArmy === a.id) {
+          nameEl = el("input", { type: "text", value: a.name });
+          nameEl.onkeydown = (e) => { if (e.key === "Enter") nameEl.blur(); if (e.key === "Escape") { renamingArmy = null; rebuild(); } };
+          nameEl.onchange = () => run(async () => {
+            const nm = nameEl.value.trim(); if (!nm) throw Error("Give the army a name.");
+            await cloudRequest("/rest/v1/tabletop_armies?id=eq." + encodeURIComponent(a.id), { method: "PATCH", body: { name: nm.slice(0, 120), updated_at: new Date().toISOString() } });
+            a.name = nm.slice(0, 120); renamingArmy = null; armies.sort((x, y) => x.name.localeCompare(y.name)); return "Renamed.";
+          });
+          setTimeout(() => nameEl.focus(), 0);
+        }
+        al.append(el("div", { class: "row" },
+          el("div", { class: "nm" }, nameEl, el("span", { class: "muted" }, [a.points && a.points + " pts", a.faction, "saved " + ago(a.updated_at)].filter(Boolean).join(" · "))),
+          btn("✎", () => { renamingArmy = a.id; rebuild(); }, { title: "Rename" }),
+          btn("🗑", () => run(async () => {
+            if (!confirm("Delete the army “" + a.name + "”? Games already using it keep their units.")) return "";
+            await cloudRequest("/rest/v1/tabletop_armies?id=eq." + encodeURIComponent(a.id), { method: "DELETE" });
+            armies = armies.filter((x) => x !== a); return "Deleted “" + a.name + "”.";
+          }), { title: "Delete" })));
+      }
+      box.append(al);
         // Only this browser: the default would end every session of the account, including the AI connection (MCP).
       box.append(el("div", { class: "btns" }, el("span", { class: "muted", style: "flex:1" }, "Signed in as " + (user.email || user.id)), btn("Sign out", () => run(async () => {
         await cloudRequest("/auth/v1/logout?scope=local", { method: "POST" }).catch(() => {});

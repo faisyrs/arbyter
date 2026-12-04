@@ -1512,3 +1512,24 @@ test("a correction line names its move type and route", () => {
   assert.equal(E.entryText({ kind: "move", name: "X", correction: true, moveKind: "fall_back", distance: 1 }), "X adjusted 1″ (fall back, correction)");
   assert.equal(E.entryText({ kind: "move", name: "X", correction: true, moveKind: "move", distance: 0.2 }), "X adjusted 0.2″ (correction)");
 });
+
+test("a saved army keeps the list's text unchanged, and picking it gives the same roster as importing the original", async () => {
+  const { readFileSync } = await import("node:fs");
+  const raw = readFileSync(new URL("./fixtures/marauders-app.txt", import.meta.url), "utf8");
+  const parsed = E.parseArmyList(raw);
+  const army = E.savedArmy(parsed);
+  assert.deepEqual(army, { name: "Meta Marauders", raw, faction: "Marauders", points: 2000 });
+  assert.equal(E.savedArmy(E.parseArmyList("nothing here")).name, "Army list", "a list without a title still gets a name");
+  const sheets = parsed.units.map((u) => ({ faction: "marauders", slug: u.name.replace(/ /g, "-"), name: u.name, base: "32mm", profiles: [{ M: '6"', W: "1" }], ranged: [], melee: [] }));
+  E.useDatasheets(sheets);
+  try {
+    const fresh = () => E.upgradeState({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [] });
+    const viaPaste = E.apply(fresh(), E.rosterAction("p1", parsed, E.rosterPlan(fresh(), "p1", parsed, sheets), true)).state;
+    const reparsed = E.parseArmyList(army.raw);
+    const viaSaved = E.apply(fresh(), E.rosterAction("p1", reparsed, E.rosterPlan(fresh(), "p1", reparsed, sheets), true)).state;
+    const strip = (s) => ({ ...s.rosters.p1, importedAt: 0 });
+    assert.deepEqual(strip(viaSaved), strip(viaPaste));
+    assert.deepEqual(viaSaved.units, viaPaste.units);
+    assert.equal(viaSaved.units.length, parsed.units.length);
+  } finally { E.useDatasheets([]); }
+});
