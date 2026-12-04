@@ -60,6 +60,16 @@ export function musterStatus(state, maps = []) {
 }
 /** The `setup.muster` of a new game: empty when the map comes from the lists, else the map is preset. */
 export const newMuster = ({ mapId, preset } = {}) => (preset ? { map: { id: mapId ?? null, how: "preset" } } : {});
+/** A new game's map choice, made when it is created: "lists" leaves the map to Muster (rolled from the two lists'
+    dispositions, or picked when none fits); "" presets a plain board; any other value presets that catalogue map.
+    Sets `setup.muster` and `map_id` on the state (changed in place) and returns it. */
+export function applyMapChoice(state, choice = "lists") {
+  state.setup ??= {};
+  const preset = choice !== "lists";
+  state.setup.muster = newMuster({ mapId: preset ? choice || null : null, preset });
+  if (preset && choice) state.map_id = choice; else delete state.map_id;
+  return state;
+}
 
 export const OBJECTIVE_RANGE = RULESET.objectiveRange; // fallback only: inches from the marker edge when no terrain area holds the marker
 export const OBJECTIVE_MARKER_MM = RULESET.objectiveMarkerMm;

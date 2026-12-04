@@ -106,3 +106,25 @@ test("the muster log entry reads as a sentence", () => {
   assert.equal(mk({ id: null, how: "picked" }), "Muster: Alpha vs Bravo · map plain board (picked)");
   assert.equal(mk({ id: "m-a", how: "preset" }), "Muster: Alpha vs Bravo · map m-a (preset)");
 });
+
+test("applyMapChoice sets a new game's Muster from the map chosen when it is created", () => {
+  const fresh = () => ({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], map_id: "old" });
+  const lists = E.applyMapChoice(fresh(), "lists");
+  assert.deepEqual(lists.setup.muster, {});
+  assert.equal(lists.map_id, undefined);
+  assert.equal(E.musterActive(lists), true);
+  assert.equal(E.musterStatus(lists, []).map, null);
+  const plain = E.applyMapChoice(fresh(), "");
+  assert.deepEqual(plain.setup.muster, { map: { id: null, how: "preset" } });
+  assert.equal(plain.map_id, undefined);
+  assert.ok(E.musterStatus(plain, []).map, "a preset plain board counts as a chosen map");
+  const map = E.applyMapChoice(fresh(), "m-a");
+  assert.deepEqual(map.setup.muster, { map: { id: "m-a", how: "preset" } });
+  assert.equal(map.map_id, "m-a");
+  assert.throws(() => E.apply(E.upgradeState(map), { type: "muster_map", map_id: "m-b", how: "picked" }), /preset/);
+  // Same armies, from the start: the new game's Muster takes the choice too, and its rosters stay.
+  const again = E.applyMapChoice(E.newGameState({ ...fresh(), rosters, setup: { muster: { done: true, map: { id: "old", how: "picked" } } } }, { keep: "armies" }), "lists");
+  assert.deepEqual(again.setup.muster, {});
+  assert.equal(again.map_id, undefined);
+  assert.equal(E.musterStatus(again, []).armies.p1, true);
+});

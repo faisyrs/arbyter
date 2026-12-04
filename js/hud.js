@@ -1288,6 +1288,126 @@ function updateTop() {
   scoreBtn.replaceChildren(...E.SIDES.flatMap((s, i) => [i ? " | " : "", el("span", { style: "color:" + SIDE_COLOR[s] }, SIDE_SHORT[s] + " "), el("b", {}, E.vpTotal(st.score[s])), el("span", { class: "cp" }, " " + st.score[s].cp + "CP")]));
 }
 
+/* ---------- muster: at the table, before deployment, each player brings an army and the map is settled ---------- */
+/** The verified catalogue maps (id, dispositions, variant), loaded once. */
+const mapLabel = (m) => m ? m.disposition_a + " / " + m.disposition_b + (m.variant ? " " + m.variant : "") : "Plain board";
+let mapList = null;
+async function loadMaps() { if (!mapList) mapList = await cloudRequest("/rest/v1/battlefield_maps?status=eq.verified&select=id,disposition_a,disposition_b,variant&order=source_page"); return mapList; }
+/** The map is not changed outside Muster once a game has one: Muster settles it, and it's fixed from deployment on. */
+const mapLock = (st) => E.musterActive(st) || E.musterOver(st);
+window.mapLocked = () => { const st = gs(); return E.musterActive(st) ? "The map is settled in Muster." : E.musterOver(st) ? "Fixed at Muster: the map can't change in this game." : null; };
+/** A Muster map record as players read it: a catalogue map's dispositions and variant, a plain board, or still to choose. */
+function musterMapLabel(rec) {
+  if (!rec) return "map to choose";
+  if (!rec.id) return "Plain board";
+  const m = (mapList || []).find((x) => x.id === rec.id) || (activeCatalogMap?.map?.id === rec.id ? activeCatalogMap.map : null);
+  return m ? mapLabel(m) : "map " + rec.id;
+}
+const musterArmy = (st, x) => st.rosters?.[x] ? st.rosters[x].name || "army list" : "no army";
+/** Muster done: armies and the map are fixed, the game is saved with its first history row, and the roll-off opens. */
+async function finishMuster() {
+  try { snap(); act({ type: "muster_done" }); } catch (e) { toast(e.message, 6000); return; }
+  render();
+  await commit("save", "Muster done");
+  openDeployment();
+}
+function openMuster() {
+  let armies = null, busy = false, loading = false, rolling = null, mapsFailed = false, rb = () => {};
+  const fetchMaps = () => loadMaps().catch((e) => { mapsFailed = true; console.warn("Maps unavailable", e.message); });
+  const work = async (fn) => { if (busy) return; busy = true; rb(); try { await fn(); } catch (e) { toast(e.message, 6000); } finally { busy = false; rb(); } };
+  // The map goes on the board first, so a map that fails to load records nothing.
+  const setMap = (a) => work(async () => {
+    const m = a.map_id ? await fetchCatalogMap(a.map_id) : null;
+    snap(); act({ type: "muster_map", ...a });
+    activeCatalogMap = m; render();
+    await commit("save", "Map: " + mapLabel(m?.map) + (a.how === "rolled" ? " (rolled " + a.roll + ")" : " (picked)"));
+  });
+  // The D3 tumbles on screen, then lands on the roll that names the map; both players watch the same die.
+  const rollMap = (options) => {
+    if (busy || rolling) return;
+    const n = Math.min(options.length, 3), roll = 1 + Math.floor(Math.random() * n);
+    rolling = el("span", { class: "die roll", style: "cursor:default" }, "1"); rb();
+    let ticks = 0;
+    const t = setInterval(() => {
+      if (++ticks < 9) { rolling.textContent = String(1 + Math.floor(Math.random() * n)); return; }
+      clearInterval(t); rolling.textContent = String(roll);
+      setTimeout(() => { rolling = null; setMap({ map_id: options[roll - 1], how: "rolled", roll, options }); }, 350);
+    }, 80);
+  };
+  const die = (n) => el("span", { class: "die", style: "cursor:default" }, String(n));
+  const d = sheet("Muster", (b, rebuild) => {
+    rb = rebuild;
+    const st = gs();
+    if (!E.musterActive(st)) { b.append(el("p", {}, E.musterOver(st) ? "Muster is over: the armies and the map are fixed for this game." : "This game has no Muster.")); return; }
+    if (armies === null && !loading) {
+      loading = true;
+      Promise.all([fetchMaps(),
+        (cloudSession ? fetchArmies() : Promise.resolve([])).then((a) => (armies = a), (e) => { console.warn("Armies unavailable", e.message); armies = []; })]).finally(() => rb());
+    }
+    const ms = E.musterStatus(st, mapList || []), lock = busy || !!rolling; // nothing changes while a change saves or the die rolls
+    b.append(el("p", { class: "muted" }, "Each player brings an army, and the map comes from the two lists. Once both armies and the map are set, Muster is done and deployment begins; from then on both are fixed."));
+    // The armies
+    for (const x of E.SIDES) {
+      const r = st.rosters?.[x], sec = el("section", {}, el("h3", {}, el("span", { style: "color:" + SIDE_COLOR[x] }, "● "), SIDE_NAME[x]));
+      const nm = el("input", { type: "text", value: st.setup?.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...st.setup, names: {} } }, x), title: "Player name (empty shows the army's name)", style: "flex:1;min-width:120px" });
+      nm.disabled = lock;
+      nm.onchange = () => work(async () => { snap(); act({ type: "player_setup", side: x, name: nm.value.trim() || null }); render(); await commit("save", "Name: " + E.sideName(gs(), x)); });
+      sec.append(el("div", { class: "btns" }, nm));
+      if (r) sec.append(el("div", { class: "strat either" }, el("span", { class: "meta" }, (r.points || "?") + " pts"), el("b", {}, r.name || "Army list"),
+        el("div", { class: "muted" }, [r.faction, (r.detachments || []).join(", "), r.mission].filter(Boolean).join(" · "))),
+        el("div", { class: "btns" }, btn("Army list…", () => openArmy(x), { disabled: lock, title: "See this list; re-importing links its units by name" })));
+      else {
+        const pick = el("select", { title: SIDE_NAME[x] + "'s army: one of your saved armies" },
+          el("option", { value: "" }, armies === null ? "Loading saved armies…" : armies.length ? "A saved army…" : "No saved armies yet"),
+          (armies || []).map((a) => el("option", { value: a.id }, armyLabel(a))));
+        pick.disabled = lock || !armies?.length;
+        pick.onchange = () => pick.value && work(async () => { const res = await importSavedArmy(x, pick.value); render(); await commit("save", "Muster: " + SIDE_NAME[x] + " brings “" + res.name + "”, " + res.created.length + " units"); });
+        sec.append(el("div", { class: "btns" }, pick, btn("Paste a list…", () => openArmy(x), { disabled: lock })));
+      }
+      // The disposition decides the map: from the list when it names one, else chosen here.
+      const named = r ? E.dispositionName(r.mission) : null;
+      if (named) sec.append(el("div", { class: "muted" }, "Disposition: " + named));
+      else {
+        const cur = E.playerSetup(st, x).disposition || "";
+        const sel = el("select", { title: "This army's disposition: with the other army's, it decides the map" }, el("option", { value: "" }, "Disposition…"), E.DISPOSITIONS.map((dn) => el("option", { value: dn, selected: dn === cur }, dn)));
+        sel.disabled = lock;
+        sel.onchange = () => work(async () => { snap(); act({ type: "player_setup", side: x, disposition: sel.value || null }); render(); await commit("save", SIDE_NAME[x] + " disposition: " + (sel.value || "none")); });
+        sec.append(el("div", { class: "btns" }, el("span", { class: "muted" }, r ? "The list names no disposition" : "Disposition"), sel));
+      }
+      b.append(sec);
+    }
+    // The map
+    const map = ms.map, sec = el("section", {}, el("h3", {}, "Map"));
+    if (map?.how === "preset") sec.append(el("p", {}, musterMapLabel(map) + " · chosen when the game was made"));
+    else if (mapList === null) { // the options come from the catalogue: until it's in, nothing to roll or pick
+      if (map) sec.append(el("div", { class: "btns" }, map.how === "rolled" ? die(map.roll) : null, el("span", {}, (map.how === "rolled" ? "→ " : "Picked: ") + musterMapLabel(map))));
+      sec.append(mapsFailed ? el("div", { class: "btns" }, el("span", { class: "muted" }, "The map catalogue didn't load."), btn("Retry", () => { mapsFailed = false; rb(); fetchMaps().finally(() => rb()); }))
+        : el("p", { class: "muted" }, "Loading maps…"));
+    } else {
+      const opts = ms.options, n = Math.min(opts.length, 3);
+      const rolledHere = map?.how === "rolled" && JSON.stringify(map.options || []) === JSON.stringify(opts);
+      if (map) sec.append(el("div", { class: "btns" }, map.how === "rolled" ? [die(map.roll), el("span", {}, "→ " + musterMapLabel(map))] : el("span", {}, "Picked: " + musterMapLabel(map))));
+      if (rolling) sec.append(el("div", { class: "btns" }, rolling, el("span", { class: "muted" }, "Rolling…")));
+      else if (opts.length && !rolledHere) {
+        sec.append(el("p", { class: "muted" }, ms.pair.join(" / ") + ": " + opts.map((id, i) => (i + 1) + " → " + musterMapLabel({ id })).join(", ")));
+        const real = el("select", { title: "Rolled with real dice? Enter the roll" }, el("option", { value: "" }, "Rolled real dice?"), Array.from({ length: n }, (_, i) => el("option", { value: i + 1 }, String(i + 1))));
+        real.disabled = lock;
+        real.onchange = () => { const roll = Number(real.value); if (roll) setMap({ map_id: opts[roll - 1], how: "rolled", roll, options: opts }); };
+        sec.append(el("div", { class: "btns" }, btn("Roll for the map (D" + n + ")", () => rollMap(opts), { cls: "primary", disabled: lock }), real));
+      } else if (!opts.length && (ms.pair || (ms.armies.p1 && ms.armies.p2))) {
+        const sel = el("select", {}, el("option", { value: "" }, "Plain board"), (mapList || []).map((m) => el("option", { value: m.id, selected: m.id === map?.id }, mapLabel(m))));
+        sec.append(el("p", { class: "muted" }, ms.pair ? "No map is stored for " + ms.pair.join(" / ") + ": either player picks one." : "A list names no disposition: either player picks the map, or choose its disposition above."),
+          el("div", { class: "btns" }, sel, btn(map ? "Change map" : "Use this map", () => setMap({ map_id: sel.value || null, how: "picked" }), { disabled: lock })));
+      } else if (!map) sec.append(el("p", { class: "muted" }, "The map comes from both armies' dispositions: bring both armies first."));
+    }
+    b.append(sec);
+    // Done
+    const missing = [...E.SIDES.filter((x) => !ms.armies[x]).map((x) => SIDE_NAME[x] + "'s army"), ...(map ? [] : ["the map"])];
+    b.append(el("div", { class: "btns", style: "margin-top:10px" }, ms.ready ? btn("Muster done ▸", () => { d.close(); finishMuster(); }, { cls: "primary", disabled: lock })
+      : el("span", { class: "muted" }, "Still to set: " + missing.join(", ") + ".")));
+  });
+}
+
 /* ---------- phase bar ---------- */
 function mineSelected() { const u = selUnit(), t = gs().turn; return u && u.side === t.active ? u : null; }
 
@@ -1295,6 +1415,13 @@ function updatePhaseBar() {
   const st = gs(), t = st.turn, u = selUnit();
   const mine = mineSelected(), onTable = u && E.isOnTable(u);
   const kids = [turnBtn];
+  if (E.musterActive(st)) {
+    const ms = E.musterStatus(st, mapList || []);
+    kids.push(el("span", { class: "muted", style: "align-self:center;font-size:12px" }, "Muster · P1 " + musterArmy(st, "p1") + " · P2 " + musterArmy(st, "p2") + " · " + musterMapLabel(ms.map)),
+      el("span", { class: "nav" }, ms.ready ? btn("Muster done ▸", finishMuster, { cls: "next" }) : btn("Muster ▸", openMuster, { cls: "next" })));
+    phaseBar.replaceChildren(...kids);
+    return;
+  }
   const dep = E.deploymentStatus(st);
   if (dep.pending) {
     kids.push(el("span", { class: "muted", style: "align-self:center;font-size:12px" }, "Before the battle: roll off, then place units"), el("span", { class: "nav" }, btn("Roll off ▸", openDeployment, { cls: "next" })));
@@ -1652,11 +1779,12 @@ function renameSide(side) {
     const st = gs();
     for (const x of E.SIDES) {
       const i = el("input", { type: "text", value: st.setup?.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...st.setup, names: {} } }, x), style: "flex:1;min-width:140px" });
+      if (E.musterOver(st)) { i.disabled = true; i.title = "Fixed at Muster"; }
       i.onchange = () => { snap(); act({ type: "player_setup", side: x, name: i.value.trim() || null }); commit("save", "Name: " + E.sideName(gs(), x)); };
       b.append(el("label", { class: "btns" }, el("span", { style: "color:" + SIDE_COLOR[x] + ";font-weight:700" }, "●"), i));
       if (x === side) setTimeout(() => i.focus(), 0);
     }
-    b.append(el("p", { class: "muted" }, "Leave a name empty to show the army's name."));
+    b.append(el("p", { class: "muted" }, E.musterOver(st) ? "Names are fixed at Muster." : "Leave a name empty to show the army's name."));
   });
   d.addEventListener("close", () => openSummary());
 }
@@ -1738,6 +1866,7 @@ function drawStrats(b, u, s, rebuild) {
   const cur = E.playerSetup(st, u.side).detachment || "";
   const combo = cur && !dets.includes(cur) ? [el("option", { value: cur, selected: true }, cur)] : [];
   const pick = el("select", { title: "Detachment(s) for this army (saved with the game; set by importing your army list)" }, el("option", { value: "" }, "All detachments"), ...combo, dets.map((d) => el("option", { value: d, selected: d === cur }, d)));
+  if (E.musterOver(st)) { pick.disabled = true; pick.title = "Fixed at Muster"; }
   pick.onchange = () => { act({ type: "player_setup", side: u.side, detachment: pick.value || null }); commit("save", "Detachment: " + (pick.value || "all")); rebuild(); };
   const q = el("input", { placeholder: "Search: AP, mortal, reserves…", value: stratQ, style: "flex:1;min-width:120px" });
   q.oninput = () => { stratQ = q.value; clearTimeout(q.t); q.t = setTimeout(() => { rebuild(); const n = document.querySelector("dialog.hud input[placeholder^=Search]"); n?.focus(); n?.setSelectionRange(n.value.length, n.value.length); }, 250); };
@@ -2488,8 +2617,10 @@ function openArmy(initialSide) {
           el("b", {}, ru.name), ru.warlord ? el("span", { class: "tagchip" }, "Warlord") : null, ru.enhancement ? el("span", { class: "tagchip" }, ru.enhancement) : null,
           el("div", { class: "muted" }, loadoutLines(E.unitLoadout(ru)).join(" · "))));
       }
-      b.append(el("h3", {}, "Re-import"));
+      if (!E.musterOver(st)) b.append(el("h3", {}, "Re-import"));
     }
+    // Once Muster is over the lists are fixed: they can be read, not replaced.
+    if (E.musterOver(st)) { b.append(el("p", { class: "muted" }, roster ? "Fixed at Muster: this list can't be replaced in this game." : "No list was brought for " + SIDE_NAME[side] + ". Armies are fixed at Muster.")); return; }
     // Paste + preview
     const ta = el("textarea", { rows: 8, placeholder: "Paste the text export from the official army-builder app (Share → Copy as text)…", style: "width:100%;font-size:12px;background:#0d1a22;color:#eaf1f6;border:1px solid #5d7786;border-radius:6px" });
     ta.value = text; ta.oninput = () => { text = ta.value; };
@@ -2556,7 +2687,9 @@ function openArmy(initialSide) {
         toast(res.linked + " units linked" + (res.created.length ? ", " + res.created.length + " added (deploy them from Deploy)" : "") + (res.skipped.length ? ", " + res.skipped.length + " skipped" : "") + "."
           + (army ? (army.created ? " Saved to your armies as “" + army.name + "”." : " Already in your armies as “" + army.name + "”.") : cloudSession ? " Not saved to your armies (see console)." : ""));
         if (army?.created) loadArmies();
-        parsed = plan = null; text = ""; rebuild(); render();
+        parsed = plan = null; text = "";
+        if (E.musterActive(gs())) { d.close(); render(); openMuster(); return; } // back to the table's Muster
+        rebuild(); render();
       } finally { busy = false; }
     };
     b.append(el("div", { class: "btns", style: "position:sticky;bottom:0;background:#1b2a35;padding:6px 0" },
@@ -3189,12 +3322,14 @@ function startBattle() {
   }
 }
 function openDeployment() {
+  if (E.musterActive(gs())) return openMuster(); // deployment begins once Muster is done
   let roll = null;
   const d = sheet("Deployment", (b, rb) => {
     const st = gs(), dep = E.deploymentStatus(st), setup = (st.setup ??= {});
     // Army names
     const names = E.SIDES.map((x) => {
       const i = el("input", { type: "text", value: setup.names?.[x] || "", placeholder: E.sideName({ ...st, setup: { ...setup, names: {} } }, x), style: "flex:1;min-width:120px" });
+      if (E.musterOver(st)) { i.disabled = true; i.title = "Fixed at Muster"; }
       i.onchange = () => { act({ type: "player_setup", side: x, name: i.value.trim() || null }); commit("save", "Army name: " + E.sideName(gs(), x)); rb(); };
       return el("label", { class: "btns", style: "flex:1" }, el("span", { style: "color:" + SIDE_COLOR[x] + ";font-weight:700" }, "●"), i);
     });
@@ -3284,13 +3419,10 @@ setInterval(syncDeployButton, 1000); syncDeployButton();
 
 /* ---------- games: one place for sign-in, the current game, new games, saved games and file transfer ---------- */
 const ago = (t) => { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : new Date(t).toLocaleDateString(); };
-const mapLabel = (m) => m ? m.disposition_a + " / " + m.disposition_b + (m.variant ? " " + m.variant : "") : "Plain board";
-let mapList = null;
-async function loadMaps() { if (!mapList) mapList = await cloudRequest("/rest/v1/battlefield_maps?status=eq.verified&select=id,disposition_a,disposition_b,variant&order=source_page"); return mapList; }
 function openGames() {
   let games = null, user = null, msg = "", hist = null, renaming = null, busy = false, armies = [], renamingArmy = null;
   const run = async (fn, done) => { if (busy) return; busy = true; msg = "Working…"; rebuild(); try { msg = (await fn()) || ""; } catch (e) { msg = "⚠ " + e.message; } busy = false; if (done) done(); else rebuild(); };
-  const refresh = async () => { user = cloudSession ? await cloudRequest("/auth/v1/user") : null; games = user ? await cloudRequest("/rest/v1/tabletop_games?select=id,name,revision,updated_at,parent_game_id,parent_revision&order=updated_at.desc&limit=100") : []; if (user) { await loadMaps().catch(() => (mapList = [])); armies = await fetchArmies().catch((e) => { console.warn("Armies unavailable", e.message); return []; }); } };
+  const refresh = async () => { user = cloudSession ? await cloudRequest("/auth/v1/user") : null; games = user ? await cloudRequest("/rest/v1/tabletop_games?select=id,name,revision,updated_at,parent_game_id,parent_revision&order=updated_at.desc&limit=100") : []; if (user) { await loadMaps().catch((e) => console.warn("Maps unavailable", e.message)); armies = await fetchArmies().catch((e) => { console.warn("Armies unavailable", e.message); return []; }); } };
   const mapPick = (value) => el("select", {}, el("option", { value: "" }, "Plain board"), (mapList || []).map((m) => el("option", { value: m.id, selected: m.id === value }, mapLabel(m))));
   const curMap = () => activeCatalogMap?.map?.id || "";
   let rebuild = () => {};
@@ -3337,7 +3469,8 @@ function openGames() {
           btn("Replay", () => { d.close(); openReplay(cur); }, { title: "Step through this game's history; branch from any point" }),
           btn(hist ? "Hide history" : "History", () => hist ? (hist = null, rebuild()) : run(async () => { hist = await cloudRequest("/rest/v1/tabletop_events?game_id=eq." + encodeURIComponent(cur.id) + "&select=revision,action,created_at&order=revision.desc&limit=20"); }))),
         hist ? el("div", { class: "muted", style: "max-height:140px;overflow:auto;margin-top:4px" }, hist.map((h) => el("div", {}, "r" + h.revision + " · " + h.action + " · " + ago(h.created_at)))) : null,
-        el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay, btn("Change", () => lay.value !== curMap() && run(async () => {
+        // The map is settled in Muster and fixed after it; only a game without Muster that hasn't begun deploying changes it here.
+        mapLock(gs()) ? null : el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay, btn("Change", () => lay.value !== curMap() && run(async () => {
           if (!confirm("Change the battlefield layout? Unit positions stay where they are.")) return "";
           act({ type: "layout", map_id: lay.value || null }); activeCatalogMap = await fetchCatalogMap(lay.value); render(); await commit("save", "Layout: " + mapLabel(activeCatalogMap?.map)); return "Layout changed and saved.";
         })))));
@@ -3346,39 +3479,32 @@ function openGames() {
     if (user) {
       const today = new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" });
       const name = el("input", { type: "text", value: SIDE_NAME.p1 + " vs " + SIDE_NAME.p2 + " · " + today });
-      const lay = mapPick(curMap());
-      const copy = el("input", { type: "radio", name: "ng", checked: true }), empty = el("input", { type: "radio", name: "ng" });
+      // The map: from the army lists (rolled or picked in Muster), or preset now as a plain board or a catalogue map.
+      const lay = mapPick(null); lay.prepend(el("option", { value: "lists", selected: true }, "From the army lists")); lay.value = "lists";
+      const empty = el("input", { type: "radio", name: "ng", checked: true }), copy = el("input", { type: "radio", name: "ng" });
       const again = el("input", { type: "radio", name: "ng" }), deployed = el("input", { type: "radio", name: "ng" });
-      // A saved army for either side of a new table; picking one chooses the new-table option.
-      const armyPicks = E.SIDES.map((x) => { const s = el("select", { title: SIDE_NAME[x] + "'s army" }, el("option", { value: "" }, SIDE_NAME[x] + ": no army yet"), armies.map((a) => el("option", { value: a.id }, armyLabel(a)))); s.onchange = () => { if (s.value) empty.checked = true; }; s.dataset.side = x; return s; });
       box.append(el("section", {}, el("h3", {}, "New game"),
         el("div", { class: "btns" }, name), el("div", { class: "btns", style: "margin-top:6px" }, el("span", { class: "muted" }, "Layout"), lay),
-        el("label", { class: "opt" }, copy, "Copy the units on this table (positions, wounds and turn)"),
-        el("label", { class: "opt" }, again, "Same armies, from the start: deploy again (turns, score and log reset)"),
+        el("label", { class: "opt" }, empty, "New armies: muster at the table"),
+        el("label", { class: "opt" }, again, "Same armies, from the start: muster again, then deploy (turns, score and log reset)"),
         el("label", { class: "opt" }, deployed, "Same armies and deployment, from the roll for the first turn (turns, score and log reset)"),
-        el("label", { class: "opt" }, empty, armies.length ? "New armies: pick saved ones below, or import lists next" : "Empty table: import army lists next"),
-        armies.length ? el("div", { class: "btns", style: "margin-left:22px" }, ...armyPicks) : null,
+        el("label", { class: "opt" }, copy, "Copy the units on this table (positions, wounds and turn)"),
         el("div", { class: "btns" }, btn("Create game", () => run(async () => {
           const nmv = name.value.trim(); if (!nmv) throw Error("Give the game a name.");
           let state;
-          if (copy.checked || again.checked || deployed.checked) {
-            state = copy.checked ? cloudState() : again.checked ? E.newGameState(cloudState(), { keep: "armies" }) : E.newGameState(await deploymentEndState(), { keep: "deployment" });
-            if (lay.value) state.map_id = lay.value; else delete state.map_id;
+          if (empty.checked) state = E.applyMapChoice({ version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [] }, lay.value);
+          else if (again.checked) state = E.applyMapChoice(E.newGameState(cloudState(), { keep: "armies" }), lay.value);
+          else {
+            state = copy.checked ? cloudState() : E.newGameState(await deploymentEndState(), { keep: "deployment" });
+            // These keep the table as it is: "From the army lists" keeps its map; a plain board or a map replaces it.
+            if (lay.value !== "lists") { if (lay.value) state.map_id = lay.value; else delete state.map_id; }
           }
-          else state = { version: E.STATE_VERSION, board: { width: 44, height: 60 }, units: [], ...(lay.value ? { map_id: lay.value } : {}) };
           const rows = await cloudRequest("/rest/v1/tabletop_games", { method: "POST", body: { owner_id: user.id, name: nmv, state } });
           if (!rows?.[0]?.id) throw Error("No game returned.");
           cloudRevision = null; // the new game already holds this table; nothing to lose
           await loadGame(rows[0].id);
           games = null;
-          const picked = empty.checked ? armyPicks.filter((s) => s.value) : [];
-          if (picked.length) {
-            const done = [];
-            for (const s of picked) { const r = await importSavedArmy(s.dataset.side, s.value); done.push((s.dataset.side === "p1" ? "Player 1" : "Player 2") + ": “" + r.name + "”, " + r.created.length + " units"); }
-            await commit("save", "Armies: " + done.join("; "));
-            render(); return "Created “" + nmv + "” with " + done.join(" and ") + " (deploy them from Deploy).";
-          }
-          if (empty.checked) { d.close(); openArmy(); return; }
+          if (E.musterActive(gs())) { d.close(); openMuster(); return; }
           return "Created “" + nmv + "”.";
         }), { cls: "primary" }))));
     }

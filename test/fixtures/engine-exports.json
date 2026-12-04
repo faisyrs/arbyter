@@ -43,6 +43,7 @@
  "applyDatasheet",
  "applyFootprints",
  "applyIgnoreWounds",
+ "applyMapChoice",
  "applyRoster",
  "applyWounds",
  "attachedGroup",
