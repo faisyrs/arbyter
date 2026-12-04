@@ -1853,8 +1853,10 @@ function buildReadme(ctx) {
   const lines = [], st = ctx.state, t = st?.turn;
   const side = ctx.side || null;
   const turn = t && side ? t.active === side ? "yours" : "opponents" : null;
-  const dep = st && deploymentStatus(st);
-  if (dep?.active && Array.isArray(st.units)) {
+  const muster = !!st && musterActive(st);
+  const dep = st && !muster && deploymentStatus(st);
+  if (muster) lines.push("Muster \xB7 players are choosing armies and the map in the app; wait with get_events_since.");
+  else if (dep?.active && Array.isArray(st.units)) {
     const nm = (x) => sideName(st, x);
     lines.push(`Deployment \xB7 ${nm(dep.attacker)} attacker, ${nm(dep.defender)} defender${side ? " \xB7 you are " + nm(side) + " (" + side + ")" : ""}`);
     const empty = side ? (dep.emptyTransports?.[side] || []).map((id) => st.units.find((u) => u.id === id)?.name).filter(Boolean) : [];
@@ -1869,7 +1871,7 @@ function buildReadme(ctx) {
   }
   const notes = (ctx.notes || []).filter((n) => noteMatches(n, { tool: ctx.tool, phase: t?.phase, turn, units: ctx.units }));
   for (const n of notes) lines.push("\u{1F4CC} " + n.text);
-  const g = t && !dep?.active && PHASE_GUIDE[t.phase];
+  const g = t && !muster && !dep?.active && PHASE_GUIDE[t.phase];
   if (g && (turn || t.active)) lines.push(g[turn || "yours"]);
   if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
   if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");
@@ -4270,6 +4272,7 @@ Deno.serve(async (req) => {
   };
   const withdraw = async (gameId, id) => api("tabletop_proposals?game_id=eq." + encodeURIComponent(gameId) + "&status=eq.pending" + (id ? "&id=eq." + encodeURIComponent(id) : "") + "&select=id", { method: "PATCH", body: JSON.stringify({ status: "withdrawn" }) }).catch(() => []);
   const propose = async (game, next, note) => {
+    if (musterActive(game.state)) throw Error("Muster happens at the table: the players pick armies and the map in the app before deployment");
     if (!a.keep_pending) await withdraw(game.id);
     recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" \xB7 \u26A0")[0] });
     const p = await api("tabletop_proposals", { method: "POST", body: JSON.stringify({ game_id: game.id, based_on_revision: game.revision, proposed_state: next, note: String(note || "AI proposal").slice(0, 500) }) });
@@ -4319,6 +4322,11 @@ Deno.serve(async (req) => {
       turn: { ...s.turn, yourTurn: s.turn.active === me },
       you: me,
       armies: Object.fromEntries(SIDES.map((x) => [x, sideName(s, x)])),
+      muster: (() => {
+        if (!musterActive(s)) return void 0;
+        const m2 = musterStatus(s, []);
+        return { armies: m2.armies, map: m2.map, ready: m2.ready };
+      })(),
       deployment: (() => {
         const d = deploymentStatus(s);
         if (!d.active) return void 0;

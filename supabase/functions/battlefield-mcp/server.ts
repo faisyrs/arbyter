@@ -235,6 +235,7 @@ Deno.serve(async (req) => {
   const withdraw = async (gameId: string, id?: string) =>
     api("tabletop_proposals?game_id=eq." + encodeURIComponent(gameId) + "&status=eq.pending" + (id ? "&id=eq." + encodeURIComponent(id) : "") + "&select=id", { method: "PATCH", body: JSON.stringify({ status: "withdrawn" }) }).catch(() => []);
   const propose = async (game: any, next: any, note: string) => {
+    if (E.musterActive(game.state)) throw Error("Muster happens at the table: the players pick armies and the map in the app before deployment");
     // A new proposal revises the AI's earlier ones: they are withdrawn unless the AI asked to keep them.
     if (!a.keep_pending) await withdraw(game.id);
     // Log the AI's moves and placements, mark every entry it added as the AI's, and keep its note with them.
@@ -279,6 +280,7 @@ Deno.serve(async (req) => {
     return {
       game: game.name, revision: game.revision, map: s.map_id || null, setup: s.setup,
       turn: { ...s.turn, yourTurn: s.turn.active === me }, you: me, armies: Object.fromEntries(E.SIDES.map((x) => [x, E.sideName(s, x)])),
+      muster: (() => { if (!E.musterActive(s)) return undefined; const m = E.musterStatus(s, []); return { armies: m.armies, map: m.map, ready: m.ready }; })(),
       deployment: (() => { const d = E.deploymentStatus(s); if (!d.active) return undefined; const nm = (id: any) => s.units.find((u: any) => u.id === id)?.name; return { attacker: d.attacker, defender: d.defender, next: d.next, yourTurnToPlace: d.next === me, done: d.done, placements: d.placed, remaining: Object.fromEntries(E.SIDES.map((x) => [x, d.remaining[x].map(nm)])), inReserves: Object.fromEntries(E.SIDES.map((x) => [x, d.reserves[x].map(nm)])) }; })(),
       score: Object.fromEntries(E.SIDES.map((x) => [x, { vp: E.vpTotal(s.score[x]), primary: s.score[x].primary, secondary: s.score[x].secondary, cp: s.score[x].cp, secondaries: s.score[x].secondaries }])),
       prompts: E.phasePrompts(s),

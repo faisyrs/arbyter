@@ -1,6 +1,6 @@
 // Engine module: agent. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { normName } from "./datasheets.js";
-import { PHASE_LABEL, deploymentStatus, sideName } from "./state.js";
+import { PHASE_LABEL, deploymentStatus, musterActive, sideName } from "./state.js";
 
 // ───────────────────────── MCP readme: guidance attached to every tool result ─────────────────────────
 const MOVE_TOOLS = ["propose_changes", "propose_move", "propose_location", "propose_deployment", "measure", "check_coherency"];
@@ -55,8 +55,10 @@ export function buildReadme(ctx) {
   const lines = [], st = ctx.state, t = st?.turn;
   const side = ctx.side || null;
   const turn = t && side ? (t.active === side ? "yours" : "opponents") : null;
-  const dep = st && deploymentStatus(st);
-  if (dep?.active && Array.isArray(st.units)) {
+  const muster = !!st && musterActive(st);
+  const dep = st && !muster && deploymentStatus(st);
+  if (muster) lines.push("Muster · players are choosing armies and the map in the app; wait with get_events_since.");
+  else if (dep?.active && Array.isArray(st.units)) {
     const nm = (x) => sideName(st, x);
     lines.push(`Deployment · ${nm(dep.attacker)} attacker, ${nm(dep.defender)} defender${side ? " · you are " + nm(side) + " (" + side + ")" : ""}`);
     const empty = side ? (dep.emptyTransports?.[side] || []).map((id) => st.units.find((u) => u.id === id)?.name).filter(Boolean) : [];
@@ -68,7 +70,7 @@ export function buildReadme(ctx) {
   if (t?.visit) { const f = t.visit.from; lines.push(`Correction visit: the player went back to ${PHASE_LABEL[t.phase] || t.phase} to adjust the board; it returns to Round ${f.round} · ${sideName(st, f.active)} turn · ${PHASE_LABEL[f.phase] || f.phase} next. Moves logged as corrections are adjustments, not new moves.`); }
   const notes = (ctx.notes || []).filter((n) => noteMatches(n, { tool: ctx.tool, phase: t?.phase, turn, units: ctx.units }));
   for (const n of notes) lines.push("📌 " + n.text);
-  const g = t && !dep?.active && PHASE_GUIDE[t.phase];
+  const g = t && !muster && !dep?.active && PHASE_GUIDE[t.phase];
   if (g && (turn || t.active)) lines.push(g[turn || "yours"]);
   if (TOOL_GUIDE[ctx.tool]) lines.push(TOOL_GUIDE[ctx.tool]);
   if (st && !(ctx.notes || []).length && ["get_turn_brief", "list_games"].includes(ctx.tool)) lines.push("Tip: save your strategy with agent_notes (e.g. {text:'Push the top flank', tools:['move']}) and it will be repeated when relevant.");

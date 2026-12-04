@@ -264,6 +264,20 @@ test("attached leaders deploy beside their unit and go into reserves with it", a
   } finally { db.game = saved; db.proposals.length = 0; }
 });
 
+test("while the players muster, the brief shows it and the AI cannot propose", async () => {
+  const saved = structuredClone(db.game);
+  try {
+    db.game.state.setup.muster = {};
+    db.proposals.length = 0;
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p2" });
+    assert.equal(b.muster.ready, false);
+    assert.match(lastReadme.join("\n"), /Muster/);
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }] });
+    assert.match(r.error, /Muster happens at the table: the players pick armies and the map in the app before deployment/);
+    assert.equal(db.proposals.length, 0);
+  } finally { db.game = saved; }
+});
+
 test("a new proposal replaces the AI's earlier pending ones; withdraw_proposal cancels without proposing", async () => {
   db.proposals.length = 0;
   await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }] });
