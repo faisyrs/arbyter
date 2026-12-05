@@ -115,13 +115,15 @@ function separation(a, b, m = 0) {
  * than 8″ from every enemy, and walking on, wholly within 6″ of the edge it came on from. Models move as little as they can and stay inside the outline of
  * where they stand and where their move began, grown by up to 3″ when they must.
  * ctx: the terrain context; rules: the rules that can lift a check (or rulesOf(u), per member); zoneOf(u): the unit's
- * deployment zone, or null.
+ * deployment zone, or null; keep: a Set of "<unitId>:<mid>" keys for the models that hold their place (the ones the
+ * player just moved). Their unit-mates give way to them; a kept model moves only when it is itself somewhere it may not
+ * end, or when none of its unit-mates can move to close a gap.
  * Returns { ok, moved, positions: [{ unit, mid, x, y }] (every model's centre), issues: [{ text, unit, mid }] }: ok when
  * nothing is left wrong; otherwise the best try (fewest problems, then least movement) and what is still wrong with it
  * (mid null: the unit as a whole). moved: whether any model is placed away from where it stands. The positions are what
  * the `fix_unit` action takes.
  */
-export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null } = {}) {
+export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null } = {}) {
   const ruleFor = rulesOf || (() => rules);
   const u0 = (state.units || []).find((v) => sameId(v.id, unitId));
   if (!u0 || !isOnTable(u0)) return { ok: false, positions: [], issues: [{ text: "The unit is not on the table", unit: unitId, mid: null }] };
@@ -172,7 +174,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
       const anchor = straight ? { x: origin.x, y: origin.y } : { x: c.x, y: c.y };
       const limit = mem.al == null ? Infinity : straight ? mem.al : Math.max(0, mem.al - used.cost);
       const xs = shape.map((p) => p[0]), ys = shape.map((p) => p[1]);
-      items.push({ mem, v: mem.v, i, origin: { x: origin.x, y: origin.y }, mid: midOf(mem.v, i), shape, conv: convexHull(shape),
+      items.push({ mem, v: mem.v, i, kept: !!keep?.has(String(mem.v.id) + ":" + midOf(mem.v, i)), origin: { x: origin.x, y: origin.y }, mid: midOf(mem.v, i), shape, conv: convexHull(shape),
         r: Math.max(...shape.map(([x, y]) => Math.hypot(x, y))), rin: inRadius(convexHull(shape)), minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys), p0: c, anchor, limit });
     });
   const positionsOf = (ps) => items.map((it, k) => ({ unit: it.v.id, mid: it.mid, x: ps[k].x, y: ps[k].y }));
@@ -319,7 +321,8 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
         if (Math.hypot(ps[j].x - ps[k].x, ps[j].y - ps[k].y) - items[j].r - items[k].r > SPREAD) { n++; k = items.length; break; }
     return n;
   };
-  const moved = (ps) => ps.reduce((s, p, k) => s + Math.hypot(p.x - items[k].p0.x, p.y - items[k].p0.y), 0);
+  // A kept model's movement counts ten times: of two tries, the one that moves its unit-mates instead is preferred.
+  const moved = (ps) => ps.reduce((s, p, k) => s + Math.hypot(p.x - items[k].p0.x, p.y - items[k].p0.y) * (items[k].kept ? 10 : 1), 0);
 
   /** One push-apart with the outline grown by `grow`: from where the models stand, until nothing moves or it looks right. */
   const solve = (grow) => {
@@ -332,8 +335,14 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
           if (Math.hypot(ps[j].x - ps[k].x, ps[j].y - ps[k].y) >= items[j].r + items[k].r + GAP) continue;
           const s = separation(convAt(k, ps[k]), convAt(j, ps[j]), GAP / 2);
           if (!s) continue;
-          // Half each, unless that puts one where it may not end (terrain, engagement range): then the other goes all the way.
-          const d = s.d + GAP, kq = { x: ps[k].x + (s.x * d) / 2, y: ps[k].y + (s.y * d) / 2 }, jq = { x: ps[j].x - (s.x * d) / 2, y: ps[j].y - (s.y * d) / 2 };
+          // A kept model holds its place: the other goes all the way, unless it may not end there. Otherwise half each,
+          // unless that puts one where it may not end (terrain, engagement range): then the other goes all the way.
+          const d = s.d + GAP;
+          if (items[k].kept !== items[j].kept) {
+            const [a, sign] = items[k].kept ? [j, -1] : [k, 1], q = { x: ps[a].x + sign * s.x * d, y: ps[a].y + sign * s.y * d };
+            if (!blocked(a, q)) { ps[a] = q; project(a, ps[a], grow); continue; }
+          }
+          const kq = { x: ps[k].x + (s.x * d) / 2, y: ps[k].y + (s.y * d) / 2 }, jq = { x: ps[j].x - (s.x * d) / 2, y: ps[j].y - (s.y * d) / 2 };
           const kb = blocked(k, kq), jb = blocked(j, jq);
           if (kb && !jb) ps[j] = { x: ps[j].x - s.x * d, y: ps[j].y - s.y * d };
           else if (jb && !kb) ps[k] = { x: ps[k].x + s.x * d, y: ps[k].y + s.y * d };
@@ -351,14 +360,20 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
         project(k, ps[k], grow);
         // Out of terrain and engagement range: to the nearest free place.
         if (blocked(k, ps[k])) { const q = escape(k, ps, grow); if (q) ps[k] = q; }
-        // Back into coherency: a stray model goes toward its nearest fellow model until it is in range.
+        // Back into coherency: a stray model goes toward its nearest fellow model until it is in range. A stray kept model
+        // stays, and its nearest fellow model comes to it instead, unless that one is kept too or may not end there.
         if (items.length > 1) {
           const [j, gap] = nearestMate(k, ps);
           if (j >= 0 && gap > RANGE + EPS) {
-            const dx = ps[j].x - ps[k].x, dy = ps[j].y - ps[k].y, l = Math.hypot(dx, dy) || 1, step = gap - RANGE + 0.1;
-            const q = { x: ps[k].x + (dx / l) * step, y: ps[k].y + (dy / l) * step };
-            project(k, q, grow);
-            if (!blocked(k, q)) ps[k] = q;
+            const step = gap - RANGE + 0.1;
+            const toward = (a, b) => {
+              const dx = ps[b].x - ps[a].x, dy = ps[b].y - ps[a].y, l = Math.hypot(dx, dy) || 1, q = { x: ps[a].x + (dx / l) * step, y: ps[a].y + (dy / l) * step };
+              project(a, q, grow);
+              if (blocked(a, q)) return false;
+              ps[a] = q;
+              return true;
+            };
+            if (!(items[k].kept && !items[j].kept && toward(j, k))) toward(k, j);
           }
         }
       }
@@ -370,12 +385,19 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
           const sp = Math.hypot(ps[j].x - ps[k].x, ps[j].y - ps[k].y) - items[j].r - items[k].r;
           if (sp > SPREAD + EPS && (!w || sp > w.sp)) w = { k, j, sp };
         }
-        if (w) for (const [a, b] of [[w.k, w.j], [w.j, w.k]]) {
-          const dx = ps[b].x - ps[a].x, dy = ps[b].y - ps[a].y, l = Math.hypot(dx, dy) || 1, step = (w.sp - SPREAD) / 2 + 0.05;
-          const q = { x: ps[a].x + (dx / l) * step, y: ps[a].y + (dy / l) * step };
+        const toward = (a, b, step) => {
+          const dx = ps[b].x - ps[a].x, dy = ps[b].y - ps[a].y, l = Math.hypot(dx, dy) || 1, q = { x: ps[a].x + (dx / l) * step, y: ps[a].y + (dy / l) * step };
           project(a, q, grow);
-          if (!blocked(a, q)) ps[a] = q;
+          if (blocked(a, q)) return false;
+          ps[a] = q;
+          return true;
+        };
+        // When one of the pair is kept, the other takes the whole step; the kept one is pulled only if that one cannot move.
+        if (w && items[w.k].kept !== items[w.j].kept) {
+          const [a, b] = items[w.k].kept ? [w.j, w.k] : [w.k, w.j];
+          if (toward(a, b, w.sp - SPREAD + 0.1)) w = null;
         }
+        if (w) for (const [a, b] of [[w.k, w.j], [w.j, w.k]]) toward(a, b, (w.sp - SPREAD) / 2 + 0.05);
       }
       if (!problems(ps, grow)) break;
       if (ps.every((p, k) => Math.hypot(p.x - before[k].x, p.y - before[k].y) < 1e-4)) break;
@@ -466,4 +488,19 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   for (const t of byQuick) t.issues ??= validate(t.ps);
   const best = byQuick.sort((a, b) => a.issues.length - b.issues.length || a.moved - b.moved)[0];
   return { ok: false, moved: best.moved > 1e-9, positions: positionsOf(best.ps), issues: best.issues };
+}
+
+/**
+ * Tidy a unit after a move: Fix Unit (keep: the models that hold their place), taken only when it finds a full solution
+ * that moves something. Returns { nudged (how many models change place by more than 0.01″), positions } or null (nothing
+ * to fix, or no full solution). Does not change `state`.
+ */
+export function tidyUnit(state, unitId, ctx, { rulesOf = null, zoneOf, keep = null } = {}) {
+  const r = fixUnit(state, unitId, ctx, { rulesOf, zoneOf, keep });
+  if (!r.ok || !r.moved) return null;
+  const nudged = r.positions.filter((p) => {
+    const u = state.units.find((v) => sameId(v.id, p.unit)), i = u.models.findIndex((m, k) => midOf(u, k) === p.mid), c = modelCenter(u, u.models[i]);
+    return Math.hypot(p.x - c.x, p.y - c.y) > 0.01;
+  }).length;
+  return { nudged, positions: r.positions };
 }

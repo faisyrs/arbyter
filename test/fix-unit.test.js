@@ -292,3 +292,70 @@ test("fix_unit that changes no position leaves the game as it was, journal inclu
   assert.deepEqual(r.state.journal ?? [], s.journal ?? []);
   assert.equal(r.applied[0].unchanged, true);
 });
+
+const centreOf = (s, id, mid) => { const u = s.units.find((v) => v.id === id), m = u.models.find((x) => x.mid === mid); return E.modelCenter(u, m); };
+const posOf = (r, id, mid) => r.positions.find((p) => p.unit === id && p.mid === mid);
+
+test("a dragged model keeps its place: its unit-mates make room", () => {
+  // Five models in a row; #3 is dragged onto #4.
+  const s = started([inf(1, "p1", 20, 30, 5)]);
+  moveTo(s, 1, 20, 30, [[0, 0], [1.4, 0], [3.9, 0], [4.2, 0], [5.6, 0]]);
+  const dropped = centreOf(s, 1, 3), ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 1, ctx, { keep: new Set(["1:3"]) });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const p = posOf(r, 1, 3);
+  assert.ok(Math.hypot(p.x - dropped.x, p.y - dropped.y) < 1e-6, "#3 stays where it was dropped: " + JSON.stringify(p));
+  const t = applied(s, r, ctx);
+  assert.ok(!overlaps(t) && E.coherency(t, t.units[0]).ok);
+});
+
+test("a kept model is nudged only when it is blocked itself (on terrain)", () => {
+  // #1 is kept but dropped 0.5″ into a dense piece's wall.
+  const ctx = E.terrainContext([dense("w", sq(10, 10, 14, 14))]);
+  const s = started([inf(1, "p1", 5, 12, 3)]);
+  const r0 = E.modelPolygon(s.units[0], s.units[0].models[0]).reduce((m, [x]) => Math.max(m, x), -Infinity) - centreOf(s, 1, 1).x;
+  moveTo(s, 1, 10.5 - r0, 12, [[0, 0], [-1.4, 0], [-2.8, 0]]);
+  const dropped = centreOf(s, 1, 1);
+  assert.ok(E.endTerrainIssues(ctx, s.units[0], s.units[0].x, s.units[0].y).length, "it starts on the piece");
+  const r = E.fixUnit(s, 1, ctx, { keep: new Set(["1:1"]) });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const t = applied(s, r, ctx), u = t.units[0], p = posOf(r, 1, 1);
+  assert.deepEqual(E.endTerrainIssues(ctx, u, u.x, u.y), []);
+  assert.ok(Math.hypot(p.x - dropped.x, p.y - dropped.y) < 1, "#1 is moved less than 1″: " + JSON.stringify(p));
+});
+
+test("with every model kept, an overlap with another unit moves only the overlapping model, the least it can", () => {
+  // The whole unit is kept. #3 overlaps, from below, an enemy-free friendly unit's base by 0.2″.
+  const s = started([inf(1, "p1", 20, 30, 3)]);
+  const d = 2 * (E.modelPolygon(s.units[0], s.units[0].models[0]).reduce((m, [x]) => Math.max(m, x), -Infinity) - centreOf(s, 1, 1).x);
+  s.units.push(inf(2, "p1", 20 + 2.8, 30 + d - 0.2, 1));
+  E.resetOrigin(s.units[1]);
+  const before = [1, 2, 3].map((mid) => centreOf(s, 1, mid)), ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 1, ctx, { keep: new Set(["1:1", "1:2", "1:3"]) });
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  const dist = [1, 2, 3].map((mid, i) => { const p = posOf(r, 1, mid); return Math.hypot(p.x - before[i].x, p.y - before[i].y); });
+  assert.ok(dist[0] < 1e-9 && dist[1] < 1e-9, "#1 and #2 stay: " + dist);
+  assert.ok(dist[2] > 0 && dist[2] < 0.3, "#3 moves less than 0.3″: " + dist[2]);
+  assert.ok(!overlaps(applied(s, r, ctx)));
+});
+
+test("tidyUnit returns null when there is nothing to fix or no full solution, and the nudged count otherwise", () => {
+  const ctx = E.terrainContext([]);
+  // Nothing to fix.
+  assert.equal(E.tidyUnit(started([inf(1, "p1", 20, 30, 3)]), 1, ctx), null);
+  // No full solution: no allowance left to separate overlapping models.
+  const stuck = started([inf(1, "p1", 20, 30, 3, { move: 0 })]);
+  moveTo(stuck, 1, 20, 30, [[0, 0], [0.5, 0], [1.0, 0]]);
+  E.resetOrigin(stuck.units[0]);
+  assert.equal(E.tidyUnit(stuck, 1, ctx), null);
+  // #3 dropped onto #4: the fix moves some of its unit-mates, and the state is left as it was.
+  const s = started([inf(1, "p1", 20, 30, 5)]);
+  moveTo(s, 1, 20, 30, [[0, 0], [1.4, 0], [3.9, 0], [4.2, 0], [5.6, 0]]);
+  const snapshot = structuredClone(s);
+  const t = E.tidyUnit(s, 1, ctx, { keep: new Set(["1:3"]) });
+  assert.deepEqual(s, snapshot, "the state is unchanged");
+  assert.ok(t && Array.isArray(t.positions) && t.positions.length === 5, JSON.stringify(t));
+  const changed = t.positions.filter((p) => { const c = centreOf(s, 1, p.mid); return Math.hypot(p.x - c.x, p.y - c.y) > 0.01; }).length;
+  assert.equal(t.nudged, changed);
+  assert.ok(t.nudged >= 1 && !t.positions.some((p) => p.mid === 3 && Math.hypot(p.x - centreOf(s, 1, 3).x, p.y - centreOf(s, 1, 3).y) > 1e-6));
+});
