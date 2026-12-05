@@ -104,6 +104,7 @@
  "discardCpNow",
  "dispositionName",
  "drawSecondary",
+ "earlierWarnings",
  "edgeDistances",
  "effectName",
  "endOfTurnRule",

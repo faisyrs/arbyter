@@ -388,7 +388,9 @@ ends on leaving round 5's last End of turn, and a finished game stays there (`tu
 `get_turn_brief` carries `warnings`: the table's warnings for both sides, one row per unit and kind, as the app's unit
 warnings list them: `{unit, units, side, kind, severity, text, lines, lineMids, lineSeverity, mids}`. `unit` is the
 attached unit's name (bodyguard first, members joined with " + "), `units` its member ids, `kind` is `coherency`, `move`
-(the checks on a unit that has left its start position, with the units' rules applied) or `deployment` (only while
+(the checks on a unit that has left its start position, with the units' rules applied), `arrival` (a unit that dropped
+in, arrived quickly or walked on this phase and still stands where it was set up: more than 8″ from every enemy, and a
+walk-on wholly within 6″ of an edge) or `deployment` (only while
 deploying: outside the zone, overlap, an empty dedicated transport), `lines` one entry per problem and `text` those joined
 with "; ". Each line has its own models and severity, in the lines' order: `lineMids[i]` maps each member id the line
 names to its model numbers, where an empty list is the member as a whole, and `lineSeverity[i]` is `problem` or
@@ -396,6 +398,12 @@ names to its model numbers, where an empty list is the member as a whole, and `l
 lines about the member as a whole). When the map or the rules do not load, the move rows are left out and the rest
 stands; when the warnings can't be worked out at all, `warnings` is empty and the brief still answers. The readme adds
 "Your units with warnings: ..." when the AI's own side has any.
+
+Each save (the app's, and each AI proposal) keeps every unit's warning lines as they then stand on its log entry for the
+phase, its `move` entry or else its `placement` entry, as `warnings`; a save with the problem gone clears them, and
+entries of earlier phases are left as they were. `E.earlierWarnings(state, unitId)` lists a unit's (and its attached
+units') from the earlier phases of the current battle round, `[{round, side, phase, lines}]`; the app's unit card shows
+them under "Earlier".
 
 Stored in `tabletop_games.state` (JSON). Added by `upgradeState`: `turn {round, active, first, phase}` (plus `visit
 {from, saved}` during a correction visit, and units' `visitSpent`: the distance already logged for them in the visited phase), `score {p1|p2: {primary, secondary, cp, secondaries, history}}`,

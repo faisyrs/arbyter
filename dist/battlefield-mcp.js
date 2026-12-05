@@ -3529,6 +3529,7 @@ function coherencyAll(state2, side) {
   return out;
 }
 var BLOCKING_MOVE_CHECKS = /* @__PURE__ */ new Set(["pass_models", "cross_dense", "cross_solid", "off_board", "allowance", "end_engaged"]);
+var ARRIVAL_LIMITS = ["drop in", "quick arrival", "deploy reserves"];
 var midOf = (u, i) => Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1;
 function unitWarnings(state2, { ctx = null, rulesOf = () => [], zoneOf = () => null } = {}) {
   const rows = /* @__PURE__ */ new Map();
@@ -3591,6 +3592,13 @@ function unitWarnings(state2, { ctx = null, rulesOf = () => [], zoneOf = () => n
         const who = g.mids.length ? u.name + " model " + g.mids.map((m) => "#" + m).join(", ") : u.name;
         add(r, u, g.mids, who + ": " + g.text, BLOCKING_MOVE_CHECKS.has(g.check) ? "problem" : "caution");
       }
+    }
+  if (!dep.active)
+    for (const u of units) {
+      const action = canonicalArrival(u.arrivalMethod);
+      if (!ARRIVAL_LIMITS.includes(action) || u.placing || !settingUp(state2, u)) continue;
+      const err = placementError(state2, u, { x: u.x, y: u.y, angle: u.angle ?? 0 }, { action, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand });
+      if (err) add(row(u, "arrival"), u, [], u.name + ": " + err, "problem");
     }
   if (dep.active) {
     for (const u of units) {
@@ -4522,11 +4530,35 @@ function recordSave(prior, next, opts = {}) {
       if (e && e.to === "deployed" && (e.x !== round2(u.x) || e.y !== round2(u.y) || e.angle !== round2(u.angle ?? 0))) Object.assign(e, at(u));
     }
   }
+  if (Array.isArray(opts.warnings)) noteWarnings(next, opts.warnings);
   if (opts.by) {
     for (const e of next.log) if (Number(e.seq) > since) e.by = opts.by;
     if (opts.note != null && !next.log.some((e) => e.kind === "proposal" && Number(e.seq) > since)) log(next, { kind: "proposal", by: opts.by, note: String(opts.note).slice(0, 500) });
   }
   return next;
+}
+var thisPhase = (e, t) => e.round === t.round && e.phase === t.phase && e.side === t.active && !e.stage;
+function noteWarnings(state2, rows) {
+  const t = state2.turn || {};
+  if (!t.started) return;
+  const linesFor = /* @__PURE__ */ new Map();
+  for (const r of rows)
+    r.lines.forEach((line, i) => {
+      const named = Object.keys(r.lineMids?.[i] || {});
+      for (const id of named.length ? named : r.units.map(String)) {
+        const list = linesFor.get(String(id)) ?? [];
+        if (!list.includes(line)) list.push(line);
+        linesFor.set(String(id), list);
+      }
+    });
+  const done = /* @__PURE__ */ new Set();
+  for (const e of [...state2.log].reverse()) {
+    if (!(e.kind === "move" || e.kind === "placement" && e.to === "deployed") || !thisPhase(e, t) || done.has(String(e.unit))) continue;
+    done.add(String(e.unit));
+    const lines = linesFor.get(String(e.unit));
+    if (lines?.length) e.warnings = lines;
+    else delete e.warnings;
+  }
 }
 function revisionEntries(prior, next) {
   const seen = new Map((prior?.log || []).map((e) => [e.seq != null ? "#" + e.seq : JSON.stringify(e), JSON.stringify(e)]));
@@ -7106,7 +7138,14 @@ Deno.serve(async (req) => {
   const propose = async (game, next, note) => {
     notInMuster(game);
     if (!a.keep_pending) await withdraw(game.id);
-    recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" \xB7 \u26A0")[0] });
+    let rows;
+    try {
+      const { m, ctx } = await terrainFor(next);
+      rows = await tableWarnings(next, m, ctx);
+    } catch (e) {
+      console.warn("warnings", e);
+    }
+    recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" \xB7 \u26A0")[0], warnings: rows });
     proposedState = next;
     const p = await api("tabletop_proposals", { method: "POST", body: JSON.stringify({ game_id: game.id, based_on_revision: game.revision, proposed_state: next, note: String(note || "AI proposal").slice(0, 500) }) });
     return p[0];

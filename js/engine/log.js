@@ -1,7 +1,7 @@
 // Engine module: log. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { RULESET } from "../ruleset.js";
 import { stateChange } from "./history.js";
-import { catalog, findUnit, maxWounds, upgradeUnit } from "./datasheets.js";
+import { catalog, findUnit, maxWounds, unitMembers, upgradeUnit } from "./datasheets.js";
 import { EPS, modelCenter, round2, unitDistance } from "./geometry.js";
 import { currentMoveCost, moveType } from "./routes.js";
 import { PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, hasEffect, isOnTable, removeEffect, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
@@ -190,11 +190,54 @@ export function recordSave(prior, next, opts = {}) {
       if (e && e.to === "deployed" && (e.x !== round2(u.x) || e.y !== round2(u.y) || e.angle !== round2(u.angle ?? 0))) Object.assign(e, at(u));
     }
   }
+  if (Array.isArray(opts.warnings)) noteWarnings(next, opts.warnings);
   if (opts.by) {
     for (const e of next.log) if (Number(e.seq) > since) e.by = opts.by;
     if (opts.note != null && !next.log.some((e) => e.kind === "proposal" && Number(e.seq) > since)) log(next, { kind: "proposal", by: opts.by, note: String(opts.note).slice(0, 500) });
   }
   return next;
+}
+
+/* A unit's warnings are kept on the log entry of what it did this phase (its move, else its arrival), so they can be
+   read after the phase ends: each save sets them from the table's warnings as they are then (unitWarnings rows), and
+   clears them from an entry whose unit has none left. Entries of earlier phases are left as they were. */
+const thisPhase = (e, t) => e.round === t.round && e.phase === t.phase && e.side === t.active && !e.stage;
+function noteWarnings(state, rows) {
+  const t = state.turn || {};
+  if (!t.started) return;
+  const linesFor = new Map();
+  for (const r of rows)
+    r.lines.forEach((line, i) => {
+      const named = Object.keys(r.lineMids?.[i] || {});
+      for (const id of named.length ? named : r.units.map(String)) {
+        const list = linesFor.get(String(id)) ?? [];
+        if (!list.includes(line)) list.push(line);
+        linesFor.set(String(id), list);
+      }
+    });
+  const done = new Set();
+  for (const e of [...state.log].reverse()) {
+    if (!(e.kind === "move" || (e.kind === "placement" && e.to === "deployed")) || !thisPhase(e, t) || done.has(String(e.unit))) continue;
+    done.add(String(e.unit)); // the unit's latest entry this phase
+    const lines = linesFor.get(String(e.unit));
+    if (lines?.length) e.warnings = lines; else delete e.warnings;
+  }
+}
+
+/** The warnings kept for unit `unitId` (and the units attached with it) from earlier phases of this battle round, oldest
+    first: [{ round, side (the turn's), phase, lines }]. The current phase's are the table's own (unitWarnings). */
+export function earlierWarnings(state, unitId) {
+  const t = state.turn || {}, u = findUnit(state, unitId);
+  if (!u || !t.started) return [];
+  const ids = new Set(unitMembers(state, u).map((v) => String(v.id)).concat(String(u.id)));
+  const out = [];
+  for (const e of state.log || []) {
+    if (!e.warnings?.length || !ids.has(String(e.unit)) || e.round !== t.round || thisPhase(e, t)) continue;
+    const at = out.find((x) => x.round === e.round && x.side === e.side && x.phase === e.phase);
+    if (at) { for (const l of e.warnings) if (!at.lines.includes(l)) at.lines.push(l); }
+    else out.push({ round: e.round, side: e.side, phase: e.phase, lines: [...e.warnings] });
+  }
+  return out;
 }
 
 /** Log entries in next that prior lacks or that changed since (a move entry updated in place). */

@@ -350,8 +350,12 @@ Deno.serve(async (req) => {
     notInMuster(game);
     // A new proposal revises the AI's earlier ones: they are withdrawn unless the AI asked to keep them.
     if (!a.keep_pending) await withdraw(game.id);
-    // Log the AI's moves and placements, mark every entry it added as the AI's, and keep its note with them.
-    E.recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" · ⚠")[0] });
+    // Log the AI's moves and placements, mark every entry it added as the AI's, and keep its note with them. Each unit's
+    // warnings go on its entry for this phase, so they can be read once the phase is over (left as they were when the
+    // warnings can't be worked out).
+    let rows: any;
+    try { const { m, ctx } = await terrainFor(next); rows = await tableWarnings(next, m, ctx); } catch (e) { console.warn("warnings", e); }
+    E.recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" · ⚠")[0], warnings: rows });
     proposedState = next;
     const p = await api("tabletop_proposals", { method: "POST", body: JSON.stringify({ game_id: game.id, based_on_revision: game.revision, proposed_state: next, note: String(note || "AI proposal").slice(0, 500) }) });
     return p[0];

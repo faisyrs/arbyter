@@ -369,7 +369,14 @@ window.saveChange = (state) => {
 };
 /* Every save logs what changed since the last saved state (moves, placements): see E.recordSave. index.html's Save
    buttons call it too. Undo and redo don't: they write a stored state back untouched. */
-window.beforeSave = () => E.recordSave(savedBaseline(), gs());
+window.beforeSave = () => E.recordSave(savedBaseline(), gs(), { warnings: saveWarnings() });
+/** The table's warnings for a save to keep on each unit's log entry for this phase; undefined (entries left as they
+    were) while the game's rules are not in, as the move rows need them. */
+function saveWarnings() {
+  if (!moveRules.ready) return undefined;
+  try { const st = gs(); return E.unitWarnings(st, { ctx: terrain(), rulesOf: (u) => unitRules(u), zoneOf: warnZones(st) }); }
+  catch (e) { console.warn("warnings", e); return undefined; }
+}
 /** The last saved state (the baseline), or null when there is none. */
 function savedBaseline() { try { return proposalBaseline ? JSON.parse(proposalBaseline) : null; } catch { return null; } }
 /** Every app save goes through this: the new revision of game gid. While the state is in Muster it is kept without a
@@ -1867,6 +1874,14 @@ function updateCard() {
     const issues = chk ? E.issueLines(chk) : E.isOnTable(u) && gs().obstacles?.length ? E.endTerrainIssues(terrain(), u, u.x, u.y, u.angle ?? 0, "stands on") : [];
     if (issues.length) head.append(el("span", { title: issues.join("; "), style: "color:#ff8a65" }, "⚠"));
     if (issues.length) body.append(el("div", { style: "color:#ff8a65" }, ruleText(issues.join("; "))));
+    // Where it arrived this phase, against the arrival's limits (the Unit warnings layer's arrival row).
+    const arrival = warnRows.filter((r) => r.kind === "arrival" && r.units.some((id) => String(id) === String(u.id)));
+    if (arrival.length && !issues.length) head.append(el("span", { title: arrival.map((r) => r.text).join("; "), style: "color:#ff8a65" }, "⚠"));
+    for (const r of arrival) body.append(el("div", { style: "color:#ff8a65" }, r.text));
+    // Warnings it had in earlier phases of this battle round, as they stood when last saved.
+    const earlier = E.earlierWarnings(gs(), u.id);
+    if (earlier.length) body.append(el("div", { class: "stats", style: "color:#ffb36b" }, earlier.map((w) =>
+      el("div", {}, "Earlier · " + E.PHASE_LABEL[w.phase] + (w.side !== gs().turn?.active ? " (" + E.sideName(gs(), w.side) + "'s turn)" : "") + ": " + w.lines.join("; ")))));
   }
   // Loadout items the linked datasheet has no profile for (#: wrong datasheet, or wargear): fix in Gear or relink.
   const noProf = E.unmatchedGear(u, s);

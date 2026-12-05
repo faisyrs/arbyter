@@ -249,16 +249,19 @@ export function coherencyAll(state, side) {
 
 // Move checks that mean the move as drawn breaks a rule; the rest (ending on terrain) are cautions.
 const BLOCKING_MOVE_CHECKS = new Set(["pass_models", "cross_dense", "cross_solid", "off_board", "allowance", "end_engaged"]);
+// Arrivals whose limits hold while the unit stands where it was set up.
+const ARRIVAL_LIMITS = ["drop in", "quick arrival", "deploy reserves"];
 const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1);
 
 /**
  * Every warning the table has now, by attached unit and kind: coherency for every unit on the table of both armies; the
  * move problems of each unit that has moved this phase (when the terrain context `ctx` is given; `rulesOf(u)` gives
- * the rules that can lift a check); while deploying, each placed unit's deployment problems (`zoneOf(u)` gives its
+ * the rules that can lift a check); each unit that arrived this phase and stands where it was set up, against the
+ * arrival's limits (more than RULESET.reserves.enemyDistance from enemies; a walk-on within the edge band); while deploying, each placed unit's deployment problems (`zoneOf(u)` gives its
  * deployment zone, or null) and the dedicated transports on the table with no unit embarked.
  * One row per attached unit and kind: { unit (the attached unit's name, bodyguard first), units (its member ids), side,
  * mids ({ member id: [every model number a line names] }; an empty list: only lines about the member as a whole), kind
- * ("coherency" | "move" | "deployment"), severity (the worst line's: "problem" | "caution"), lines (one per problem),
+ * ("coherency" | "move" | "arrival" | "deployment"), severity (the worst line's: "problem" | "caution"), lines (one per problem),
  * lineMids and lineSeverity (each line's own mids and severity, in the lines' order; in a line's mids an empty list is
  * the member as a whole, and a line that names no member has none), text (the lines joined) }. Rows follow the units'
  * order in the state.
@@ -320,6 +323,15 @@ export function unitWarnings(state, { ctx = null, rulesOf = () => [], zoneOf = (
         const who = g.mids.length ? u.name + " model " + g.mids.map((m) => "#" + m).join(", ") : u.name;
         add(r, u, g.mids, who + ": " + g.text, BLOCKING_MOVE_CHECKS.has(g.check) ? "problem" : "caution");
       }
+    }
+  // Arrivals this phase, while the unit stands where it was set up: more than the arrival distance from every enemy, and
+  // a walk-on wholly within the edge band. (A disembark's limits are checked as it is placed.)
+  if (!dep.active)
+    for (const u of units) {
+      const action = canonicalArrival(u.arrivalMethod);
+      if (!ARRIVAL_LIMITS.includes(action) || u.placing || !settingUp(state, u)) continue;
+      const err = placementError(state, u, { x: u.x, y: u.y, angle: u.angle ?? 0 }, { action, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand });
+      if (err) add(row(u, "arrival"), u, [], u.name + ": " + err, "problem");
     }
   // Deployment.
   if (dep.active) {
