@@ -156,7 +156,7 @@ test("the fix_unit action places the models, extends their routes and costs the 
   assert.equal(u.routes.length, 3);
   u.routes.forEach((route, i) => { const c = E.modelCenter(u, u.models[i]), l = route[route.length - 1]; assert.ok(Math.hypot(l[0] - c.x, l[1] - c.y) < 1e-9); });
   assert.equal(u.moveCost, E.moveCheck(t, u, ctx).cost);
-  assert.ok(E.ACTION_TYPES.includes("fix_unit") && !E.AGENT_ACTIONS.includes("fix_unit"));
+  assert.ok(E.ACTION_TYPES.includes("fix_unit") && E.AGENT_ACTIONS.includes("fix_unit"), "the AI can propose a fix_unit too");
   assert.throws(() => E.apply(s, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 9, x: 1, y: 1 }] }), /model/);
 });
 
@@ -374,4 +374,27 @@ test("tidyUnit makes only small nudges: a fix that would shift a model more than
   const t = E.tidyUnit(near, 1, ctx, { keep: new Set(["1:2"]) });
   assert.ok(t && t.nudged >= 1, JSON.stringify(t));
   for (const p of t.positions) { const c = centreOf(near, 1, p.mid); assert.ok(Math.hypot(p.x - c.x, p.y - c.y) <= E.RULESET.tidyMax + 1e-9, "mid " + p.mid); }
+});
+
+test("a fix_unit is checked like a move: over the allowance it fails (or warns with allow_overrun), onto a unit it warns", () => {
+  const s = started([inf(1, "p1", 20, 30, 2), inf(2, "p1", 30, 40, 1)]);
+  const far = [{ unit: 1, mid: 1, x: 20, y: 30 }, { unit: 1, mid: 2, x: 29, y: 30 }];
+  assert.throws(() => E.apply(s, { type: "fix_unit", unit: 1, positions: far }, { terrain: E.terrainContext([]) }), /over by/);
+  const r = E.apply(s, { type: "fix_unit", unit: 1, positions: far }, { terrain: E.terrainContext([]) }, { allow_overrun: true });
+  assert.ok(r.warnings.some((w) => /Crew1 moves over by/.test(w)), JSON.stringify(r.warnings));
+  const onto = E.apply(s, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 20, y: 30 }, { unit: 1, mid: 2, x: 22, y: 30 }] }, { terrain: E.terrainContext([]) });
+  assert.deepEqual(onto.warnings, [], "a legal arrangement has no warnings");
+  const s2 = started([inf(1, "p1", 26, 40, 2), inf(2, "p1", 30, 40, 1)]);
+  const bump = E.apply(s2, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 26, y: 40 }, { unit: 1, mid: 2, x: 30, y: 40.5 }] }, { terrain: E.terrainContext([]) });
+  assert.ok(bump.warnings.some((w) => /Crew1 overlaps Crew2/.test(w)), JSON.stringify(bump.warnings));
+  assert.throws(() => E.apply(s2, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 26, y: 40 }, { unit: 1, mid: 2, x: 26, y: 59.9 }] }, { terrain: E.terrainContext([]) }, { allow_overrun: true }), /off the battlefield/);
+});
+
+test("a fix_unit of a unit just arriving is checked against where it may be set up", () => {
+  const s = started([inf(1, "p1", 0, 0, 2, { locationState: "reserves" }), inf(9, "p2", 20, 10, 1)]);
+  const t = E.apply(s, { type: "location", unit: 1, action: "drop in", x: 20, y: 30 }, { terrain: E.terrainContext([]) }).state;
+  const ok = E.apply(t, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 20, y: 30 }, { unit: 1, mid: 2, x: 20, y: 31.5 }] }, { terrain: E.terrainContext([]) });
+  assert.deepEqual(ok.warnings, []);
+  const near = E.apply(t, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 20, y: 30 }, { unit: 1, mid: 2, x: 20, y: 18 }] }, { terrain: E.terrainContext([]) });
+  assert.ok(near.warnings.some((w) => /Crew1: Too close to Crew9/.test(w)), JSON.stringify(near.warnings));
 });

@@ -733,6 +733,7 @@ var AGENT_ACTIONS = [
   "deploy",
   "damage",
   "attack",
+  "fix_unit",
   "remove_slain",
   "remove_models",
   "destroy",
@@ -809,12 +810,14 @@ function applyAll(input, actions, world = {}, opts = {}) {
   const modelCorners = (u, c, fail) => {
     const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
     if (!per && !unit) return null;
-    const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
-    if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
+    const o = u.origin, oa = o.angle ?? 0, num2 = (v) => Number.isFinite(Number(v)) && v !== null && v !== "";
+    const bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || p.length < 2 || p.length > 3 || !num2(p[0]) || !num2(p[1]) || p.length === 3 && !num2(p[2]));
+    if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] or [x, y, angle] points");
+    const facing = (p) => p.length === 3 ? Number(p[2]) : oa;
     const corners = u.models.map((mm, i) => {
       const from = o.models[i];
-      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
-      return mine.map((p) => [Number(p[0]), Number(p[1]), oa]);
+      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y, ...p.slice(2)]);
+      return mine.map((p) => [Number(p[0]), Number(p[1]), facing(p)]);
     });
     return corners.some((l) => l.length) ? corners : null;
   };
@@ -869,6 +872,35 @@ function applyAll(input, actions, world = {}, opts = {}) {
     }
     touched.add(rootOf(state2, u));
     applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
+  };
+  const checkPlaced = (v, fail) => {
+    const W = Number(state2.board.width), H = Number(state2.board.height);
+    if (modelPolygons(v).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
+    const how = canonicalArrival(v.arrivalMethod), deploying = deploymentStatus(state2).active;
+    if (!deploying && settingUp(state2, v) && ["disembark", "drop in", "quick arrival", "deploy reserves"].includes(how)) {
+      const rule = { action: how, disembark: RULESET.disembark, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand, engage: ENGAGEMENT_RANGE };
+      const e = placementError(state2, { ...v, transportId: v.arrival?.from ?? v.transportId }, { x: v.x, y: v.y, angle: v.angle ?? 0 }, rule);
+      if (e) warnings.push(v.name + ": " + e);
+      return;
+    }
+    if (deploying) {
+      const role = sideRole(state2.setup, v.side), zone = m && role ? deploymentZone(m.features, role) : null;
+      for (const t of deploymentIssues(state2, v, zone, { coherent: false })) warnings.push(v.name + ": " + t);
+    } else if (awayFromStart(v)) {
+      const chk = moveCheck(state2, v, ctx, { rules: world.rules?.(v) ?? [] });
+      for (const t of issueLines({ issues: chk.issues.filter((is) => is.check !== "allowance") })) warnings.push(v.name + ": " + t);
+      if (chk.allowance != null && chk.cost > chk.allowance + 1e-6) {
+        const t = v.name + " moves over by " + round2(chk.cost - chk.allowance) + "\u2033 (Move " + round2(chk.allowance) + "\u2033, used " + round2(chk.cost) + "\u2033)";
+        if (opts.allow_overrun) warnings.push(t);
+        else fail(t);
+      }
+    }
+    for (const w of state2.units) if (w.id !== v.id && isOnTable(w)) {
+      for (const pa of modelPolygons(v)) for (const pb of modelPolygons(w)) if (polyDistance(pa, pb) < EPS) {
+        warnings.push(v.name + " overlaps " + w.name);
+        break;
+      }
+    }
   };
   const mates = (u) => unitMembers(state2, u).filter((v) => v.id !== u.id && v.locationState === "deployed");
   const together = (u, from, c, op, fail) => {
@@ -989,7 +1021,10 @@ function applyAll(input, actions, world = {}, opts = {}) {
           applied.push({ op, unit: u.name, models: 0, unchanged: true });
           break;
         }
-        for (const v of moved) touched.add(rootOf(state2, v));
+        for (const v of moved) {
+          checkPlaced(v, fail);
+          touched.add(rootOf(state2, v));
+        }
         applied.push({ op, unit: u.name, models: c.positions.length });
         break;
       }
@@ -1226,7 +1261,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const chunks = (c.chunks || []).map(Number).filter((x) => x > 0);
         const order = (c.order || []).map((o) => o && typeof o === "object" ? { unit: String(o.unit), mid: Number(o.mid) } : { unit: String(u.id), mid: Number(o) });
         const members = unitMembers(state2, u), root = rootOf(state2, u);
-        const alive = (v) => v.models.some((mm) => !mm.slain);
+        const alive2 = (v) => v.models.some((mm) => !mm.slain);
         const was = new Set(members.flatMap((v) => v.models.filter((mm) => mm.slain).map((mm) => v.id + ":" + mm.mid)));
         let slain = 0;
         let hits = Array.isArray(c.hits) ? c.hits.map((h) => ({ unit: String(h?.unit), mid: Number(h?.mid), damage: Number(h?.damage) })).filter((h) => h.damage > 0) : null;
@@ -1266,8 +1301,8 @@ function applyAll(input, actions, world = {}, opts = {}) {
           if (k >= 0) slain += applyWounds(state2, v, 1, { damage: h.damage, defer: true, model: k }).slain;
         }
         for (const dmg of hits ? [] : chunks) {
-          const guard = members.filter((v) => String(v.id) === root && alive(v));
-          const open = (c.precision || !guard.length ? members : guard).filter(alive);
+          const guard = members.filter((v) => String(v.id) === root && alive2(v));
+          const open = (c.precision || !guard.length ? members : guard).filter(alive2);
           if (!open.length) break;
           const hurt = open.flatMap((v) => v.models.map((mm, k) => ({ v, k, mm }))).find(({ v, mm }) => !mm.slain && mm.wounds != null && mm.wounds < maxWounds(v, mm));
           const chosen = order.map((o) => {
@@ -1279,7 +1314,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         }
         const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
         const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
-        const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive);
+        const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive2);
         logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...hits ? { allocation: hits } : {}, ...saveRows ? { saveGroups: saveRows } : {}, ...struck ? { wiped, slainMids, slainModels } : {} });
         applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels, ...saveRows ? { saves: saveRows } : {} });
         break;
@@ -1887,12 +1922,12 @@ function applyRoster(state2, side, parsed, plan, opts = {}) {
 }
 
 // js/engine/agent.js
-var MOVE_TOOLS = ["propose_changes", "propose_move", "propose_location", "propose_deployment", "measure", "check_coherency"];
+var MOVE_TOOLS = ["plan_move", "plan_arrival", "propose_changes", "propose_move", "propose_location", "propose_deployment", "measure", "check_coherency"];
 var NOTE_TOOL_GROUPS = { move: MOVE_TOOLS, shoot: ["find_targets", "check_visibility", "propose_changes"], plan: ["get_turn_brief"], rules: ["search_rules", "get_stratagems", "get_datasheet"] };
 var PHASE_GUIDE = {
   deployment: { yours: "Deployment: get_map for zones; propose_deployment for the whole army; remember units that deploy forward or move before the battle, and units kept in reserves.", opponents: "Opponent deploying: note where their threats are." },
   command: { yours: "Command phase: CP gained; nerve tests for units below half strength; check command-phase abilities/stratagems (search_rules now=true) and what scores now (get_applicable_scoring).", opponents: "Opponent's Command phase: note their CP and any shaken units." },
-  movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks. A goal beyond Move, or through terrain: Advance (server rolls; re-roll if advance_rerolls lists a rule, or for 1 CP). Moves are tidied unless tidy:false; a move over its allowance says by how much.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
+  movement: { yours: "Movement: plan_move for every move (the whole allowance unless you choose otherwise), plan_arrival for reserves and disembarking; then ONE propose_changes with their changes as given. A unit that won't shoot or charge: check min_advance (the lowest Advance roll that reaches). To Advance: propose the Advance alone (server rolls; re-roll if advance_rerolls lists a rule, or for 1 CP), plan_move with that advance_roll, then propose the Advance and its moves together. Consider Fall Back, objectives and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
   shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict. Propose it as attack with your save dice (saves, ap, damage): the engine allocates it by group.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
   charge: { yours: "Charge: charge roll 2D6 vs distance (enemies within 12\u2033); check modifiers (search_rules event=['charge']) and the risk of reaction fire.", opponents: "Opponent's Charge: counter-charge / reaction fire options \u2014 get_stratagems phase=charge turn=opponents." },
   fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems. Propose damage as attack with your save dice (saves, ap, damage).", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." },
@@ -1904,6 +1939,8 @@ var TOOL_GUIDE = {
   propose_changes: "Next: tell the player what you proposed and wait with get_events_since(since_revision). Never commit_move without explicit approval.",
   propose_move: "Next: tell the player and wait with get_events_since. Prefer one propose_changes per phase.",
   propose_location: "Next: tell the player and wait with get_events_since.",
+  plan_move: "Pass placement.moves to propose_changes as they are, after the Advance when you planned with advance_roll. fits null means nothing was found in time: try a nearer target or fewer conditions.",
+  plan_arrival: "Pass placement.changes to propose_changes as they are. fits null means nothing was found in time.",
   propose_deployment: "Next: tell the player and wait with get_events_since.",
   commit_move: "Resolved as the player said. After an approval, continue with the next step of the phase, or get_turn_brief; after a rejection, ask what they want instead.",
   get_events_since: "If the player moved your units or applied damage, re-check (get_turn_brief) before acting.",
@@ -2803,7 +2840,7 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
   const polys = steps.map(([x, y, ang]) => place(local, m, x, y, ang));
   const hulls = polys.slice(1).map((p, i) => convexHull([...polys[i], ...p])), hb = hulls.map(boundsOf);
   const touches = (h, hbox, poly, pb) => near(hbox, pb) && polyDistance(h, poly) < EPS;
-  const meets = (poly) => {
+  const meets2 = (poly) => {
     const pb = boundsOf(poly);
     return hulls.some((h, i) => touches(h, hb[i], poly, pb));
   };
@@ -2831,7 +2868,7 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
     for (const e of state2.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
       const all = (e.models || []).filter((em) => !em.slain).map((em) => modelPolygon(e, em));
-      const bases = where ? all.filter(meets) : all.some(meets) ? all : [];
+      const bases = where ? all.filter(meets2) : all.some(meets2) ? all : [];
       if (!bases.length) continue;
       const is = { check: "pass_models", model: mi, text: `passes through ${e.name}`, against: e.name };
       if (where) {
@@ -2868,7 +2905,7 @@ function legIssues(state2, u, mi, a, b, ctx, lifted = /* @__PURE__ */ new Set(),
   }
   if (!lifted.has("cross_solid") && !canCrossSolid(u))
     (ctx.solid || []).forEach((poly, n) => {
-      if (!meets(poly)) return;
+      if (!meets2(poly)) return;
       const is = { check: "cross_solid", model: mi, text: "crosses solid terrain", against: "solid " + n };
       if (where) is.at = contact(poly);
       out.push(is);
@@ -3184,6 +3221,24 @@ function unitVisibility(ctx, attacker, target, opts = {}) {
     note: "2D: sight runs base-to-base; terrain areas block lines passing through them and dense pieces' walls block lines crossing them (floors and low sections don't). Cover is per firing model (all models it sees are in cover): a target model is in cover if it touches a terrain area (INFANTRY/SWARM) or is obscured (no point on the firing model sees all of it past every terrain piece)."
   };
 }
+function meleeReach(attacker, target, weapons = [], range = ENGAGEMENT_RANGE) {
+  const pa = modelPolygons(attacker), pt2 = modelPolygons(target);
+  const dist = pa.map((q) => Math.min(Infinity, ...pt2.map((r) => polyDistance(q, r))));
+  const models = dist.map((d, i) => [d, i]).filter(([d]) => d <= range + EPS).map(([, i]) => i);
+  const carry = (i, w) => {
+    const m = attacker.models[i];
+    return Array.isArray(m?.gear) ? m.gear.filter((g) => modelCarries({ gear: [g] }, w.name)).length : 1;
+  };
+  return {
+    models,
+    engaged: models.length > 0,
+    distance: round2(Math.min(Infinity, ...dist)),
+    weapons: weapons.map((w) => {
+      const able = models.filter((i) => carry(i, w) > 0);
+      return { name: w.name, models: able.length, instances: able.reduce((n, i) => n + carry(i, w), 0) };
+    })
+  };
+}
 
 // js/engine/board.js
 function objectivesFromFeatures(features = []) {
@@ -3342,6 +3397,20 @@ function placementError(state2, u, p, rule) {
   for (const v of units.filter((v2) => v2.id !== u.id && v2.locationState === "deployed"))
     if (anyWithin(own, boxed2(modelPolygons(v)), EPS, "<")) return "Models overlap " + v.name + ".";
   return null;
+}
+function engagedUnits(state2, unit) {
+  if (!isOnTable(unit)) return [];
+  const box = (u) => {
+    const p = modelPolygons(u).flat();
+    return [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
+  };
+  const near2 = (a, b) => a[0] - b[2] <= ENGAGEMENT_RANGE + EPS && b[0] - a[2] <= ENGAGEMENT_RANGE + EPS && a[1] - b[3] <= ENGAGEMENT_RANGE + EPS && b[1] - a[3] <= ENGAGEMENT_RANGE + EPS;
+  const group = attachedGroup(state2, unit).filter((m) => isOnTable(m)).map((m) => [m, box(m)]);
+  return state2.units.filter((v) => {
+    if (v.side === unit.side || !isOnTable(v)) return false;
+    const bv = box(v);
+    return group.some(([m, bm]) => near2(bm, bv) && meleeReach(m, v).engaged);
+  }).map((v) => v.id);
 }
 function coherency(state2, u) {
   const group = attachedGroup(state2, u).filter(isOnTable);
@@ -4479,17 +4548,17 @@ function entryText(e, state2) {
   return pre + t + (e.late ? " (added later)" : "");
 }
 function unitSummary(u, opts = {}) {
-  const slain = (u.models || []).filter((m) => m.slain).length, alive = (u.models?.length || 0) - slain, lost = u.casualties?.length || 0;
+  const slain = (u.models || []).filter((m) => m.slain).length, alive2 = (u.models?.length || 0) - slain, lost = u.casualties?.length || 0;
   const s = {
     id: u.id,
     name: u.name,
     side: u.side,
     status: u.locationState,
-    models: alive + "/" + (alive + slain + lost)
+    models: alive2 + "/" + (alive2 + slain + lost)
   };
   if (slain) {
     s.slain = slain;
-    if (!alive) s.allSlain = true;
+    if (!alive2) s.allSlain = true;
   }
   if (u.locationState === "deployed") {
     s.x = round2(u.x);
@@ -4596,10 +4665,10 @@ function autoOrder(groups) {
 function resolveSaves(r) {
   const groups = (r.groups || []).map((g) => ({ ...g, models: g.models.map((m) => ({ ...m })) }));
   const order = [...(r.order || []).map((id) => groups.find((g) => g.id === id)).filter(Boolean), ...groups.filter((g) => !(r.order || []).includes(g.id))];
-  const alive = (g) => g.models.some((m) => m.wounds > 0);
+  const alive2 = (g) => g.models.some((m) => m.wounds > 0);
   const current = () => {
     const p = r.precision && groups.find((g) => g.id === r.precision);
-    return p && alive(p) ? p : order.find(alive) || null;
+    return p && alive2(p) ? p : order.find(alive2) || null;
   };
   const needOf = (g) => Math.min(7, Math.max(2, r.set != null ? r.set : g.Sv == null || g.Sv >= 7 ? 7 : g.Sv + (r.pen || 0) - (r.saveMod || 0) + (r.adj || 0)));
   const savedBy = (g, die) => die !== 1 && (die >= needOf(g) || g.invuln != null && die >= g.invuln);
@@ -4991,11 +5060,1279 @@ function terrainLabels(features) {
 
 // js/engine/pathgrid.js
 var PATH_STEP = 0.5;
+var PATH_FACINGS = 24;
 var CELL = PATH_STEP / 2;
+var TINY = 1e-9;
 var GRID_SLACK = Math.sqrt(4 - 2 * Math.SQRT2);
+var reachLimit = (allowance2) => Number.isFinite(allowance2) ? allowance2 * GRID_SLACK + PATH_STEP : Infinity;
+var withinReach = (cost, allowance2) => cost <= reachLimit(allowance2) + TINY;
+var DIRS2 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+var TURN_TIE = 1e-4;
+var DEADLINE_EVERY = 1024;
+var norm = (a) => (a % 360 + 360) % 360;
+var turnOf = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+function queue() {
+  let keys = new Float64Array(1024), ids = new Int32Array(1024), n = 0;
+  return {
+    get size() {
+      return n;
+    },
+    push(key, id) {
+      if (n === keys.length) {
+        const k = new Float64Array(n * 2), d = new Int32Array(n * 2);
+        k.set(keys);
+        d.set(ids);
+        keys = k;
+        ids = d;
+      }
+      let i = n++;
+      while (i > 0) {
+        const p = i - 1 >> 1;
+        if (keys[p] <= key) break;
+        keys[i] = keys[p];
+        ids[i] = ids[p];
+        i = p;
+      }
+      keys[i] = key;
+      ids[i] = id;
+    },
+    pop() {
+      const top = ids[0], key = keys[--n], id = ids[n];
+      let i = 0;
+      for (; ; ) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && keys[c + 1] < keys[c]) c++;
+        if (keys[c] >= key) break;
+        keys[i] = keys[c];
+        ids[i] = ids[c];
+        i = c;
+      }
+      keys[i] = key;
+      ids[i] = id;
+      return top;
+    }
+  };
+}
+function cover(R, poly) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  const c0 = Math.max(0, Math.floor((x0 - R.x0) / CELL)), c1 = Math.min(R.cols - 1, Math.floor((x1 - R.x0) / CELL));
+  const r0 = Math.max(0, Math.floor((y0 - R.y0) / CELL)), r1 = Math.min(R.rows - 1, Math.floor((y1 - R.y0) / CELL));
+  if (c0 > c1 || r0 > r1) return null;
+  const w = c1 - c0 + 1, h = r1 - r0 + 1, edge = new Uint8Array(w * h), inside = new Uint8Array(w * h), n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1];
+    const lo = Math.max(r0, Math.floor((Math.min(a[1], b[1]) - R.y0) / CELL + TINY)), hi = Math.min(r1, Math.ceil((Math.max(a[1], b[1]) - R.y0) / CELL - TINY) - 1);
+    for (let r = lo; r <= hi; r++) {
+      let t0 = 0, t1 = 1;
+      if (dy !== 0) {
+        const ta = (R.y0 + r * CELL - a[1]) / dy, tb = (R.y0 + (r + 1) * CELL - a[1]) / dy;
+        t0 = Math.max(0, Math.min(ta, tb));
+        t1 = Math.min(1, Math.max(ta, tb));
+      }
+      const xa = a[0] + dx * t0, xb = a[0] + dx * t1;
+      const ca = Math.max(c0, Math.floor((Math.min(xa, xb) - R.x0) / CELL + TINY)), cb = Math.min(c1, Math.ceil((Math.max(xa, xb) - R.x0) / CELL - TINY) - 1);
+      for (let c = ca; c <= cb; c++) edge[(r - r0) * w + c - c0] = 1;
+    }
+  }
+  const xs = [];
+  for (let r = r0; r <= r1; r++) {
+    const yc = R.y0 + (r + 0.5) * CELL;
+    xs.length = 0;
+    for (let i = 0; i < n; i++) {
+      const a = poly[i], b = poly[(i + 1) % n];
+      if (a[1] > yc !== b[1] > yc) xs.push(a[0] + (yc - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const ca = Math.max(c0, Math.ceil((xs[k] - R.x0) / CELL - 0.5)), cb = Math.min(c1, Math.floor((xs[k + 1] - R.x0) / CELL - 0.5));
+      for (let c = ca; c <= cb; c++) inside[(r - r0) * w + c - c0] = 1;
+    }
+  }
+  return { c0, r0, w, h, edge, inside };
+}
+function paint(R, poly, open = []) {
+  const k = cover(R, poly);
+  if (!k) return false;
+  const any = new Uint8Array(k.w * k.h), full = new Uint8Array(k.w * k.h);
+  for (let i = 0; i < any.length; i++) {
+    any[i] = k.edge[i] | k.inside[i];
+    full[i] = k.inside[i] & (k.edge[i] ^ 1);
+  }
+  for (const ring of open) {
+    const o = cover(R, ring);
+    if (!o) continue;
+    for (let r = Math.max(k.r0, o.r0); r < Math.min(k.r0 + k.h, o.r0 + o.h); r++)
+      for (let c = Math.max(k.c0, o.c0); c < Math.min(k.c0 + k.w, o.c0 + o.w); c++) {
+        const i = (r - k.r0) * k.w + c - k.c0, j2 = (r - o.r0) * o.w + c - o.c0;
+        if (o.inside[j2] && !o.edge[j2]) any[i] = 0;
+        if (o.inside[j2] || o.edge[j2]) full[i] = 0;
+      }
+  }
+  for (let r = 0; r < k.h; r++)
+    for (let c = 0; c < k.w; c++) {
+      const i = r * k.w + c, g = (k.r0 + r) * R.cols + k.c0 + c;
+      R.any[g] |= any[i];
+      R.full[g] |= full[i];
+    }
+  return true;
+}
+function prefix(a, cols, rows) {
+  const p = new Int32Array((cols + 1) * rows);
+  for (let r = 0; r < rows; r++) {
+    let s = 0;
+    for (let c = 0; c < cols; c++) {
+      s += a[r * cols + c];
+      p[r * (cols + 1) + c + 1] = s;
+    }
+  }
+  return p;
+}
+function meets(P, R, rc, rr, runs, off) {
+  const w = R.cols + 1;
+  for (let k = 0; k < runs.length; k += 3) {
+    const r = rr + runs[k], a = rc + runs[k + 1], b = rc + runs[k + 2];
+    if (r < 0 || r >= R.rows || a < 0 || b >= R.cols) {
+      if (off) return true;
+      continue;
+    }
+    if (P[r * w + b + 1] - P[r * w + a] > 0) return true;
+  }
+  return false;
+}
+function slab(poly, y0, y1) {
+  let lo = Infinity, hi = -Infinity;
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    if (a[1] >= y0 && a[1] <= y1) {
+      lo = Math.min(lo, a[0]);
+      hi = Math.max(hi, a[0]);
+    }
+    for (const y of [y0, y1])
+      if ((a[1] - y) * (b[1] - y) < 0) {
+        const x = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+        lo = Math.min(lo, x);
+        hi = Math.max(hi, x);
+      }
+  }
+  return lo <= hi ? [lo, hi] : null;
+}
+function stampOf(shapes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of shapes) for (const [x, y] of s) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  const i0 = Math.floor(x0 / CELL) - 1, j0 = Math.floor(y0 / CELL) - 1, w = Math.ceil(x1 / CELL) + 1 - i0, h = Math.ceil(y1 / CELL) + 1 - j0;
+  const any = new Uint8Array(w * h), inner = new Uint8Array(w * h);
+  for (const s of shapes) {
+    let lo = Infinity, hi = -Infinity;
+    for (const [, y] of s) {
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+    for (let j2 = Math.floor(lo / CELL + TINY); j2 <= Math.ceil(hi / CELL - TINY) - 1; j2++) {
+      const ya = j2 * CELL, yb = ya + CELL, band = slab(s, ya, yb);
+      if (!band) continue;
+      for (let i = Math.floor(band[0] / CELL + TINY); i <= Math.ceil(band[1] / CELL - TINY) - 1; i++) any[(j2 - j0) * w + i - i0] = 1;
+      const top = slab(s, ya, ya), bottom = slab(s, yb, yb);
+      if (!top || !bottom) continue;
+      const a = Math.max(top[0], bottom[0]), b = Math.min(top[1], bottom[1]);
+      for (let i = Math.ceil(a / CELL - TINY); i <= Math.floor(b / CELL + TINY) - 1; i++) inner[(j2 - j0) * w + i - i0] = 1;
+    }
+  }
+  const runs = (bits) => {
+    const out = [];
+    for (let j2 = 0; j2 < h; j2++)
+      for (let i = 0; i < w; i++) {
+        if (!bits[j2 * w + i]) continue;
+        let e = i;
+        while (e + 1 < w && bits[j2 * w + e + 1]) e++;
+        out.push(j2 + j0, i + i0, e + i0);
+        i = e;
+      }
+    return Int32Array.from(out);
+  };
+  return { any: runs(any), inner: runs(inner), shapes };
+}
+var boxOf2 = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return { x0, y0, x1, y1 };
+};
+var boardSize = (state2) => [Number(state2.board?.width) || 44, Number(state2.board?.height) || 60];
+function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCost = Infinity, bounds = null, deadline = Infinity } = {}) {
+  const m = u.models[mi], { w: bw, h: bh, shape } = modelDims(u, m), diag = Math.hypot(bw, bh);
+  const F = shape === "circle" || shape === "hexagon" ? 1 : PATH_FACINGS, turn = 360 / F;
+  const c = modelCenter(u, m), sx = c.x, sy = c.y, a0 = norm(u.angle ?? 0);
+  const [W, H] = boardSize(state2);
+  const limit = reachLimit(maxCost);
+  const reach = Number.isFinite(limit) ? limit + diag : Infinity;
+  const box = bounds || { x0: sx - reach, y0: sy - reach, x1: sx + reach, y1: sy + reach };
+  const bx0 = Math.min(sx, Math.max(0, box.x0)), bx1 = Math.max(sx, Math.min(W, box.x1));
+  const by0 = Math.min(sy, Math.max(0, box.y0)), by1 = Math.max(sy, Math.min(H, box.y1));
+  const cLo = Math.floor((sx - bx0) / PATH_STEP + TINY), rLo = Math.floor((sy - by0) / PATH_STEP + TINY);
+  const cols = cLo + Math.floor((bx1 - sx) / PATH_STEP + TINY) + 1, rows = rLo + Math.floor((by1 - sy) / PATH_STEP + TINY) + 1;
+  const x0 = sx - cLo * PATH_STEP, y0 = sy - rLo * PATH_STEP;
+  const k = Math.ceil((diag / 2 + 2 * PATH_STEP) / CELL) + 1;
+  const R = { x0: x0 - k * CELL, y0: y0 - k * CELL, cols: 2 * (cols - 1) + 2 * k, rows: 2 * (rows - 1) + 2 * k };
+  R.any = new Uint8Array(R.cols * R.rows);
+  R.full = new Uint8Array(R.cols * R.rows);
+  const obstacles = [], hard = [], walls = [];
+  if (!lifted.has("pass_models"))
+    for (const e of state2.units || []) {
+      if (e.side === u.side || !isOnTable(e)) continue;
+      for (const em of e.models || []) {
+        if (em.slain) continue;
+        const poly = modelPolygon(e, em);
+        if (paint(R, poly)) {
+          obstacles.push({ name: e.name, kind: "unit", poly });
+          hard.push({ poly, b: boxOf2(poly) });
+        }
+      }
+    }
+  if (!lifted.has("cross_dense") && !canCrossDense(u)) {
+    for (const pc of pieceList(ctx)) if (pc.type === "dense" && paint(R, pc.poly, pc.open)) {
+      obstacles.push({ name: "the terrain", kind: "terrain", poly: pc.poly });
+      walls.push(pc.b);
+    }
+  }
+  if (!lifted.has("cross_solid") && !canCrossSolid(u)) {
+    for (const poly of ctx.solid || []) if (paint(R, poly)) {
+      obstacles.push({ name: "the terrain", kind: "terrain", poly });
+      hard.push({ poly, b: boxOf2(poly) });
+    }
+  }
+  const edges = !lifted.has("off_board");
+  if (edges)
+    for (let r = 0; r < R.rows; r++)
+      for (let q = 0; q < R.cols; q++) {
+        const ax = R.x0 + q * CELL, ay = R.y0 + r * CELL, bx = ax + CELL, by = ay + CELL;
+        if (ax < -TINY || ay < -TINY || bx > W + TINY || by > H + TINY) R.any[r * R.cols + q] = 1;
+        if (bx <= TINY || by <= TINY || ax >= W - TINY || ay >= H - TINY) R.full[r * R.cols + q] = 1;
+      }
+  const anyP = prefix(R.any, R.cols, R.rows), fullP = prefix(R.full, R.cols, R.rows);
+  const local = localBase(u, m), angleOf = (f) => norm(a0 + f * turn);
+  const bases = Array.from({ length: F }, (_, f) => place(local, m, 0, 0, angleOf(f)));
+  const still = bases.map((p) => stampOf([p]));
+  const steps = bases.map((p) => DIRS2.map(([dx, dy]) => stampOf([convexHull([...p, ...p.map(([x, y]) => [x + dx * PATH_STEP, y + dy * PATH_STEP])])])));
+  const turns = F === 1 ? [] : bases.map((_, f) => {
+    const ps = legSteps([0, 0, angleOf(f)], [0, 0, angleOf(f) + turn]).map(([, , a]) => place(local, m, 0, 0, a));
+    return stampOf(ps.slice(1).map((p, i) => convexHull([...ps[i], ...p])));
+  });
+  const pose = (id) => {
+    const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols;
+    return [x0 + col * PATH_STEP, y0 + row * PATH_STEP, angleOf(f)];
+  };
+  const alone = { ...state2, units: [u] }, overlap = (p, q) => p.x0 <= q.x1 + EPS && q.x0 <= p.x1 + EPS && p.y0 <= q.y1 + EPS && q.y0 <= p.y1 + EPS;
+  const clear = (rc, rr, s, from, to) => {
+    if (!meets(anyP, R, rc, rr, s.any, true)) return true;
+    if (meets(fullP, R, rc, rr, s.inner, false)) return false;
+    const [ax, ay] = pose(from);
+    let near2 = false;
+    for (const shape2 of s.shapes) {
+      const h = shape2.map(([x, y]) => [x + ax, y + ay]), b = boxOf2(h);
+      if (edges && (b.x0 < -EPS || b.y0 < -EPS || b.x1 > W + EPS || b.y1 > H + EPS)) return false;
+      for (const o of hard) if (overlap(b, o.b) && polyDistance(h, o.poly) < EPS) return false;
+      near2 ||= walls.some((w) => overlap(b, w));
+    }
+    return !near2 || legLegal(alone, u, mi, pose(from), pose(to), ctx, lifted);
+  };
+  const N = cols * rows * F, g = new Float64Array(N).fill(Infinity), pri = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1), done = new Uint8Array(N);
+  const start = (rLo * cols + cLo) * F, Q = queue();
+  g[start] = 0;
+  pri[start] = 0;
+  Q.push(0, start);
+  let complete = true, pops = 0;
+  const relax = (from, to, cost2, tie) => {
+    const ng = g[from] + cost2, np = pri[from] + cost2 + tie;
+    if (ng > limit + TINY || np >= pri[to] - TINY) return;
+    g[to] = ng;
+    pri[to] = np;
+    prev[to] = from;
+    Q.push(np, to);
+  };
+  while (Q.size) {
+    const id = Q.pop();
+    if (done[id]) continue;
+    done[id] = 1;
+    if (++pops % DEADLINE_EVERY === 0 && Date.now() > deadline) {
+      complete = false;
+      break;
+    }
+    const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols, [rc, rr] = [k + 2 * col, k + 2 * row];
+    for (let d = 0; d < 8; d++) {
+      const nc = col + DIRS2[d][0], nr = row + DIRS2[d][1];
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+      const to = (nr * cols + nc) * F + f;
+      if (done[to] || g[id] + (d < 4 ? PATH_STEP : PATH_STEP * Math.SQRT2) > limit + TINY) continue;
+      if (clear(rc, rr, steps[f][d], id, to)) relax(id, to, d < 4 ? PATH_STEP : PATH_STEP * Math.SQRT2, 0);
+    }
+    if (F > 1) {
+      const up = q * F + (f + 1) % F, down = q * F + (f + F - 1) % F;
+      if (!done[up] && clear(rc, rr, turns[f], id, up)) relax(id, up, 0, TURN_TIE);
+      if (!done[down] && clear(rc, rr, turns[(f + F - 1) % F], id, down)) relax(id, down, 0, TURN_TIE);
+    }
+  }
+  const cost = Float32Array.from(g);
+  const node = (x, y, f) => {
+    const col = Math.round((x - x0) / PATH_STEP), row = Math.round((y - y0) / PATH_STEP);
+    return col < 0 || row < 0 || col >= cols || row >= rows ? -1 : (row * cols + col) * F + f;
+  };
+  const facing = (a) => F === 1 ? 0 : Math.round(norm(a - a0) / turn) % F;
+  const costAt = (x, y, a = a0) => {
+    const id = node(x, y, facing(a));
+    return id < 0 ? Infinity : cost[id];
+  };
+  const trace = (id) => {
+    const out = [];
+    for (let i = id; i >= 0; i = prev[i]) out.push(pose(i));
+    return out.reverse();
+  };
+  const straighten = (raw) => {
+    const tidy = tidyPath(state2, u, mi, raw, ctx, lifted), at2 = [];
+    let j2 = 0;
+    for (const p of tidy) {
+      while (j2 < raw.length && !(raw[j2][0] === p[0] && raw[j2][1] === p[1] && raw[j2][2] === p[2])) j2++;
+      at2.push(j2);
+    }
+    const out = [tidy[0]];
+    for (let i = 1; i < tidy.length; i++) {
+      if (at2[i] < raw.length && legLegal(state2, u, mi, tidy[i - 1], tidy[i], ctx, lifted)) {
+        out.push(tidy[i]);
+        continue;
+      }
+      for (let n = at2[i - 1] + 1; n <= Math.min(at2[i], raw.length - 1); n++) {
+        if (!legLegal(state2, u, mi, raw[n - 1], raw[n], ctx, lifted)) return null;
+        out.push([...raw[n]]);
+      }
+    }
+    return out;
+  };
+  const routeTo = (x, y, a = a0) => {
+    const fx = (x - x0) / PATH_STEP, fy = (y - y0) / PATH_STEP, ff = F === 1 ? 0 : norm(a - a0) / turn;
+    const ids = /* @__PURE__ */ new Set();
+    for (const col of [Math.floor(fx), Math.ceil(fx)]) for (const row of [Math.floor(fy), Math.ceil(fy)]) for (const f of /* @__PURE__ */ new Set([Math.floor(ff) % F, Math.ceil(ff) % F])) {
+      if (col >= 0 && row >= 0 && col < cols && row < rows && Number.isFinite(g[(row * cols + col) * F + f])) ids.add((row * cols + col) * F + f);
+    }
+    const goal = [x, y, a];
+    const order = [...ids].map((id) => {
+      const p = pose(id);
+      return [id, p, g[id] + Math.hypot(p[0] - x, p[1] - y)];
+    }).sort((p, q) => p[2] - q[2]);
+    for (const [id, p] of order) {
+      const there = Math.hypot(p[0] - x, p[1] - y) < TINY && turnOf(p[2], a) < TINY;
+      if (!there && !legLegal(state2, u, mi, p, goal, ctx, lifted)) continue;
+      const raw = trace(id);
+      if (there) raw[raw.length - 1] = goal;
+      else raw.push(goal);
+      const r = straighten(raw);
+      if (r) return r;
+    }
+    return null;
+  };
+  const map = { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo };
+  return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
+}
+function reachMap(state2, u, mi, ctx, opts = {}) {
+  return search(state2, u, mi, ctx, opts).map;
+}
 
 // js/engine/plan.js
+var FRIEND_REACH = 1;
 var OBJECTIVE_REACH = OBJECTIVE_RANGE + OBJECTIVE_MARKER_MM / 25.4 / 2;
+var boxOf3 = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  return { x0, y0, x1, y1 };
+};
+var boxGap3 = (a, b) => Math.hypot(Math.max(a.x0 - b.x1, b.x0 - a.x1, 0), Math.max(a.y0 - b.y1, b.y0 - a.y1, 0));
+var objectiveCache = /* @__PURE__ */ new WeakMap();
+var objectivesOf = (features) => {
+  if (!features || !features.length) return [];
+  let list = objectiveCache.get(features);
+  if (!list) objectiveCache.set(features, list = objectivesFromFeatures(features));
+  return list;
+};
+var livePolys = (u) => modelPolygons(u).filter((_, i) => !u.models[i]?.slain);
+var alive = (u) => u.models.some((m) => m.slain) ? { ...u, models: u.models.filter((m) => !m.slain) } : u;
+var knownUnit = (state2, ref) => {
+  const u = findUnit(state2, ref);
+  if (!u) throw new Error("Unknown unit " + ref);
+  return u;
+};
+var shaped = (polys) => ({ polys, boxes: polys.map(boxOf3) });
+function planTarget(state2, ref, features = [], side = state2.turn?.active) {
+  if (ref && typeof ref === "object") {
+    if (ref.objective != null) {
+      const list = objectivesOf(features);
+      const o = list.find((x) => String(x.id) === String(ref.objective)) || (Number.isInteger(ref.objective) ? list[ref.objective - 1] : null);
+      if (!o) throw new Error("Unknown target: objective " + ref.objective);
+      return { kind: "objective", name: "objective " + o.id, id: o.id, objective: o, x: o.x, y: o.y, rings: o.rings, boxes: (o.rings || []).map(boxOf3) };
+    }
+    if (ref.terrain != null) {
+      const want = String(ref.terrain).toLowerCase();
+      const l = terrainLabels(features).find((t) => t.label.toLowerCase() === want || String(t.id).toLowerCase() === want);
+      if (!l) throw new Error("Unknown target: terrain " + ref.terrain);
+      const own = features.filter((f) => String(f.feature_id) === l.id && (l.kind === "piece" || !f.geometry?.physical_component));
+      const rs = own.flatMap((f) => rings(f.geometry));
+      return { kind: "terrain", name: l.label, id: l.id, rings: rs, boxes: rs.map(boxOf3) };
+    }
+    if (Number.isFinite(ref.x) && Number.isFinite(ref.y)) return { kind: "point", name: `(${ref.x}, ${ref.y})`, x: ref.x, y: ref.y };
+    throw new Error("Unknown target: " + JSON.stringify(ref));
+  }
+  const u = findUnit(state2, ref);
+  if (!u) throw new Error("Unknown target: " + ref);
+  return { kind: u.side === side ? "friend" : "enemy", name: u.name, unit: u, ...shaped(livePolys(u)) };
+}
+function targetDistance(placed, target) {
+  const mine = livePolys(placed);
+  if (target.kind === "point") {
+    let best2 = Infinity;
+    for (const poly of mine) best2 = Math.min(best2, pointPoly([target.x, target.y], poly));
+    return { distance: best2, reached: best2 < EPS };
+  }
+  if (target.kind === "objective" && !target.rings?.length) {
+    let best2 = Infinity;
+    for (const poly of mine) best2 = Math.min(best2, pointPoly([target.x, target.y], poly));
+    best2 = Math.max(0, best2 - OBJECTIVE_REACH);
+    return { distance: best2, reached: best2 < EPS };
+  }
+  const theirs = target.unit ? target.polys : target.rings, tboxes = target.boxes;
+  let best = Infinity;
+  for (const a of mine) {
+    const ab = boxOf3(a);
+    for (let j2 = 0; j2 < theirs.length; j2++) {
+      if (boxGap3(ab, tboxes[j2]) >= best) continue;
+      best = Math.min(best, polyDistance(a, theirs[j2]));
+      if (best < EPS) break;
+    }
+    if (best < EPS) break;
+  }
+  if (target.kind === "friend") return best <= FRIEND_REACH + EPS ? { distance: 0, reached: true } : { distance: best, reached: false };
+  if (target.kind === "enemy") return { distance: best, reached: false };
+  return { distance: best, reached: best < EPS };
+}
+function minCharge(distance) {
+  const roll = Math.max(2, Math.floor(distance + EPS) + 1);
+  return roll > 12 ? null : roll;
+}
+var unitsNamed = (state2, refs, placed) => {
+  if (refs === "enemies") return state2.units.filter((u) => u.side !== placed.side && isOnTable(u));
+  return (Array.isArray(refs) ? refs : [refs]).map((r) => knownUnit(state2, r)).filter((u) => u !== placed && u.id !== placed.id && isOnTable(u));
+};
+function seesEnough(state2, ctx, mine, must) {
+  const theirs = livePolys(knownUnit(state2, must.unit)), need = must.at_least ?? 1;
+  let n = 0;
+  for (let i = 0; i < mine.length && n < need; i++) {
+    if (mine.length - i + n < need) break;
+    if (theirs.some((q) => (must.range == null || polyDistance(mine[i], q) <= must.range + EPS) && modelSight(ctx, mine[i], q).visible)) n++;
+  }
+  return n >= need;
+}
+function anySees(ctx, seers, seen) {
+  for (const a of seers) for (const b of seen) if (modelSight(ctx, a, b).visible) return true;
+  return false;
+}
+function conditionFailures(state2, ctx, placed, conds = {}, features = [], opts = {}) {
+  const out = [];
+  const fail = (name) => {
+    out.push(name);
+    return opts.stop === true;
+  };
+  let mine = null;
+  const polys = () => mine || (mine = livePolys(placed));
+  if (conds.on_objective === true || conds.on_objective === false) {
+    const list = objectivesOf(features);
+    const on = polys().some((poly) => list.some((o) => onObjective(poly, o)));
+    if (on !== conds.on_objective && fail("on_objective")) return out;
+  }
+  if (conds.must_see && !seesEnough(state2, ctx, polys(), conds.must_see) && fail("must_see")) return out;
+  if (conds.hide_from != null) {
+    const seen = unitsNamed(state2, conds.hide_from, placed);
+    if (seen.some((u) => anySees(ctx, livePolys(u), polys())) && fail("hide_from")) return out;
+  }
+  if (conds.cover_from != null) {
+    const shooter = knownUnit(state2, conds.cover_from);
+    if (!unitVisibility(ctx, alive(shooter), alive(placed)).models.every((m) => m.sees === 0 || m.cover) && fail("cover_from")) return out;
+  }
+  return out;
+}
+var turnOf2 = (a, from) => Math.abs(((a - from) % 360 + 540) % 360 - 180);
+var midOf3 = (u, i) => Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1;
+function formationOf(state2, u) {
+  const a0 = u.angle ?? 0, onTable = isOnTable(u) && Number.isFinite(u.x) && Number.isFinite(u.y);
+  if (!onTable) return (x, y, angle) => [{ unit: u, x, y, angle }, ...attachedPositions(state2, u, { x, y, angle }, u.locationState)];
+  const mates = unitMembers(state2, u).filter((v) => String(v.id) !== String(u.id) && isOnTable(v));
+  return (x, y, angle) => {
+    const t = (angle - a0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    return [{ unit: u, x, y, angle }, ...mates.map((v) => {
+      const dx = v.x - u.x, dy = v.y - u.y;
+      return { unit: v, x: x + dx * c - dy * s, y: y + dx * s + dy * c, angle: (v.angle ?? 0) + angle - a0 };
+    })];
+  };
+}
+function pointBound(target, x, y, r) {
+  let d;
+  if (target.kind === "point") d = Math.hypot(x - target.x, y - target.y);
+  else if (target.kind === "objective" && !target.rings?.length) d = Math.hypot(x - target.x, y - target.y) - OBJECTIVE_REACH;
+  else {
+    d = Infinity;
+    for (const b of target.boxes) d = Math.min(d, Math.hypot(Math.max(b.x0 - x, x - b.x1, 0), Math.max(b.y0 - y, y - b.y1, 0)));
+  }
+  return d - r;
+}
+var reported = (target, d) => target.kind === "friend" && d <= FRIEND_REACH + EPS ? 0 : Math.max(0, d);
+function heap(less) {
+  const a = [];
+  const up = (i) => {
+    while (i > 0) {
+      const p = i - 1 >> 1;
+      if (!less(a[i], a[p])) break;
+      [a[i], a[p]] = [a[p], a[i]];
+      i = p;
+    }
+  };
+  const down = (i) => {
+    for (; ; ) {
+      const l = 2 * i + 1, r = l + 1;
+      let m = i;
+      if (l < a.length && less(a[l], a[m])) m = l;
+      if (r < a.length && less(a[r], a[m])) m = r;
+      if (m === i) return;
+      [a[i], a[m]] = [a[m], a[i]];
+      i = m;
+    }
+  };
+  return {
+    get size() {
+      return a.length;
+    },
+    push(x) {
+      a.push(x);
+      up(a.length - 1);
+    },
+    pop() {
+      const top = a[0], last = a.pop();
+      if (a.length) {
+        a[0] = last;
+        down(0);
+      }
+      return top;
+    }
+  };
+}
+function* unitCandidates(state2, u, target, { boxes = [], facings, admit = null, known = null } = {}) {
+  const a0 = u.angle ?? 0;
+  const angles = [...new Set((facings ?? Array.from({ length: PATH_FACINGS }, (_, k) => ((a0 + k * 360 / PATH_FACINGS) % 360 + 360) % 360)).map(Number))];
+  if (!angles.length) return;
+  const place2 = formationOf(state2, u);
+  const models = place2(0, 0, a0).flatMap((p) => {
+    const v = { ...p.unit, x: p.x, y: p.y, angle: p.angle };
+    return v.models.flatMap((m) => {
+      if (m.slain) return [];
+      const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0];
+      return [{ x: c.x, y: c.y, r: Math.max(...poly.map(([px, py]) => Math.hypot(px - c.x, py - c.y))) }];
+    });
+  });
+  if (!models.length) return;
+  const reach = Math.max(...models.map((m) => Math.hypot(m.x, m.y) + m.r));
+  const turns = angles.map((a) => turnOf2(a, a0)), minTurn = Math.min(...turns);
+  const rotated = angles.map((a) => {
+    const t = (a - a0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    return models.map((m) => ({ x: m.x * c - m.y * s, y: m.x * s + m.y * c, r: m.r }));
+  });
+  const level = (d) => Math.round(d * 1e6) / 1e6;
+  const q = heap((p, r) => p.d < r.d || p.d === r.d && (p.t < r.t || p.t === r.t && p.k > r.k));
+  const seen = /* @__PURE__ */ new Set();
+  for (const b of boxes) {
+    for (let i = Math.ceil(b.x0 / PATH_STEP - 1e-9); i * PATH_STEP <= b.x1 + 1e-9; i++)
+      for (let j2 = Math.ceil(b.y0 / PATH_STEP - 1e-9); j2 * PATH_STEP <= b.y1 + 1e-9; j2++) {
+        const key = i + "," + j2;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const x = i * PATH_STEP, y = j2 * PATH_STEP;
+        q.push({ k: 0, x, y, d: level(reported(target, pointBound(target, x, y, reach))), t: minTurn });
+      }
+  }
+  while (q.size) {
+    const e = q.pop();
+    if (e.k === 0) {
+      angles.forEach((angle, f) => {
+        let d = Infinity;
+        for (const m of rotated[f]) d = Math.min(d, pointBound(target, e.x + m.x, e.y + m.y, m.r));
+        q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, level(reported(target, d))), t: turns[f] });
+      });
+    } else if (e.k === 1) {
+      if (admit && !admit(e.x, e.y, angles[e.f])) continue;
+      const key = known && e.x + "|" + e.y + "|" + angles[e.f];
+      let d = known?.get(key);
+      if (d === void 0) {
+        d = membersDistance(place2(e.x, e.y, angles[e.f]).map((p) => ({ ...p.unit, x: p.x, y: p.y, angle: p.angle })), target);
+        known?.set(key, d);
+      }
+      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, t: e.t });
+    } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.distance };
+  }
+}
+var membersDistance = (units, target) => Math.min(...units.map((v) => targetDistance(v, target).distance));
+function placeCandidate(state2, u, cand, target, ctx, rulesOf = () => []) {
+  const placed = formationOf(state2, u)(cand.x, cand.y, cand.angle);
+  const copies = new Map(placed.map((p) => {
+    const v = structuredClone(p.unit);
+    v.x = p.x;
+    v.y = p.y;
+    v.angle = p.angle;
+    delete v.routes;
+    delete v.moveCost;
+    delete v.moveCostAt;
+    return [String(p.unit.id), v];
+  }));
+  const moved = { ...state2, units: state2.units.map((v) => copies.get(String(v.id)) ?? v) };
+  const members = [...copies.values()];
+  const keep = new Set(members.flatMap((v) => v.models.map((m, i) => String(v.id) + ":" + midOf3(v, i))));
+  const at2 = new Map(members.flatMap((v) => v.models.map((m, i) => [String(v.id) + ":" + midOf3(v, i), modelCenter(v, m)])));
+  const shift = (p) => {
+    const c = at2.get(String(p.unit) + ":" + p.mid);
+    return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0;
+  };
+  const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
+  let r = fixUnit(moved, u.id, ctx, { rulesOf, keep });
+  if (r.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  if (!(r.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
+    r = fixUnit(moved, u.id, ctx, { rulesOf });
+    if (!r.ok) return null;
+  }
+  for (const p of r.positions) {
+    const v = members.find((w) => String(w.id) === String(p.unit)), i = v.models.findIndex((m, k) => midOf3(v, k) === Number(p.mid));
+    const t = -((v.angle ?? 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), dx = p.x - v.x, dy = p.y - v.y;
+    v.models[i] = { ...v.models[i], x: dx * c - dy * s, y: dx * s + dy * c };
+  }
+  return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+}
+var GAIN_MIN = 0.1;
+var CONDITIONS = ["on_objective", "hide_from", "must_see", "cover_from"];
+var BLOCK_PROBES = 24;
+var FIX_TRIES = 6;
+var lengthOf2 = (r) => r.reduce((t, p, i) => i ? t + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0, 0);
+var stoppedBy = (is, target) => is.check === "allowance" ? "allowance" : is.check === "pass_models" || is.check === "end_engaged" && !(target.kind === "enemy" && is.against === target.name) ? "models" : is.check.startsWith("cross_") || is.check === "end_terrain" ? "terrain" : null;
+function groupFailures(state2, ctx, placed, conds, features) {
+  const { must_see, ...rest } = conds;
+  const each = placed.map((v) => new Set(conditionFailures(state2, ctx, v, rest, features)));
+  const anyMember = (n) => n === "on_objective" && conds.on_objective === true;
+  const out = CONDITIONS.filter((n) => n !== "must_see" && (anyMember(n) ? each.every((f) => f.has(n)) : each.some((f) => f.has(n))));
+  if (must_see && !seesEnough(state2, ctx, placed.flatMap((v) => livePolys(v)), must_see)) out.push("must_see");
+  return out;
+}
+function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2e3, inspect = null } = {}) {
+  const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
+  const u = knownUnit(state2, unitId);
+  if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
+  const target = planTarget(state2, toward, features, u.side);
+  const members = formationOf(state2, u)(u.x, u.y, u.angle ?? 0).map((p) => p.unit);
+  const ids = new Set(members.map((v) => String(v.id)));
+  if (target.unit && ids.has(String(target.unit.id))) throw new Error(u.name + " can't move toward itself");
+  if (target.unit && !isOnTable(target.unit)) throw new Error(target.unit.name + " is not on the table");
+  const engaged = engagedUnits(state2, u).map((id) => findUnit(state2, id)?.name ?? id);
+  if (engaged.length) return { fits: false, complete: true, reason: `${u.name} starts within engagement range of ${engaged.join(", ")}: it can Fall Back, not make a Normal Move or Advance` };
+  const allowFor = (v, roll) => roll == null ? allowance(v) : allowance({ ...v, bonus: roll });
+  const still = members.find((v) => allowFor(v, advanceRoll) == null);
+  if (still) return { fits: false, complete: true, reason: `${still.name} has no Move characteristic to plan a move with` };
+  const rolls = advanceRoll == null ? Array.from({ length: 6 + Math.max(0, Number(advanceBonus) || 0) }, (_, k) => k + 1) : [];
+  const conds = Object.fromEntries(CONDITIONS.filter((n) => n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null).map((n) => [n, conditions[n]]));
+  const condNames = Object.keys(conds);
+  const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
+  const slots = members.flatMap((v, j2) => v.models.map((m, i) => ({ v, j: j2, i, m })).filter((s) => !s.m.slain));
+  if (!slots.length) return { fits: false, complete: true, reason: `${u.name} has no models left` };
+  const innerOf = (v, m) => {
+    const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0];
+    return Math.min(...poly.map((p, i) => pointSegment([c.x, c.y], p, poly[(i + 1) % poly.length])));
+  };
+  for (const s of slots) {
+    const c = modelCenter(s.v, s.m);
+    s.start = [c.x, c.y, s.v.angle ?? 0];
+    s.inner = innerOf(s.v, s.m);
+  }
+  const kindOf = (v, roll) => roll != null ? "advance" : moveType(state2, v);
+  const modeFor = (roll) => {
+    const lifted = new Map(members.map((v) => [v, moveLifts(rulesOf(v) ?? [], kindOf(v, roll), v.moveTicks || []).lifted]));
+    const endEngaged = END_ENGAGED_KINDS.includes(kindOf(u, roll)) && !lifted.get(u).has("end_engaged");
+    const foes = target.kind === "enemy" && endEngaged ? target.unit.models.filter((m) => !m.slain).map((m) => ({ ...modelCenter(target.unit, m), inner: innerOf(target.unit, m) })) : null;
+    return { key: roll != null ? "advance" : "plain", lifted, endEngaged, foes, maps: [] };
+  };
+  const sameMode = (a, b) => a.endEngaged === b.endEngaged && members.every((v) => a.lifted.get(v).size === b.lifted.get(v).size && [...a.lifted.get(v)].every((c) => b.lifted.get(v).has(c)));
+  const mainMode = modeFor(advanceRoll);
+  const advMode = advanceRoll != null || !rolls.length ? mainMode : ((m) => sameMode(m, mainMode) ? mainMode : m)(modeFor(1));
+  const modeOf = (roll) => roll == null ? mainMode : advMode;
+  const a0 = u.angle ?? 0, round = slots.length === 1 && ["circle", "hexagon"].includes(modelDims(slots[0].v, slots[0].m).shape);
+  const facings = round ? [a0] : Array.from({ length: PATH_FACINGS }, (_, k) => ((a0 + k * 360 / PATH_FACINGS) % 360 + 360) % 360);
+  const W = Number(state2.board?.width) || 44, H = Number(state2.board?.height) || 60;
+  const reachArea = (allow, foes) => {
+    const boxes = [], turns = [];
+    for (const a of facings) {
+      const t = (a - a0) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t);
+      let x0 = 0, y0 = 0, x1 = W, y1 = H;
+      for (const s of slots) {
+        const ox = s.start[0] - u.x, oy = s.start[1] - u.y, qx = s.start[0] - (ox * cs - oy * sn), qy = s.start[1] - (ox * sn + oy * cs), r = allow[s.j] + EPS;
+        x0 = Math.max(x0, qx - r);
+        x1 = Math.min(x1, qx + r);
+        y0 = Math.max(y0, qy - r);
+        y1 = Math.min(y1, qy + r);
+      }
+      if (x0 <= x1 && y0 <= y1) {
+        boxes.push({ x0, y0, x1, y1 });
+        turns.push(a);
+      }
+    }
+    const turned = new Map(turns.map((a) => {
+      const t = (a - a0) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t);
+      return [a, slots.map((s) => {
+        const ox = s.start[0] - u.x, oy = s.start[1] - u.y;
+        return [ox * cs - oy * sn, ox * sn + oy * cs, s.start[0], s.start[1], allow[s.j] + EPS, s.inner];
+      })];
+    }));
+    const admit = (x, y, a) => {
+      const list = turned.get(a);
+      for (const [ox, oy, sx, sy, r] of list) if (Math.hypot(x + ox - sx, y + oy - sy) > r) return false;
+      if (foes) {
+        for (const [ox, oy, , , , inner] of list) for (const f of foes) if (Math.hypot(x + ox - f.x, y + oy - f.y) - inner - f.inner <= ENGAGEMENT_RANGE) return false;
+      }
+      return true;
+    };
+    return { boxes, facings: turns, admit, turned };
+  };
+  const noEnd = [...ctx.solid || [], ...ctx.low || []].map((r) => ({ r, b: boxOf3(r) }));
+  const onTerrain = (M, turned, x, y, a) => noEnd.length > 0 && turned.get(a).some(([ox, oy], k) => {
+    if (M.lifted.get(slots[k].v).has("end_terrain")) return false;
+    const px = x + ox, py = y + oy;
+    return noEnd.some(({ r, b }) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1 && insidePoly([px, py], r));
+  });
+  for (const M of /* @__PURE__ */ new Set([mainMode, advMode])) {
+    const asked = [...modeOf(advanceRoll) === M ? [advanceRoll] : [], ...rolls.filter((r) => modeOf(r) === M)];
+    for (const s of slots) {
+      if (late()) return timedOut();
+      const maxCost = Math.max(...asked.map((r) => allowFor(s.v, r)));
+      const map = reachMap(state2, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline });
+      if (!map.complete) return timedOut();
+      M.maps.push(map);
+    }
+  }
+  const prepared = /* @__PURE__ */ new Map();
+  const prep = (roll) => {
+    if (!prepared.has(roll)) {
+      const ps = roll == null ? state2 : { ...state2, units: state2.units.map((v) => ids.has(String(v.id)) ? { ...v, bonus: roll, moveKind: "advance" } : v) };
+      prepared.set(roll, { state: ps, u: ps.units.find((v) => String(v.id) === String(u.id)), allow: members.map((v) => allowFor(v, roll)), mode: modeOf(roll) });
+    }
+    return prepared.get(roll);
+  };
+  const place2 = formationOf(state2, u);
+  const reachOf = (k, pose, P) => {
+    const s = slots[k];
+    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > P.allow[s.j] + EPS) return "allowance";
+    return withinReach(P.mode.maps[k].costAt(pose[0], pose[1], pose[2]), P.allow[s.j]) ? null : "blocked";
+  };
+  const firstOut = (poses, P, only = () => true) => {
+    let blocked = null;
+    for (let k = 0; k < slots.length; k++) {
+      if (!only(k)) continue;
+      const r = reachOf(k, poses[k], P);
+      if (r === "allowance") return { kind: r, k, pose: poses[k] };
+      if (r && !blocked) blocked = { kind: r, k, pose: poses[k] };
+    }
+    return blocked;
+  };
+  const blockedBy = (M, k, pose) => {
+    const s = slots[k], checks = legIssues(state2, s.v, s.i, s.start, pose, ctx, M.lifted.get(s.v), { where: false }).map((is) => is.check);
+    return checks.includes("pass_models") ? "models" : checks.some((c) => c.startsWith("cross_")) ? "terrain" : null;
+  };
+  const needsFix = (M, rigid) => {
+    const mine = rigid.flatMap((w) => livePolys(w)), mb = mine.map(boxOf3);
+    if (mb.some((b) => b.x0 < -EPS || b.y0 < -EPS || b.x1 > W + EPS || b.y1 > H + EPS)) return { kind: null };
+    for (const v of state2.units) {
+      if (ids.has(String(v.id)) || !isOnTable(v)) continue;
+      for (const q of livePolys(v)) {
+        const qb = boxOf3(q);
+        if (mine.some((p, n) => boxGap3(mb[n], qb) < EPS && polyDistance(p, q) < EPS)) return { kind: "models" };
+      }
+    }
+    return rigid.some((w, j2) => !M.lifted.get(members[j2]).has("end_terrain") && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null;
+  };
+  const shapes = /* @__PURE__ */ new Map(), memo = /* @__PURE__ */ new Map(), distances = /* @__PURE__ */ new Map();
+  function evaluate(c, roll, ignore, fixes, thorough) {
+    const P = prep(roll), spot = P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle;
+    if (target.kind === "enemy" && P.mode.endEngaged && c.distance <= ENGAGEMENT_RANGE + EPS) return { kind: null };
+    let g = shapes.get(spot), e = memo.get(roll + "|" + spot);
+    if (!g) {
+      const pl = place2(c.x, c.y, c.angle), rigid = members.map((v, j2) => ({ ...v, x: pl[j2].x, y: pl[j2].y, angle: pl[j2].angle }));
+      shapes.set(spot, g = { rigid, poses: slots.map((s) => {
+        const w = rigid[s.j], cc = modelCenter(w, s.m);
+        return [cc.x, cc.y, w.angle ?? 0];
+      }) });
+    }
+    if (!e) memo.set(roll + "|" + spot, e = {});
+    if (e.reach === void 0) e.reach = firstOut(g.poses, P);
+    if (e.reach) return e.reach;
+    if (g.fix === void 0) g.fix = needsFix(P.mode, g.rigid);
+    if (e.placed === void 0 && g.fix && fixes.left <= 0) return { ...g.fix, skipped: true };
+    const failing = (list) => list.some((n) => n !== ignore);
+    if (condNames.length) {
+      g.conds ??= groupFailures(state2, ctx, g.rigid, conds, features);
+      if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
+    }
+    if (e.placed === void 0) {
+      if (g.fix) fixes.left--;
+      e.placed = settle(c, P, g);
+    }
+    if (!e.placed.ok) return e.placed;
+    if (condNames.length) {
+      e.conds ??= e.placed.ok.moved ? groupFailures(state2, ctx, e.placed.ok.copies, conds, features) : g.conds;
+      if (failing(e.conds)) return { kind: null };
+    }
+    return e.placed;
+  }
+  function settle(c, P, g) {
+    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf);
+    if (!r) return { kind: g.fix?.kind ?? null };
+    const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
+    copies.forEach(recentreUnit);
+    const poses = slots.map((s) => {
+      const w = copies[s.j], cc = modelCenter(w, w.models[s.i]);
+      return [cc.x, cc.y, w.angle ?? 0];
+    });
+    const moved = poses.some((p, k) => Math.hypot(p[0] - g.poses[k][0], p[1] - g.poses[k][1]) > 1e-6 || p[2] !== g.poses[k][2]);
+    const out = moved ? firstOut(poses, P, (k) => poses[k][0] !== g.poses[k][0] || poses[k][1] !== g.poses[k][1] || poses[k][2] !== g.poses[k][2]) : null;
+    if (out) return out;
+    const routes = [];
+    for (let k = 0; k < slots.length; k++) {
+      const route = P.mode.maps[k].routeTo(...poses[k]);
+      if (!route) return { kind: "blocked", k, pose: poses[k] };
+      if (lengthOf2(route) > P.allow[slots[k].j] + EPS) return { kind: "allowance", k, pose: poses[k] };
+      routes.push(route);
+    }
+    copies.forEach((w, j2) => {
+      w.routes = w.models.map((m, i) => {
+        const k = slots.findIndex((s) => s.j === j2 && s.i === i);
+        if (k >= 0) return routes[k];
+        const a = modelCenter(members[j2], members[j2].models[i]), b = modelCenter(w, m);
+        return [[a.x, a.y, members[j2].angle ?? 0], [b.x, b.y, w.angle ?? 0]];
+      });
+    });
+    for (const w of copies) {
+      const issues = moveCheck(r.state, w, ctx, { rules: rulesOf(w) ?? [] }).issues;
+      if (issues.length) return { kind: issues.map((is) => stoppedBy(is, target)).find(Boolean) ?? null };
+    }
+    return { ok: { copies, routes, moved } };
+  }
+  function search2(roll, { ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false, each = null } = {}) {
+    const P = prep(roll), area = reachArea(P.allow, P.mode.foes);
+    let probes = 0, skipped = false;
+    const fixes = { left: thorough ? Infinity : FIX_TRIES };
+    const admit = (x, y, a) => {
+      if (!area.admit(x, y, a)) return false;
+      if (fixes.left > 0 || !onTerrain(P.mode, area.turned, x, y, a)) return true;
+      skipped = true;
+      return false;
+    };
+    for (const c of unitCandidates(state2, u, target, { boxes: area.boxes, facings: area.facings, admit, known: distances })) {
+      if (late()) return { complete: false, skipped };
+      if (c.distance >= before - 1e-9) break;
+      const r = evaluate(c, roll, ignore, fixes, thorough);
+      if (r.ok && each) {
+        each(distanceOf(r.ok));
+        continue;
+      }
+      if (r.ok) return { complete: true, found: r.ok, cand: c, skipped, shape: shapes.get(P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle) };
+      if (r.skipped) skipped = true;
+      if (!firsts2 || !r.kind) continue;
+      let kind = r.kind;
+      if (kind === "blocked") kind = firsts2.has("terrain") && firsts2.has("models") || probes++ >= BLOCK_PROBES ? null : blockedBy(P.mode, r.k, r.pose);
+      if (kind && !firsts2.has(kind)) firsts2.set(kind, c.distance);
+    }
+    return { complete: true, skipped };
+  }
+  const planAt = (roll, opts = {}) => {
+    const r = search2(roll, opts);
+    if (!r.complete || !r.skipped) return r;
+    const d = r.found ? distanceOf(r.found) : Infinity;
+    const before = r.found ? d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0 : opts.before ?? Infinity;
+    if (before <= 0) return r;
+    if (r.found && nearestStand(roll) >= before - 1e-9) return r;
+    const t = search2(roll, { ...opts, firsts: null, thorough: true, before });
+    if (t.found) return t;
+    return t.complete ? r : { ...r, complete: false };
+  };
+  const furtherReach = (roll) => {
+    const P = prep(roll);
+    for (const c of unitCandidates(state2, u, target, reachArea(P.allow.map((a) => a + 2 * PATH_STEP), P.mode.foes))) return c.distance;
+    return Infinity;
+  };
+  const distanceOf = (found) => membersDistance(found.copies, target);
+  const standMemo = /* @__PURE__ */ new Map();
+  const nearestStand = (roll) => {
+    if (standMemo.has(roll)) return standMemo.get(roll);
+    const P = prep(roll);
+    let best = Infinity;
+    slots.forEach((s, k) => {
+      const map = P.mode.maps[k], F = map.facings, A = P.allow[s.j];
+      const poly0 = modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, 0, 0, 0), reach = Math.max(...poly0.map(([x, y]) => Math.hypot(x, y)));
+      const slack = Math.SQRT1_2 * PATH_STEP + (F > 1 ? reach * 2 * Math.sin(Math.PI / (2 * F)) : 0);
+      for (let id = 0; id < map.cost.length; id++) {
+        if (!withinReach(map.cost[id], A)) continue;
+        const q = Math.floor(id / F), x = map.x0 + q % map.cols * map.step, y = map.y0 + Math.floor(q / map.cols) * map.step;
+        if (Math.hypot(x - s.start[0], y - s.start[1]) > A + Math.SQRT1_2 * PATH_STEP + EPS) continue;
+        best = Math.min(best, reported(target, pointBound(target, x, y, reach) - slack));
+      }
+    });
+    standMemo.set(roll, best);
+    return best;
+  };
+  if (inspect) inspect({ nearestStand, accepted: (roll, before) => {
+    const out = [];
+    return search2(roll, { thorough: true, before, each: (d) => out.push(d) }).complete ? out : null;
+  } });
+  let complete = true;
+  const answer = {};
+  const firsts = /* @__PURE__ */ new Map();
+  const main = planAt(advanceRoll, { firsts });
+  complete &&= main.complete;
+  if (main.found) {
+    const { copies, routes } = main.found, d = distanceOf(main.found);
+    const routeOf = (j2, i) => {
+      const k = slots.findIndex((s) => s.j === j2 && s.i === i);
+      return k < 0 ? [] : routes[k].slice(1).map((p) => [p[0], p[1], p[2]]);
+    };
+    const moves = copies.map((w, j2) => ({ type: "move", unit: w.id, x: w.x, y: w.y, rotation: w.angle ?? 0, models: w.models.map((m) => ({ x: m.x, y: m.y })), model_routes: w.models.map((_, i) => routeOf(j2, i)), alone: true }));
+    Object.assign(answer, {
+      fits: true,
+      placement: { unit: u.id, x: copies[0].x, y: copies[0].y, rotation: copies[0].angle ?? 0, model_routes: moves.flatMap((m) => m.model_routes), moves },
+      distance_left: round2(d),
+      reached: copies.some((w) => targetDistance(w, target).reached),
+      limited_by: []
+    });
+    if (!answer.reached && !firsts.has("allowance")) firsts.set("allowance", furtherReach(advanceRoll));
+    let pushed = null;
+    if (d >= main.cand.distance + GAIN_MIN) {
+      const rigid = main.shape.rigid.flatMap((w) => livePolys(w));
+      const foe = state2.units.some((v) => v.side !== u.side && isOnTable(v) && v !== target.unit && livePolys(v).some((q) => rigid.some((p) => polyDistance(p, q) <= ENGAGEMENT_RANGE + EPS)));
+      pushed = main.shape.fix?.kind ?? (foe ? "models" : null);
+    }
+    answer.limited_by = ["allowance", "terrain", "models"].filter((k) => k === pushed || firsts.has(k) && firsts.get(k) <= main.cand.distance - GAIN_MIN).map((by) => ({ by }));
+    for (const n of condNames) {
+      if (late()) {
+        complete = false;
+        break;
+      }
+      const r = search2(advanceRoll, { ignore: n, before: main.cand.distance - GAIN_MIN });
+      complete &&= r.complete;
+      const gain = r.found ? round2(d - distanceOf(r.found)) : 0;
+      if (gain >= GAIN_MIN) answer.limited_by.push({ by: n, gain });
+    }
+    if (target.kind === "enemy") answer.min_charge = minCharge(d);
+  } else if (!main.complete) Object.assign(answer, timedOut());
+  else {
+    const limited = [];
+    for (const n of condNames) {
+      if (late()) {
+        complete = false;
+        break;
+      }
+      const r = planAt(advanceRoll, { ignore: n });
+      complete &&= r.complete;
+      if (r.found) limited.push({ by: n });
+    }
+    const kinds = ["allowance", "terrain", "models"].filter((k) => firsts.has(k));
+    Object.assign(answer, {
+      fits: false,
+      reason: limited.length ? `no placement within reach meets ${limited.map((l) => l.by).join(" and ")}` : `no placement within the ${round2(allowFor(u, advanceRoll))}\u2033 allowance passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
+      limited_by: [...kinds.map((by) => ({ by })), ...limited]
+    });
+  }
+  if (advanceRoll == null) {
+    answer.advance = [];
+    for (const roll of rolls) {
+      if (late()) {
+        complete = false;
+        answer.advance.push({ roll, distance_left: null });
+        continue;
+      }
+      const r = planAt(roll);
+      complete &&= r.complete;
+      const d = r.found ? round2(distanceOf(r.found)) : null;
+      answer.advance.push({ roll, distance_left: d });
+      if (d === 0) break;
+    }
+    answer.min_advance = answer.advance.find((a) => a.distance_left === 0)?.roll ?? null;
+  }
+  answer.complete = complete;
+  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  return answer;
+}
+var ARRIVALS = { "drop in": "reserves", "deploy reserves": "reserves", "disembark": "embarked" };
+var AREA_KINDS = ["terrain", "models", "edge_band", "transport"];
+function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () => [], near: near2 = null, sees = null, conditions = {}, budgetMs = 2e3 } = {}) {
+  if (near2 == null && sees == null) throw new Error("plan_arrival needs near or sees");
+  const how = canonicalArrival(method), from = ARRIVALS[how];
+  if (!from) throw new Error("Unknown arrival method " + method);
+  const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
+  const u = knownUnit(state2, unitId);
+  if (u.locationState !== from) throw new Error(u.name + (from === "embarked" ? " is not embarked" : " is not in reserves"));
+  const W = Number(state2.board?.width) || 44, H = Number(state2.board?.height) || 60;
+  const carrier = how === "disembark" ? state2.units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed") : null;
+  if (how === "disembark" && !carrier) throw new Error(u.name + "'s transport is not on the table");
+  const target = planTarget(state2, near2 ?? sees, features, u.side);
+  if (target.unit && !isOnTable(target.unit)) throw new Error(target.unit.name + " is not on the table");
+  const conds = Object.fromEntries(CONDITIONS.filter((n) => n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null).map((n) => [n, conditions[n]]));
+  if (sees != null) {
+    knownUnit(state2, sees);
+    conds.must_see = { unit: sees };
+  }
+  const condNames = Object.keys(conds);
+  const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
+  const p0 = { x: W / 2, y: H / 2, angle: u.angle ?? 0 };
+  const laid = new Map([[String(u.id), p0], ...attachedPositions(state2, u, p0, from).map((r) => [String(r.unit.id), r])]);
+  if (target.unit && laid.has(String(target.unit.id))) throw new Error(u.name + " can't arrive toward itself");
+  const arriving = { ...state2, units: state2.units.map((v) => {
+    const q = laid.get(String(v.id));
+    if (!q) return v;
+    const w = structuredClone(v);
+    Object.assign(w, { x: q.x, y: q.y, angle: q.angle, locationState: "deployed" });
+    for (const k of ["origin", "routes", "moveCost", "moveCostAt", "trail", "spent"]) delete w[k];
+    return w;
+  }) };
+  for (const w of arriving.units) if (laid.has(String(w.id))) markArrival(arriving, w, how, how === "disembark" ? w.transportId : null);
+  const uA = arriving.units.find((v) => String(v.id) === String(u.id));
+  const place2 = formationOf(arriving, uA);
+  const members = place2(p0.x, p0.y, p0.angle).map((p) => p.unit);
+  const rule = { action: how, disembark: RULESET.disembark, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand, engage: ENGAGEMENT_RANGE };
+  const band = how === "deploy reserves" || how === "disembark" && walkedOnThisTurn(state2, carrier) ? rule.edge : null;
+  const enemyGap = how === "disembark" ? rule.engage : rule.enemy;
+  const floor = target.kind === "enemy" ? enemyGap - EPS : -Infinity;
+  const innerOf = (poly, c) => Math.min(...poly.map((p, i) => pointSegment([c.x, c.y], p, poly[(i + 1) % poly.length])));
+  const base = place2(0, 0, p0.angle).flatMap((p, j2) => {
+    const v = { ...p.unit, x: p.x, y: p.y, angle: p.angle };
+    return v.models.filter((m) => !m.slain).map((m) => {
+      const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0];
+      return { x: c.x, y: c.y, inner: innerOf(poly, c), outer: Math.max(...poly.map(([px, py]) => Math.hypot(px - c.x, py - c.y))), lead: j2 === 0 };
+    });
+  });
+  if (!base.length) return { fits: false, complete: true, reason: u.name + " has no models left" };
+  const a0 = p0.angle;
+  const round = base.length === 1 && modelDims(uA, uA.models.find((m) => !m.slain)).shape === "circle";
+  const facings = round ? [a0] : Array.from({ length: PATH_FACINGS }, (_, k) => ((a0 + k * 360 / PATH_FACINGS) % 360 + 360) % 360);
+  const turned = new Map(facings.map((a) => {
+    const t = (a - a0) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t);
+    return [a, base.map((m) => ({ x: m.x * cs - m.y * sn, y: m.x * sn + m.y * cs, inner: m.inner, outer: m.outer }))];
+  }));
+  const lead = base.filter((m) => m.lead), off = Math.hypot(lead.reduce((t, m) => t + m.x, 0) / lead.length, lead.reduce((t, m) => t + m.y, 0) / lead.length);
+  const grow = (b, r) => ({ x0: b.x0 - r, y0: b.y0 - r, x1: b.x1 + r, y1: b.y1 + r });
+  const cut = (a, b) => ({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+  const board = { x0: 0, y0: 0, x1: W, y1: H };
+  let boxes = [grow(board, off)];
+  if (band != null) boxes = [{ ...board, x1: band }, { ...board, x0: W - band }, { ...board, y1: band }, { ...board, y0: H - band }].map((b) => grow(b, off));
+  const hull = carrier ? modelPolygons(carrier) : null;
+  if (hull) {
+    const hb = grow(boxOf3(hull.flat()), rule.disembark + off);
+    boxes = boxes.map((b) => cut(b, hb));
+  }
+  boxes = boxes.filter((b) => b.x0 <= b.x1 && b.y0 <= b.y1);
+  const foes = state2.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => v.models.map((m) => {
+    const c = modelCenter(v, m);
+    return { x: c.x, y: c.y, inner: innerOf(modelPolygons({ ...v, models: [m] })[0], c), target: v === target.unit };
+  }));
+  const tooNear = (gap) => how === "disembark" ? gap < enemyGap - EPS : gap <= enemyGap;
+  const spotBound = (x, y, a) => reported(target, Math.min(...turned.get(a).map((m) => pointBound(target, x + m.x, y + m.y, m.outer))));
+  const known = /* @__PURE__ */ new Map();
+  const kindOf = (err) => /on the battlefield/.test(err) ? null : /overlap/.test(err) ? "models" : /Too close|engagement range/.test(err) ? target.unit && err.includes(" " + target.unit.name + (how === "disembark" ? "." : " (")) ? null : "models" : /battlefield edge/.test(err) ? "edge_band" : /transport/i.test(err) ? "transport" : null;
+  const errorOf = (ws) => {
+    for (const w of ws) {
+      const e = placementError(state2, w, { x: w.x, y: w.y, angle: w.angle ?? 0 }, rule);
+      if (e) return { kind: kindOf(e) };
+    }
+    return null;
+  };
+  const endsFree = new Map(members.map((v) => [v, moveLifts(rulesOf(v) ?? [], moveType(arriving, v), v.moveTicks || []).lifted.has("end_terrain")]));
+  const asReported = (gap) => reported(target, target.kind === "objective" && !target.rings?.length ? gap - OBJECTIVE_REACH : gap);
+  const targetShapes = target.kind === "point" || target.kind === "objective" && !target.rings?.length ? [[[target.x, target.y]]] : target.unit ? target.polys : target.rings;
+  const areaGap = {
+    edge_band: band == null ? 0 : asReported(Math.min(...targetShapes.map((poly) => Math.max(0, Math.min(...poly.map(([x, y]) => Math.min(x - band, W - band - x, y - band, H - band - y))))))),
+    transport: !hull ? 0 : asReported(Math.min(...targetShapes.flatMap((poly) => hull.map((h) => poly.length > 1 ? polyDistance(poly, h) : pointPoly(poly[0], h)))) - rule.disembark)
+  };
+  let clearBound = -Infinity;
+  if (foes.length) {
+    const S = PATH_STEP / 2, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
+    let best = Infinity;
+    for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) {
+      if (foes.some((f) => Math.hypot(x - f.x, y - f.y) <= enemyGap - EPS + innerMin + f.inner - slack)) continue;
+      best = Math.min(best, pointBound(target, x, y, outerMax + slack));
+    }
+    clearBound = reported(target, best);
+  }
+  const bound = Math.max(floor, clearBound, areaGap.edge_band, areaGap.transport);
+  const admitFor = (thorough, skip, firsts2) => !foes.length ? null : (x, y, a) => {
+    let gapT = Infinity, near3 = false, other2 = false;
+    for (const m of turned.get(a)) for (const f of foes) {
+      const gap = Math.hypot(x + m.x - f.x, y + m.y - f.y) - m.inner - f.inner;
+      if (f.target && gap < gapT) gapT = gap;
+      if (tooNear(gap)) {
+        near3 = true;
+        other2 ||= !f.target;
+      }
+    }
+    if (gapT + PATH_STEP + 1e-9 < bound) return false;
+    if (thorough || !near3) return true;
+    const lb = spotBound(x, y, a);
+    skip(lb);
+    if (firsts2 && other2 && !(firsts2.get("models") <= lb)) {
+      const key = x + "|" + y + "|" + a;
+      if (!known.has(key)) known.set(key, membersDistance(place2(x, y, a).map((p) => ({ ...p.unit, x: p.x, y: p.y, angle: p.angle })), target));
+      if (!(firsts2.get("models") <= known.get(key))) firsts2.set("models", known.get(key));
+    }
+    return false;
+  };
+  const shapes = /* @__PURE__ */ new Map();
+  function evaluate(c, ignore, fixes, thorough) {
+    if (c.distance + PATH_STEP + 1e-9 < bound) return { kind: null };
+    const spot = c.x + "|" + c.y + "|" + c.angle;
+    let g = shapes.get(spot);
+    if (!g) {
+      const pl = place2(c.x, c.y, c.angle), rigid = members.map((v, j2) => ({ ...v, x: pl[j2].x, y: pl[j2].y, angle: pl[j2].angle }));
+      const fix = errorOf(rigid) ?? (rigid.some((w, j2) => !endsFree.get(members[j2]) && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null);
+      shapes.set(spot, g = { rigid, fix });
+    }
+    if (g.placed === void 0 && g.fix && (fixes.left <= 0 || !thorough && c.distance <= bound)) return { ...g.fix, skipped: true };
+    const failing = (list) => list.some((n) => n !== ignore);
+    if (condNames.length) {
+      g.conds ??= groupFailures(state2, ctx, g.rigid, conds, features);
+      if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
+    }
+    if (g.placed === void 0) {
+      if (g.fix) fixes.left--;
+      g.placed = settle(c, g);
+    }
+    if (!g.placed.ok) return g.placed;
+    if (condNames.length) {
+      g.pconds ??= g.placed.ok.moved ? groupFailures(state2, ctx, g.placed.ok.copies, conds, features) : g.conds;
+      if (failing(g.pconds)) return { kind: null };
+    }
+    return g.placed;
+  }
+  function settle(c, g) {
+    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf);
+    if (!r) return { kind: g.fix?.kind ?? null };
+    const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
+    const err = errorOf(copies);
+    if (err) return err;
+    const moved = copies.some((w, j2) => w.models.some((m, i) => {
+      const a = modelCenter(w, m), b = modelCenter(g.rigid[j2], g.rigid[j2].models[i]);
+      return Math.hypot(a.x - b.x, a.y - b.y) > 1e-6;
+    }));
+    return { ok: { copies, positions: r.positions, moved } };
+  }
+  function search2({ ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false } = {}) {
+    const fixes = { left: thorough ? Infinity : FIX_TRIES };
+    let skippedAt = Infinity;
+    const admit = admitFor(thorough, (d) => {
+      skippedAt = Math.min(skippedAt, d);
+    }, firsts2);
+    for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
+      if (late()) return { complete: false, skippedAt };
+      if (c.distance >= before - 1e-9) break;
+      const r = evaluate(c, ignore, fixes, thorough);
+      if (r.ok) return { complete: true, found: r.ok, cand: c, skippedAt, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
+      if (r.skipped) skippedAt = Math.min(skippedAt, c.distance);
+      if (firsts2 && r.kind && !(firsts2.get(r.kind) <= c.distance)) firsts2.set(r.kind, c.distance);
+    }
+    return { complete: true, skippedAt };
+  }
+  const distanceOf = (found) => membersDistance(found.copies, target);
+  const planAt = (opts = {}) => {
+    const r = search2(opts);
+    if (!r.complete || !(r.skippedAt < Infinity)) return r;
+    let before = opts.before ?? Infinity;
+    if (r.found) {
+      const d = distanceOf(r.found);
+      before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
+      if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
+    }
+    const t = search2({ ...opts, firsts: null, thorough: true, before });
+    if (t.found) return t;
+    return t.complete ? r : { ...r, complete: false };
+  };
+  let complete = true;
+  const answer = {};
+  const firsts = /* @__PURE__ */ new Map();
+  const main = planAt({ firsts });
+  complete &&= main.complete;
+  if (main.found) {
+    const { copies, positions, moved } = main.found, d = distanceOf(main.found), c = main.cand;
+    let placement;
+    if (copies.length === 1) {
+      const w = copies[0];
+      recentreUnit(w);
+      placement = { unit: u.id, action: how, x: w.x, y: w.y, rotation: w.angle ?? 0, models: w.models.map((m) => ({ x: m.x, y: m.y })) };
+      placement.changes = [{ type: "location", ...placement }];
+    } else {
+      placement = { unit: u.id, action: how, x: c.x, y: c.y, rotation: c.angle };
+      placement.changes = [{ type: "location", ...placement }, ...moved ? [{ type: "fix_unit", unit: u.id, positions }] : []];
+    }
+    Object.assign(answer, { fits: true, placement, distance_left: round2(d), reached: copies.some((w) => targetDistance(w, target).reached), limited_by: [] });
+    const fenced = (k) => areaGap[k] >= (target.kind === "enemy" ? enemyGap : 0) + GAIN_MIN;
+    const pushed = d >= c.distance + GAIN_MIN ? main.shape.fix?.kind ?? null : null;
+    answer.limited_by = AREA_KINDS.filter((k) => k === pushed || fenced(k) || firsts.has(k) && firsts.get(k) <= c.distance - GAIN_MIN).map((by) => ({ by }));
+    for (const n of condNames) {
+      if (late()) {
+        complete = false;
+        break;
+      }
+      const r = search2({ ignore: n, before: c.distance - GAIN_MIN });
+      complete &&= r.complete;
+      const gain = r.found ? round2(d - distanceOf(r.found)) : 0;
+      if (gain >= GAIN_MIN) answer.limited_by.push({ by: n, gain });
+    }
+    if (near2 != null && target.kind === "enemy") answer.min_charge = minCharge(d);
+  } else if (!main.complete) Object.assign(answer, timedOut());
+  else {
+    const limited = [];
+    for (const n of condNames) {
+      if (late()) {
+        complete = false;
+        break;
+      }
+      const r = planAt({ ignore: n });
+      complete &&= r.complete;
+      if (r.found) limited.push({ by: n });
+    }
+    const kinds = AREA_KINDS.filter((k) => firsts.has(k));
+    const where = how === "drop in" ? "on the battlefield" : how === "deploy reserves" ? `wholly within ${band}\u2033 of a battlefield edge` : `wholly within ${rule.disembark}\u2033 of ${carrier.name}${band != null ? ` and ${band}\u2033 of a battlefield edge` : ""}`;
+    Object.assign(answer, {
+      fits: false,
+      reason: limited.length ? `no ${how} placement ${where} meets ${limited.map((l) => l.by).join(" and ")}` : `no ${how} placement ${where} passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
+      limited_by: [...kinds.map((by) => ({ by })), ...limited]
+    });
+  }
+  answer.complete = complete;
+  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  return answer;
+}
 
 // supabase/functions/battlefield-mcp/server.ts
 var URL_BASE = Deno.env.get("SUPABASE_URL");
@@ -5005,7 +6342,10 @@ var SIDE = { type: "string", enum: ["p1", "p2"] };
 var GAME = { type: "string", description: "Game UUID from list_games" };
 var KEEP = { type: "boolean", description: "Keep your other pending proposals (default: this one replaces them)" };
 var UNIT = { type: "string", description: "Unit id or exact name" };
-var POINT = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
+var CORNER = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 3 };
+var TARGET = { type: ["string", "number", "object"], description: "A unit (id or exact name), {objective: id or 1-based number}, {terrain: label such as A13 or F10}, or {x, y}" };
+var HIDE_FROM = { type: ["array", "string"], items: UNIT, description: 'Units none of whose models may see any of yours there, or "enemies" for every enemy unit' };
+var ON_OBJECTIVE = { type: ["boolean", "string"], enum: [true, false, "either"], description: "true: some model on an objective; false: none on one; either (default): no condition" };
 var INSTRUCTIONS = `${APP_NAME}: a tabletop emulator, not a rules engine. Coordinates are inches from the top-left of a 44x60 board.
 Efficient opponent loop: (1) get_turn_brief(game_id, side) once per phase; (2) query rules only as needed (get_datasheet, get_stratagems with now=true, search_rules (e.g. {game_id, unit, event:['advance']} or {now:true}), measure, check_visibility, objective_control, get_applicable_scoring);
 (3) stage ALL of your changes for the phase in ONE propose_changes call; (4) wait with get_events_since(game_id, since_revision, wait_seconds=25) until the player approves and acts.
@@ -5015,7 +6355,7 @@ var changeSchema = {
   type: "object",
   required: ["op"],
   properties: {
-    op: { type: "string", enum: ["move", "location", "deploy", "advance", "advance_reroll", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain", "cp"] },
+    op: { type: "string", enum: ["move", "location", "deploy", "fix_unit", "advance", "advance_reroll", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain", "cp"] },
     alone: { type: "boolean", description: "move/pile_in/consolidate: move only this member of a unit with attached leaders (by default the whole unit moves by the same amount)" },
     saves: { type: "array", items: { type: "integer" }, description: "attack (preferred): one save die per attack that wounded. The engine splits the target into allocation groups (one per CHARACTER model; others by W, Sv and InSv), takes them in the defender's usual order and resolves the dice lowest first against the current group (core rules 05.03-05.04). Needs ap and damage; mortal, damage_rolls, ignore_rolls, save_mod and precision as they apply. If dice are missing the change is refused with how many more it needs" },
     ap: { type: "integer", description: "attack with saves: the weapon's AP after modifiers (e.g. -1)" },
@@ -5030,8 +6370,9 @@ var changeSchema = {
     x: { type: "number" },
     y: { type: "number" },
     rotation: { type: "number" },
-    route: { type: "array", items: POINT, description: "move/pile_in/consolidate: the corners the unit's centre takes between its start and x/y, as [x, y] pairs; each model follows them shifted by its offset. The move is checked and costed along them (without, straight from the start; legs through enemy models or terrain a model may not cross are warnings)" },
-    model_routes: { type: "array", items: { type: "array", items: POINT }, description: "move/pile_in/consolidate: each model's own corners (in model order, as [x, y] pairs; an empty or missing list is a straight line), instead of route" },
+    route: { type: "array", items: CORNER, description: "move/pile_in/consolidate: the corners the unit's centre takes between its start and x/y, as [x, y] pairs ([x, y, angle] to face angle there); each model follows them shifted by its offset. The move is checked and costed along them (without, straight from the start; legs through enemy models or terrain a model may not cross are warnings)" },
+    model_routes: { type: "array", items: { type: "array", items: CORNER }, description: "move/pile_in/consolidate: each model's own corners (in model order, as [x, y] or [x, y, angle] for the model's facing at that corner; without an angle it faces as the unit did at the start; an empty or missing list is a straight line), instead of route" },
+    positions: { type: "array", items: { type: "object", properties: { unit: UNIT, mid: { type: "integer" }, x: { type: "number" }, y: { type: "number" } }, required: ["unit", "mid", "x", "y"] }, description: "fix_unit: where each model of the unit and its attached units stands, [{unit (id), mid (the model's number), x, y (its centre)}]: as a move (checked against the allowance and terrain), or, for a unit set up this phase, as setting it up again" },
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
     action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
@@ -5082,7 +6423,9 @@ var tools = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: fix_unit (unit, positions: rearrange the models of a unit and its attached units, checked as a move, or as a set-up for a unit that arrived this phase; plan_arrival gives one), cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5\u2033), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}]) and min_advance (the lowest Advance roll that reaches). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first to get its roll, then propose the Advance and these moves together (the same revision rolls the same).", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id", "unit", "toward"] } },
+  { name: "plan_arrival", description: "Read-only: where a unit (with its attached units) can be set up by an arrival nearest a target (near), or nearest a unit it must see (sees), meeting optional conditions; nothing is proposed and no dice are rolled. method: drop in (more than 8\u2033 from enemies), deploy reserves (walking on, wholly within 6\u2033 of a battlefield edge) or disembark (within 3\u2033 of its transport). Answer: fits, complete, distance_left, reached, limited_by (terrain, models, edge_band, transport, or a condition with its gain), min_charge, as plan_move. placement.changes are the location change (and a fix_unit for a unit whose models had to be rearranged): pass them to propose_changes unchanged.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, method: { type: "string", enum: ["drop in", "deploy reserves", "disembark"] }, near: TARGET, sees: { ...UNIT, description: "A unit at least one of yours must see from there" }, hide_from: HIDE_FROM, on_objective: ON_OBJECTIVE }, required: ["game_id", "unit", "method"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -5097,7 +6440,7 @@ var tools = [
   { name: "send_message", description: "Post a chat message to the game table (shown to the player)", inputSchema: { type: "object", properties: { game_id: GAME, text: { type: "string" }, side: SIDE }, required: ["game_id", "text"] } },
   { name: "get_battlefield", description: "Saved game state (large), with only the last 20 log entries. Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
   { name: "get_unit", description: "Full record for one unit", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT }, required: ["game_id", "unit"] } },
-  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: POINT, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs" }, model_routes: { type: "array", items: { type: "array", items: POINT }, description: "each model's own corners, instead of route" }, tidy: { type: "boolean", description: "default true: nudge the models off overlaps, terrain and illegal engagement, keeping your positions where legal" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
+  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: CORNER, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs ([x, y, angle] to face angle there)" }, model_routes: { type: "array", items: { type: "array", items: CORNER }, description: "each model's own corners ([x, y], or [x, y, angle] for its facing there), instead of route" }, tidy: { type: "boolean", description: "default true: nudge the models off overlaps, terrain and illegal engagement, keeping your positions where legal" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
   { name: "propose_location", description: "Stage embark, disembark, reserves, drop in, quick arrival or deploy reserves.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["embark", "disembark", "reserves", "drop in", "quick arrival", "deploy reserves"] }, transport_id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, disembark: { type: "number" }, enemy: { type: "number" }, edge: { type: "number" } }, required: ["game_id", "unit", "action"] } },
   { name: "propose_deployment", description: "Stage initial deployment (deploy/reserves/embark) for an undeployed unit.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["deploy", "reserves", "embark"] }, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, models: { type: "array", items: { type: "object" } }, transport_id: { type: "string" } }, required: ["game_id", "unit", "action"] } },
   { name: "withdraw_proposal", description: "Take back your pending proposal(s) so the player no longer sees them: one by proposal_id, or all of yours in the game. A new proposal already replaces your earlier pending ones (unless keep_pending), so use this only to cancel without proposing again.", inputSchema: { type: "object", properties: { game_id: GAME, proposal_id: { type: "string" } }, required: ["game_id"] } },
@@ -5390,7 +6733,7 @@ Deno.serve(async (req) => {
     const needsCatalog = changes.some((c) => opOf(c) === "secondary");
     const TIDIED = ["move", "pile_in", "consolidate", "location"];
     const moving = /* @__PURE__ */ new Set();
-    for (const c of changes) if (TIDIED.includes(opOf(c)) && c.unit != null) {
+    for (const c of changes) if ((TIDIED.includes(opOf(c)) || opOf(c) === "fix_unit") && c.unit != null) {
       const u = findUnit(state2, c.unit);
       if (u) for (const v of unitMembers(state2, u)) moving.add(v.id);
     }
@@ -5652,6 +6995,32 @@ Deno.serve(async (req) => {
         }
         const p = await propose(game, next, (a.note || name.replace("propose_", "")) + tidiedNote(r.tidied) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : ""));
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warning: r.warnings.join("; ") || void 0 }));
+      }
+      case "plan_move":
+      case "plan_arrival": {
+        const g = await loadGame(a.game_id), s = g.state, u = unitOf(s, a.unit), { m, ctx } = await terrainFor(s);
+        const idOf = (r) => unitOf(s, r).id;
+        const target = (t) => t == null || typeof t === "object" ? t : idOf(t);
+        const conditions = {};
+        if (a.hide_from != null) conditions.hide_from = a.hide_from === "enemies" ? "enemies" : (Array.isArray(a.hide_from) ? a.hide_from : [a.hide_from]).map(idOf);
+        if (a.must_see != null) conditions.must_see = { ...a.must_see, unit: idOf(a.must_see.unit) };
+        if (a.on_objective === true || a.on_objective === false) conditions.on_objective = a.on_objective;
+        if (a.cover_from != null) conditions.cover_from = idOf(a.cover_from);
+        const group = (() => {
+          try {
+            return attachedGroup(s, u);
+          } catch {
+            return [u];
+          }
+        })();
+        const ruleMap = /* @__PURE__ */ new Map();
+        for (const v of group) ruleMap.set(String(v.id), await rulesForUnit2(s, v));
+        const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 5e3 };
+        const plan = name === "plan_move" ? planMove(s, u.id, target(a.toward), ctx, { ...opts, advanceRoll: a.advance_roll ?? null }) : planArrival(s, u.id, a.method, ctx, { ...opts, near: target(a.near), sees: a.sees == null ? null : idOf(a.sees) });
+        const asOp = (list) => list.map(({ type, ...c }) => ({ op: type, ...c }));
+        if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);
+        if (plan.placement?.changes) plan.placement.changes = asOp(plan.placement.changes);
+        return reply(result({ unit: u.name, ...plan }));
       }
       case "measure": {
         const g = await loadGame(a.game_id), f = unitOf(g.state, a.from), t = unitOf(g.state, a.to);

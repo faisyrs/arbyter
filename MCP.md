@@ -24,9 +24,10 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    nothing is enforced). In your Movement phase each of your units that has a rule letting it re-roll Advance rolls lists
    those rules' names in `advance_rerolls`. In a command phase the `readme` names the offers that
    are not automatic. If the rules or datasheets fail to load, the brief still answers: `cp` keeps the numbers and has no offers or cost reminders.
-2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
+2. Plan each move with `plan_move` and each arrival with `plan_arrival` (see Planning moves and arrivals below).
+   Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
    `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).
-3. Stage everything for the phase in one `propose_changes` call (move, advance, advance_reroll, charge, pile_in, consolidate, location, deploy, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
+3. Stage everything for the phase in one `propose_changes` call (move, advance, advance_reroll, charge, pile_in, consolidate, location, deploy, fix_unit, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
    A new proposal replaces the AI's earlier pending ones (they are marked withdrawn), so to revise a proposal, propose
    again; pass `keep_pending: true` to leave them standing. `withdraw_proposal` cancels one, or all, without proposing.
    Deploying, arriving or going into reserves takes a unit's attached leaders and support characters along: they are
@@ -47,7 +48,9 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    A `move` (and `propose_move`) can carry the way the unit goes. `route` is `[[x, y], ...]`, the corners the unit's
    centre takes between its start and `x`/`y`; each model follows them, shifted by its offset from the unit's centre.
    `model_routes` is `[[[x, y], ...], ...]`: each model's own corners, in model order (an empty or missing list is a
-   straight line). Corners are kept as given. Without either, or with only empty lists, each model goes straight and the
+   straight line). A corner may carry the model's facing there, `[x, y, angle]`, so a hull that turns through a gap is
+   checked turning; a corner without one faces as the unit did at the start of its move (in `route` too). Corners are
+   kept as given. Without either, or with only empty lists, each model goes straight and the
    route is tidied. A later move of the same unit in the same phase continues its route, as on the board: its cost is
    the route so far plus the new leg when the straight line from the start is blocked; otherwise the straight line is
    the cost. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's. Each
@@ -67,7 +70,11 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    otherwise the positions stand as given, with their warnings. A move over its allowance (with `allow_overrun`) is not
    tidied. The result's `tidied` lists `{unit, nudged}` (`propose_move` and `propose_location` too), the proposal note
    names them, and its overlap and coherency warnings, which the tidy resolved, are dropped. A unit's last change in
-   the segment decides whether it is tidied; a tidy the engine refuses leaves the positions as given, with a warning. `tidy: false` on a change
+   the segment decides whether it is tidied; a tidy the engine refuses leaves the positions as given, with a warning.
+   A `fix_unit` change (`unit`, `positions` [{ unit (id), mid, x, y }]) sets every model of a unit and its attached units
+   where it says: for a unit that arrived this phase it is setting the unit up again, checked against where it may be set
+   up (more than 8″ from enemies, the 6″ edge band, 3″ of its transport); otherwise it is a move, checked like one (over
+   its allowance an error unless `allow_overrun`, leg problems and overlaps warnings). `tidy: false` on a change
    (or `propose_move`) proposes the positions exactly as given.
    `advance` takes `roll`, the D6. Left out, the server rolls it before applying, so the change records the roll. A
    server die is fixed by the game, the revision the proposal is based on, the unit, the kind of roll and its place in
@@ -110,6 +117,45 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
 5. `send_message` posts to the table chat.
 
 All writes go through RLS as the signed-in player.
+
+### Planning moves and arrivals
+
+`plan_move {game_id, unit, toward, advance_roll?, hide_from?, must_see?, on_objective?, cover_from?}` finds the move that
+takes a unit, with its attached units, nearest `toward` using the whole allowance. `plan_arrival {game_id, unit, method,
+near?, sees?, hide_from?, on_objective?}` finds where a unit can be set up by `method` (`drop in`, more than 8″ from
+enemies; `deploy reserves`, wholly within 6″ of a battlefield edge; `disembark`, within 3″ of its transport) nearest
+`near`, or, with only `sees`, nearest the unit it must see. Both are read-only: nothing is proposed, no dice are
+rolled, and each search has 5 seconds.
+
+- `toward` and `near`: a unit (id or name; on the table, and not the unit itself), `{objective}` (its id, or its 1-based
+  number), `{terrain}` (a label such as A13 or F10) or `{x, y}`. A friend counts as reached within 1″, an objective or
+  terrain piece when a base overlaps its area, a point when a base covers it; an enemy is never reached.
+- Conditions: `hide_from` (units, or `"enemies"`: none of their models sees any of the unit's), `must_see` (`{unit,
+  at_least = 1, range?}`: that many of the unit's models see a model of it), `sees` (a must_see on that unit),
+  `on_objective` (`true`, `false` or `"either"`), `cover_from` (every model of that unit that sees the unit sees it in
+  cover).
+- `advance_roll` plans the move after an Advance of that roll. To Advance, propose the Advance alone to learn its roll,
+  call `plan_move` with it, then propose the Advance and the planned moves together: proposing again on the same
+  revision rolls the same.
+
+The answer:
+
+- `fits`: `true` with a placement; `false` only after the whole search has proved that nothing fits, with the `reason`;
+  `null` when nothing was found in time. `complete` is `false` when the search ran out of time: the answer is then the
+  best found. A complete answer is exact to within 0.5″ (the planning grid).
+- `distance_left` (inches from the nearest model to the target, 0 when reached), `reached`, `min_charge` (toward an enemy
+  unit: the lowest charge roll that reaches from there, null over 12).
+- `limited_by`: `[{by, gain?}]`, what stopped the unit getting nearer: `allowance`, `terrain`, `models` (other units'
+  bases, or enemies other than the target), `edge_band` and `transport` (arrivals), or a condition (`hide_from`,
+  `must_see`, `on_objective`, `cover_from`) with `gain`, the inches dropping it would gain.
+- `plan_move` without `advance_roll` also gives `advance` (`[{roll, distance_left}]`, each the plan made with that roll,
+  from 1 up to the lowest that reaches) and `min_advance` (that lowest roll, or null when none reaches): worth checking
+  for a unit that won't shoot or charge. A unit that starts within engagement range gets `fits: false` (it can only
+  Fall Back).
+- `placement`: for `plan_move`, `{unit, x, y, rotation, model_routes, moves}`; `moves` holds one `move` change per
+  member (`alone: true`, with its `models` and `model_routes`, corners as `[x, y, angle]`). For `plan_arrival`,
+  `{unit, action, x, y, rotation, models?, changes}`; `changes` holds the `location` change, then a `fix_unit` change
+  when a unit with attached units had its models rearranged. Pass `moves` or `changes` to `propose_changes` unchanged.
 
 ### Resolving a proposal in chat
 `commit_move(proposal_id, approved, expected_revision)` resolves the AI's pending proposal the way the player said:
@@ -282,7 +328,7 @@ and synchronous; `applyAll` is all-or-nothing and throws `"#<n> <type> <unit>: <
 in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with a `type` (`op` is accepted) from
 `E.ACTION_TYPES`:
 
-- the changes `propose_changes` takes: `move`, `pile_in`, `consolidate`, `advance`, `advance_reroll` (once per Advance, `via` a rule's name or `stratagem` for 1 CP), `charge`, `location`, `deploy`,
+- the changes `propose_changes` takes: `move`, `pile_in`, `consolidate`, `advance`, `advance_reroll` (once per Advance, `via` a rule's name or `stratagem` for 1 CP), `charge`, `location`, `deploy`, `fix_unit`,
   `damage`, `remove_slain`, `remove_models`, `destroy`, `restore`, `effect`, `score`, `phase`, `stratagem`, `secondary`,
   `set`;
 - the app's: `advance_cancel`, `revive_model`, `unit_edit` (wounds override, footprint, datasheet link, gear), `nerve_test`,
@@ -291,9 +337,11 @@ in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with
   `roster_import`, `terrain`, `layout`, `move_type` (`kind` from `E.MOVE_KINDS`: the type of the unit's current move, which
   picks the checks and rule exceptions that apply), `move_start` (a move of a chosen `mode` (`E.MOVE_MODES`) in any phase, with its
   own `allowance`; the unit can be dragged until the phase changes), `move_reset` (a unit, or one model with `model`, goes back to where its
-  current move began and the move leaves the log), `fix_unit` (`positions` [{ unit, mid, x, y }], as `E.fixUnit` returns them:
-  each model of the unit and the units attached with it is put there, its route extended and tidied and the move costed; applied as
-  given, so a best try that still has problems can be kept). Rules can lift move checks: the rule tag group `lifts` holds `"<check>"` or `"<check>:<move type>"`
+  current move began and the move leaves the log). `fix_unit` (`positions` [{ unit, mid, x, y }], as `E.fixUnit` returns them),
+  which the AI can propose too:
+  each model of the unit and the units attached with it is put there, its route extended and tidied and the move costed (for a
+  unit set up this phase, set up again there); applied as given, so a best try that still has problems can be kept, with its
+  problems as warnings (over the allowance it is an error unless the overrun is allowed, as for a move). Rules can lift move checks: the rule tag group `lifts` holds `"<check>"` or `"<check>:<move type>"`
   strings (checks `pass_models`, `cross_dense`, `cross_solid`, `end_engaged`, and `end_terrain`, ending on terrain a move may not end on, which only an explicit tag lifts), derived from the rule text or given explicitly as a fourth
   ability-row element `{ lifts: [...] }` or a `lifts` field. From text, a move type named in an earlier sentence of the same rule
   text carries to the lifting sentence; "cannot", "never", "does not" and "unable to" make no lift. A lift with a condition the engine can't

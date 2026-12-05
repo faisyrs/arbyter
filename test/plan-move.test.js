@@ -419,3 +419,27 @@ test("out of time: complete false, never fits false", () => {
   assert.notEqual(plan.fits, false);
   assert.match(plan.reason, /in time/);
 });
+
+test("a hull that turns through a gap is proposed with its turns, and the move has no leg issues", () => {
+  // Walls from both board edges leave a 3.4″ gap from x 20 to 23.4; the hull is 4″ across, 2.8″ deep, so it must turn.
+  const walls = [[0, 29.5, 20, 30.5], [23.4, 29.5, 44, 30.5]].map((b, i) => ({ feature_id: "w" + i, feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(...b)] } }));
+  const ctx = E.terrainContext(walls);
+  const s = game([{ ...line(1, "p1", 21.7, 25, 1), keywords: ["VEHICLE"], vehicle: true, move: 12, footprint: { kind: "hull", w: 101.6, l: 71.12 } }]);
+  const plan = E.planMove(s, 1, { x: 21.7, y: 36 }, ctx, { budgetMs: 8000 });
+  assert.equal(plan.fits, true, plan.reason);
+  const corners = plan.placement.model_routes[0];
+  assert.ok(corners.some((p) => p.length === 3 && turnFrom(p[2], 0) >= 60), "the route carries the hull's turn: " + JSON.stringify(corners));
+  const r = E.applyAll(s, plan.placement.moves, { terrain: ctx });
+  assert.deepEqual(r.warnings, []);
+  const u = r.state.units[0];
+  assert.deepEqual(E.moveCheck(r.state, u, ctx).issues, [], "no leg issues");
+  assert.ok(u.y > 31, "through the gap: " + u.y);
+});
+
+test("a move toward itself, toward a unit off the table, or of a unit off the table is refused with a reason", () => {
+  const s = game([line(1, "p1", 20, 40, 3), line(2, "p2", 0, 0, 1, { locationState: "reserves" })]), ctx = E.terrainContext([]);
+  assert.throws(() => E.planMove(s, 1, 1, ctx, {}), /can't move toward itself/);
+  assert.throws(() => E.planMove(s, 1, 2, ctx, {}), /Crew2 is not on the table/);
+  assert.throws(() => E.planMove(s, 2, 1, ctx, {}), /Crew2 is not on the table/);
+  assert.throws(() => E.planMove(s, 1, "Nobody", ctx, {}), /Unknown target/);
+});

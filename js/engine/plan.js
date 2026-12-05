@@ -377,7 +377,7 @@ function groupFailures(state, ctx, placed, conds, features) {
  * never false, when nothing was found.
  * Returns { fits, complete, reason?, placement?, distance_left?, reached?, limited_by?, advance?, min_advance?,
  * min_charge? }. `placement` is { unit, x, y, rotation, model_routes, moves }: `model_routes` holds each model's corners
- * after where it stands now ([x, y]; the unit's models, then each attached unit's, in model order), and `moves` is the
+ * after where it stands now ([x, y, angle], the model's facing there; the unit's models, then each attached unit's, in model order), and `moves` is the
  * placement as `move` actions, one per member, each `alone` with its models' places and routes. `limited_by` names what
  * stopped the unit getting nearer: "allowance", "terrain", "models", or a condition with the `gain` from dropping it.
  * `min_charge` is given when the target is an enemy unit. A unit that starts in engagement range can only Fall Back:
@@ -395,6 +395,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   const members = formationOf(state, u)(u.x, u.y, u.angle ?? 0).map((p) => p.unit);
   const ids = new Set(members.map((v) => String(v.id)));
   if (target.unit && ids.has(String(target.unit.id))) throw new Error(u.name + " can't move toward itself");
+  if (target.unit && !isOnTable(target.unit)) throw new Error(target.unit.name + " is not on the table");
   const engaged = engagedUnits(state, u).map((id) => findUnit(state, id)?.name ?? id);
   if (engaged.length) return { fits: false, complete: true, reason: `${u.name} starts within engagement range of ${engaged.join(", ")}: it can Fall Back, not make a Normal Move or Advance` };
   const allowFor = (v, roll) => (roll == null ? allowance(v) : allowance({ ...v, bonus: roll }));
@@ -673,7 +674,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   complete &&= main.complete;
   if (main.found) {
     const { copies, routes } = main.found, d = distanceOf(main.found);
-    const routeOf = (j, i) => { const k = slots.findIndex((s) => s.j === j && s.i === i); return k < 0 ? [] : routes[k].slice(1).map((p) => [p[0], p[1]]); };
+    const routeOf = (j, i) => { const k = slots.findIndex((s) => s.j === j && s.i === i); return k < 0 ? [] : routes[k].slice(1).map((p) => [p[0], p[1], p[2]]); };
     const moves = copies.map((w, j) => ({ type: "move", unit: w.id, x: w.x, y: w.y, rotation: w.angle ?? 0, models: w.models.map((m) => ({ x: m.x, y: m.y })), model_routes: w.models.map((_, i) => routeOf(j, i)), alone: true }));
     Object.assign(answer, {
       fits: true,

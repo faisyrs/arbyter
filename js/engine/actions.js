@@ -11,7 +11,7 @@ export const isPhaseAdvance = (c) => (c?.type ?? c?.op) === "phase" && !c.visit 
 
 /** The changes an AI player can propose (propose_changes); the rest of the vocabulary is the app's. */
 export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "advance_reroll", "charge", "location", "deploy", "damage", "attack",
-  "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set"];
+  "fix_unit", "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set"];
 
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
 export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "advance_reroll", "advance_cancel", "charge", "location", "deploy", "damage",
@@ -58,17 +58,19 @@ export function applyAll(input, actions, world = {}, opts = {}) {
   const touched = new Set();
   const unitOf = (ref, fail) => E.findUnit(state, ref) || fail("Unit not found: " + ref);
   /** The corners each model takes, in board inches, from the action: `model_routes` are per model; `route` is the unit
-      centre's corners, shifted by the model's offset from the unit's start. Null when the action gives none (empty
-      lists give none). */
+      centre's corners, shifted by the model's offset from the unit's start. A corner is [x, y], facing as the unit did
+      at the start, or [x, y, angle], facing `angle` there. Null when the action gives none (empty lists give none). */
   const modelCorners = (u, c, fail) => {
     const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
     if (!per && !unit) return null;
-    const o = u.origin, oa = o.angle ?? 0, bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])));
-    if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] points");
+    const o = u.origin, oa = o.angle ?? 0, num = (v) => Number.isFinite(Number(v)) && v !== null && v !== "";
+    const bad = (l) => !Array.isArray(l) || l.some((p) => !Array.isArray(p) || p.length < 2 || p.length > 3 || !num(p[0]) || !num(p[1]) || (p.length === 3 && !num(p[2])));
+    if (per ? c.model_routes.some((l) => l != null && bad(l)) : bad(c.route)) fail((per ? "model_routes" : "route") + " is a list of [x, y] or [x, y, angle] points");
+    const facing = (p) => (p.length === 3 ? Number(p[2]) : oa);
     const corners = u.models.map((mm, i) => {
       const from = o.models[i];
-      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y]);
-      return mine.map((p) => [Number(p[0]), Number(p[1]), oa]);
+      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y, ...p.slice(2)]);
+      return mine.map((p) => [Number(p[0]), Number(p[1]), facing(p)]);
     });
     return corners.some((l) => l.length) ? corners : null;
   };
@@ -109,6 +111,32 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     for (const v of state.units) if (v.id !== u.id && E.isOnTable(v)) for (const pa of E.modelPolygons(u)) for (const pb of E.modelPolygons(v)) if (E.polyDistance(pa, pb) < E.EPS) { warnings.push(u.name + " overlaps " + v.name); break; }
     touched.add(E.rootOf(state, u));
     applied.push({ op, unit: u.name, moved: E.round2(used), allowance: allow == null ? "no limit" : E.round2(allow) });
+  };
+  /** The problems of unit v where a fix_unit left it, as warnings: on the battlefield (else it fails); set up this phase,
+      where it may be set up; deploying, in its deployment zone; otherwise its move, over the allowance failing unless
+      the overrun is allowed. */
+  const checkPlaced = (v, fail) => {
+    const W = Number(state.board.width), H = Number(state.board.height);
+    if (E.modelPolygons(v).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
+    const how = E.canonicalArrival(v.arrivalMethod), deploying = E.deploymentStatus(state).active;
+    if (!deploying && E.settingUp(state, v) && ["disembark", "drop in", "quick arrival", "deploy reserves"].includes(how)) {
+      const rule = { action: how, disembark: E.RULESET.disembark, enemy: E.RULESET.reserves.enemyDistance, edge: E.RULESET.reserves.edgeBand, engage: E.ENGAGEMENT_RANGE };
+      const e = E.placementError(state, { ...v, transportId: v.arrival?.from ?? v.transportId }, { x: v.x, y: v.y, angle: v.angle ?? 0 }, rule);
+      if (e) warnings.push(v.name + ": " + e);
+      return;
+    }
+    if (deploying) {
+      const role = E.sideRole(state.setup, v.side), zone = m && role ? E.deploymentZone(m.features, role) : null;
+      for (const t of E.deploymentIssues(state, v, zone, { coherent: false })) warnings.push(v.name + ": " + t);
+    } else if (E.awayFromStart(v)) {
+      const chk = E.moveCheck(state, v, ctx, { rules: world.rules?.(v) ?? [] });
+      for (const t of E.issueLines({ issues: chk.issues.filter((is) => is.check !== "allowance") })) warnings.push(v.name + ": " + t);
+      if (chk.allowance != null && chk.cost > chk.allowance + 1e-6) {
+        const t = v.name + " moves over by " + E.round2(chk.cost - chk.allowance) + "″ (Move " + E.round2(chk.allowance) + "″, used " + E.round2(chk.cost) + "″)";
+        if (opts.allow_overrun) warnings.push(t); else fail(t);
+      }
+    }
+    for (const w of state.units) if (w.id !== v.id && E.isOnTable(w)) for (const pa of E.modelPolygons(v)) for (const pb of E.modelPolygons(w)) if (E.polyDistance(pa, pb) < E.EPS) { warnings.push(v.name + " overlaps " + w.name); break; }
   };
   /** A leader and its bodyguard are one unit: when one member moves, the others on the table move by the same amount
       (each against its own allowance), unless the action says alone: true (a single model or member repositioned). */
@@ -205,7 +233,9 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       case "fix_unit": {
         // Fix Unit's arrangement (E.fixUnit): each model of the unit and the units attached with it set where `positions`
         // says ([{ unit, mid, x, y }]), as a move: routes extended and tidied, the move costed. Applied as given, so a
-        // best try that still has problems can be kept; positions that change nothing change nothing.
+        // best try that still has problems can be kept, with its problems as warnings, as a move's are: a unit set up
+        // this phase is checked against where it may be set up, a moved one against its move (over its allowance it
+        // fails, unless the overrun is allowed); positions that change nothing change nothing.
         if (!u) fail("unit required");
         if (!Array.isArray(c.positions) || !c.positions.length) fail("positions required");
         const group = new Set(E.unitMembers(state, u).map((v) => String(v.id)));
@@ -214,7 +244,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         try { moved = E.placeModels(state, c.positions, ctx, { rulesOf: (v) => world.rules?.(v) ?? [] }); } catch (e) { fail(e.message); }
         // Nothing changes place: the action leaves no trace, not even in the journal (it was the last entry pushed).
         if (!moved.length) { state.journal.pop(); applied.push({ op, unit: u.name, models: 0, unchanged: true }); break; }
-        for (const v of moved) touched.add(E.rootOf(state, v));
+        for (const v of moved) { checkPlaced(v, fail); touched.add(E.rootOf(state, v)); }
         applied.push({ op, unit: u.name, models: c.positions.length });
         break;
       }

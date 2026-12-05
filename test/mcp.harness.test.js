@@ -1355,3 +1355,101 @@ test("server dice are the same when the AI proposes again on the same revision, 
     assert.ok(seen.size > 1, "rolls vary across revisions");
   });
 });
+
+/* ---------- plan_move and plan_arrival ---------- */
+
+/** Every model's centre in a state, by "<unit id>:<model index>", for the units named. */
+const centresOf = (st, ids) => st.units.filter((u) => ids.includes(u.id)).flatMap((u) => u.models.map((m, i) => [u.id + ":" + i, E.modelCenter(u, m)]));
+const sameCentres = (a, b) => a.length === b.length && a.every(([k, c], i) => b[i][0] === k && Math.hypot(b[i][1].x - c.x, b[i][1].y - c.y) < 0.01);
+
+test("plan_move toward an objective gives moves propose_changes takes as they are, with no warnings", async () => {
+  await inMovement(async () => {
+    const before = JSON.stringify(db.game.state);
+    const plan = await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { objective: 1 } });
+    assert.equal(plan.error, undefined, plan.error);
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    assert.equal(plan.complete, true);
+    assert.equal(JSON.stringify(db.game.state), before, "planning changes nothing");
+    assert.equal(db.proposals.length, 0, "planning proposes nothing");
+    assert.ok(plan.placement.moves.every((m) => m.op === "move" && m.alone === true && Array.isArray(m.model_routes)), JSON.stringify(plan.placement.moves));
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.moves });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+    assert.deepEqual(r.tidied, []);
+    const st = db.proposals.at(-1).proposed_state, ids = plan.placement.moves.map((m) => m.unit);
+    const planned = E.applyAll(db.game.state, plan.placement.moves.map(({ op, ...c }) => ({ type: op, ...c }))).state;
+    assert.ok(sameCentres(centresOf(st, ids), centresOf(planned, ids)), "every model stands where the plan puts it");
+    assert.match(lastReadme.join(" "), /plan_move/, "the movement guide names plan_move");
+  });
+});
+
+test("plan_arrival for a drop-in gives a placement more than 8″ from enemies that propose_changes takes as it is", async () => {
+  await inMovement(async () => {
+    const plan = await call("plan_arrival", { game_id: "g1", unit: "Bosses", method: "drop in", near: "Riflemen" });
+    assert.equal(plan.error, undefined, plan.error);
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    assert.deepEqual(plan.placement.changes.map((c) => c.op), ["location"]);
+    assert.ok(plan.min_charge >= 9, "more than 8″ away: " + plan.min_charge);
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.changes });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+    assert.deepEqual(r.tidied, []);
+    const st = db.proposals.at(-1).proposed_state, u = st.units.find((v) => v.name === "Bosses");
+    assert.equal(u.locationState, "deployed");
+    assert.ok(E.unitDistance(u, st.units.find((v) => v.name === "Riflemen")) > 8, "more than 8″ from the enemy");
+  });
+});
+
+test("plan_move refuses a target that is the unit itself, an unknown unit or one off the table, and a unit off the table", async () => {
+  await inMovement(async () => {
+    assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: "Grunts" })).error, /toward itself/);
+    assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: "Bosses" })).error, /Bosses is not on the table/);
+    assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: "Nobody" })).error, /Nobody/);
+    assert.match((await call("plan_move", { game_id: "g1", unit: "Bosses", toward: { objective: 1 } })).error, /Bosses is not on the table/);
+    assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { objective: 1 }, hide_from: ["Nobody"] })).error, /Unit not found: Nobody/);
+    assert.match((await call("plan_arrival", { game_id: "g1", unit: "Bosses", method: "walk on", near: "Riflemen" })).error, /method/);
+  });
+});
+
+test("a hull that turns through a gap, planned by plan_move, is proposed with no warnings", async () => {
+  const features = db.features;
+  db.features = [...features, ...[[0, 39.5, 20, 40.5], [23.4, 39.5, 44, 40.5]].map((b, i) => ({ feature_id: "wall" + i, feature_type: "solid", geometry: { type: "Polygon", coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] } }))];
+  try {
+    await inMovement(async () => {
+      const plan = await call("plan_move", { game_id: "g1", unit: "Tank", toward: { x: 21.7, y: 46 } });
+      assert.equal(plan.fits, true, JSON.stringify(plan));
+      assert.ok(plan.placement.model_routes[0].some((p) => p.length === 3 && Math.abs(((p[2] % 360) + 360) % 360 - 0) >= 60 && Math.abs(((p[2] % 360) + 360) % 360 - 360) >= 60), JSON.stringify(plan.placement.model_routes));
+      const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.moves });
+      assert.equal(r.error, undefined, r.error);
+      assert.deepEqual(r.warnings, []);
+      assert.ok(db.proposals.at(-1).proposed_state.units.find((v) => v.name === "Tank").y > 41, "through the gap");
+    }, (st) => st.units.push(inf(8, "p1", 21.7, 35, 1, { name: "Tank", vehicle: true, keywords: ["VEHICLE"], move: 12, footprint: { kind: "hull", w: 101.6, l: 71.12 }, models: [{ x: 0, y: 0 }] })));
+  } finally { db.features = features; }
+});
+
+test("to Advance: propose the Advance alone, plan_move with its roll, then propose the Advance and the moves together", async () => {
+  await inMovement(async () => {
+    const adv = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }] });
+    assert.equal(adv.error, undefined, adv.error);
+    const roll = adv.applied.find((x) => x.op === "advance").roll;
+    const plan = await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { x: 30, y: 45 }, advance_roll: roll });
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }, ...plan.placement.moves] });
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(r.applied.find((x) => x.op === "advance").roll, roll, "the same revision rolls the same");
+    assert.deepEqual(r.warnings, []);
+  });
+});
+
+test("propose_changes takes a fix_unit, checked like a move", async () => {
+  await inMovement(async () => {
+    const u = db.game.state.units.find((v) => v.name === "Grunts");
+    const positions = u.models.map((m, i) => { const c = E.modelCenter(u, m); return { unit: u.id, mid: i + 1, x: c.x + 2, y: c.y }; });
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "fix_unit", unit: "Grunts", positions }] });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+    assert.ok(r.applied.some((x) => x.op === "fix_unit"));
+    const far = positions.map((p) => ({ ...p, x: p.x + 10 }));
+    assert.match((await call("propose_changes", { game_id: "g1", changes: [{ op: "fix_unit", unit: "Grunts", positions: far }] })).error, /over by/);
+  });
+});
