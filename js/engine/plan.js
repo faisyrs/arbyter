@@ -8,10 +8,11 @@ import { findUnit, unitMembers } from "./datasheets.js";
 import { fixUnit } from "./fix.js";
 import { PATH_FACINGS, PATH_STEP, reachMap, withinReach } from "./pathgrid.js";
 import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, allowance, isOnTable } from "./state.js";
-import { engagedUnits, objectivesFromFeatures, onObjective } from "./board.js";
+import { engagedUnits, markArrival, objectivesFromFeatures, onObjective, placementError, walkedOnThisTurn } from "./board.js";
 import { END_ENGAGED_KINDS, legIssues, moveCheck, moveLifts, moveType } from "./routes.js";
 import { terrainLabels } from "./terrain.js";
 import { unitVisibility } from "./firing.js";
+import { canonicalArrival } from "./vocabulary.js";
 
 const FRIEND_REACH = 1; // a friendly unit is reached when a model is within this many inches of it
 const OBJECTIVE_REACH = OBJECTIVE_RANGE + OBJECTIVE_MARKER_MM / 25.4 / 2; // a marker-only objective: range from its centre
@@ -731,6 +732,264 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   }
   answer.complete = complete;
   // An answer that ran out of time never says it doesn't fit, even when only the Advance table or a re-plan was cut short.
+  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  return answer;
+}
+
+/* ---------- planning an arrival ---------- */
+
+const ARRIVALS = { "drop in": "reserves", "deploy reserves": "reserves", "disembark": "embarked" };
+const AREA_KINDS = ["terrain", "models", "edge_band", "transport"]; // what can stop an arrival nearer its goal
+
+/**
+ * Where unit `unitId`, with the units attached to it, can be set up by `method` ("drop in", "deploy reserves" or
+ * "disembark", the location actions) nearest `near` (a target as planTarget takes it), or, with only `sees`, nearest the
+ * unit `sees` names. `sees` is a must_see condition on that unit (it replaces any must_see in `conditions`). No routes
+ * are tested: each spot (unitCandidates, nearest first, over the whole board for a drop-in, the battlefield edge bands for
+ * a walk-on, the 3″ around the transport for a disembark, clipped to the edge band when it walked on this turn) is placed
+ * by placeCandidate with the unit set up there, so fixUnit holds it to the arrival's limits, then checked member by
+ * member with placementError and the rule fields the location action passes, and held to `conditions`. Answers are
+ * exact to within PATH_STEP, and one clock of `budgetMs` covers everything, as for planMove: out of time, the answer is
+ * the nearest found with `complete` false, and `fits` null (not known) when nothing was found, never false. No dice are
+ * rolled and `state` is not changed. Throws when neither `near` nor `sees` is given, for an unknown method, and when the
+ * unit is not where the method takes it from.
+ * Returns { fits, complete, reason?, placement?, distance_left?, reached?, limited_by?, min_charge? }. `placement` is
+ * { unit, action, x, y, rotation, models?, changes }: `changes` is the placement as actions, a `location` change, then,
+ * for a unit with attached units whose models had to be rearranged, a `fix_unit` change setting every model where the
+ * plan puts it (correcting where a unit was just set up is not a move). `models` (the unit's own models, relative to x,
+ * y and rotation) is given for a unit with nothing attached. `limited_by` names what stopped the unit getting nearer:
+ * "terrain", "models" (other units' bases, or enemies other than the target), "edge_band", "transport", or a condition
+ * with the `gain` from dropping it. `min_charge` is given when `near` is an enemy unit.
+ */
+export function planArrival(state, unitId, method, ctx, { features = [], rulesOf = () => [], near = null, sees = null, conditions = {}, budgetMs = 2000 } = {}) {
+  if (near == null && sees == null) throw new Error("plan_arrival needs near or sees");
+  const how = canonicalArrival(method), from = ARRIVALS[how];
+  if (!from) throw new Error("Unknown arrival method " + method);
+  const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
+  const u = knownUnit(state, unitId);
+  if (u.locationState !== from) throw new Error(u.name + (from === "embarked" ? " is not embarked" : " is not in reserves"));
+  const W = Number(state.board?.width) || 44, H = Number(state.board?.height) || 60;
+  const carrier = how === "disembark" ? state.units.find((v) => String(v.id) === String(u.transportId) && v.locationState === "deployed") : null;
+  if (how === "disembark" && !carrier) throw new Error(u.name + "'s transport is not on the table");
+  const target = planTarget(state, near ?? sees, features, u.side);
+  if (target.unit && !isOnTable(target.unit)) throw new Error(target.unit.name + " is not on the table");
+  const conds = Object.fromEntries(CONDITIONS.filter((n) => (n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null)).map((n) => [n, conditions[n]]));
+  if (sees != null) { knownUnit(state, sees); conds.must_see = { unit: sees }; }
+  const condNames = Object.keys(conds);
+  const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
+
+  // The unit and the units arriving with it set up on a copy of the state, as the location action sets them up (at a
+  // spot that is only a reference: every candidate moves them), so placeCandidate and fixUnit see units being set up.
+  const p0 = { x: W / 2, y: H / 2, angle: u.angle ?? 0 };
+  const laid = new Map([[String(u.id), p0], ...attachedPositions(state, u, p0, from).map((r) => [String(r.unit.id), r])]);
+  if (target.unit && laid.has(String(target.unit.id))) throw new Error(u.name + " can't arrive toward itself");
+  const arriving = { ...state, units: state.units.map((v) => {
+    const q = laid.get(String(v.id));
+    if (!q) return v;
+    const w = structuredClone(v);
+    Object.assign(w, { x: q.x, y: q.y, angle: q.angle, locationState: "deployed" });
+    for (const k of ["origin", "routes", "moveCost", "moveCostAt", "trail", "spent"]) delete w[k];
+    return w;
+  }) };
+  for (const w of arriving.units) if (laid.has(String(w.id))) markArrival(arriving, w, how, how === "disembark" ? w.transportId : null);
+  const uA = arriving.units.find((v) => String(v.id) === String(u.id));
+  const place = formationOf(arriving, uA);
+  const members = place(p0.x, p0.y, p0.angle).map((p) => p.unit);
+  const rule = { action: how, disembark: RULESET.disembark, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand, engage: ENGAGEMENT_RANGE };
+  const band = how === "deploy reserves" || (how === "disembark" && walkedOnThisTurn(state, carrier)) ? rule.edge : null;
+  // How near any enemy a member may be set up: more than 8″ arriving from reserves, outside engagement range disembarking.
+  const enemyGap = how === "disembark" ? rule.engage : rule.enemy;
+  const floor = target.kind === "enemy" ? enemyGap - EPS : -Infinity; // no placement is nearer an enemy target than this
+
+  // Each live model's centre and inner radius (the circle its base covers) relative to u's centre at u's facing.
+  const innerOf = (poly, c) => Math.min(...poly.map((p, i) => pointSegment([c.x, c.y], p, poly[(i + 1) % poly.length])));
+  const base = place(0, 0, p0.angle).flatMap((p, j) => {
+    const v = { ...p.unit, x: p.x, y: p.y, angle: p.angle };
+    return v.models.filter((m) => !m.slain).map((m) => { const c = modelCenter(v, m); return { x: c.x, y: c.y, inner: innerOf(modelPolygons({ ...v, models: [m] })[0], c), lead: j === 0 }; });
+  });
+  if (!base.length) return { fits: false, complete: true, reason: u.name + " has no models left" };
+  const a0 = p0.angle;
+  const round = base.length === 1 && modelDims(uA, uA.models.find((m) => !m.slain)).shape === "circle";
+  const facings = round ? [a0] : Array.from({ length: PATH_FACINGS }, (_, k) => (((a0 + (k * 360) / PATH_FACINGS) % 360) + 360) % 360);
+  const turned = new Map(facings.map((a) => {
+    const t = ((a - a0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
+    return [a, base.map((m) => ({ x: m.x * cs - m.y * sn, y: m.x * sn + m.y * cs, inner: m.inner }))];
+  }));
+
+  // The search area for u's centre: the boxes its own models' centroid can be in (u's centre is within `off` of it).
+  const lead = base.filter((m) => m.lead), off = Math.hypot(lead.reduce((t, m) => t + m.x, 0) / lead.length, lead.reduce((t, m) => t + m.y, 0) / lead.length);
+  const grow = (b, r) => ({ x0: b.x0 - r, y0: b.y0 - r, x1: b.x1 + r, y1: b.y1 + r });
+  const cut = (a, b) => ({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+  const board = { x0: 0, y0: 0, x1: W, y1: H };
+  let boxes = [grow(board, off)];
+  if (band != null) boxes = [{ ...board, x1: band }, { ...board, x0: W - band }, { ...board, y1: band }, { ...board, y0: H - band }].map((b) => grow(b, off));
+  const hull = carrier ? modelPolygons(carrier) : null;
+  if (hull) {
+    const hb = grow(boxOf(hull.flat()), rule.disembark + off);
+    boxes = boxes.map((b) => cut(b, hb));
+  }
+  boxes = boxes.filter((b) => b.x0 <= b.x1 && b.y0 <= b.y1);
+  // Toward an enemy, a spot is not measured when a model's circle (the one its base covers) is so near one of the
+  // target's that the spot is surely nearer than any placement can end, even after a fix taking it PATH_STEP further.
+  // A spot whose formation is surely too near is a formation that needs fixing that near the target: a search that
+  // doesn't try them all passes it over unmeasured too, and `skip` hears how near it is at most.
+  const foes = target.kind === "enemy" ? target.unit.models.map((m) => { const c = modelCenter(target.unit, m); return { x: c.x, y: c.y, inner: innerOf(modelPolygons({ ...target.unit, models: [m] })[0], c) }; }) : [];
+  const tooNear = (gap) => (how === "disembark" ? gap < enemyGap - EPS : gap <= enemyGap);
+  const admitFor = (thorough, skip) => (!foes.length ? null : (x, y, a) => {
+    let gap = Infinity;
+    for (const m of turned.get(a)) for (const f of foes) gap = Math.min(gap, Math.hypot(x + m.x - f.x, y + m.y - f.y) - m.inner - f.inner);
+    if (gap + PATH_STEP + 1e-9 < floor) return false;
+    if (!thorough && tooNear(gap)) { skip(gap); return false; }
+    return true;
+  });
+  const known = new Map();
+
+  // What placementError says is wrong, as a kind: "models" (another unit's bases, or an enemy other than the target),
+  // "edge_band", "transport", or null (the board edge, or the target itself).
+  const kindOf = (err) => (/on the battlefield/.test(err) ? null : /overlap/.test(err) ? "models"
+    : /Too close|engagement range/.test(err) ? (target.unit && err.includes(" " + target.unit.name + (how === "disembark" ? "." : " (")) ? null : "models")
+    : /battlefield edge/.test(err) ? "edge_band" : /transport/i.test(err) ? "transport" : null);
+  const errorOf = (ws) => {
+    for (const w of ws) { const e = placementError(state, w, { x: w.x, y: w.y, angle: w.angle ?? 0 }, rule); if (e) return { kind: kindOf(e) }; }
+    return null;
+  };
+  const endsFree = new Map(members.map((v) => [v, moveLifts(rulesOf(v) ?? [], moveType(arriving, v), v.moveTicks || []).lifted.has("end_terrain")]));
+
+  // How far the target is outside the area the arrival holds the unit to, as targetDistance reports it (0 when the unit
+  // can reach it from inside): the edge band, and the transport's reach.
+  const asReported = (gap) => reported(target, target.kind === "objective" && !target.rings?.length ? gap - OBJECTIVE_REACH : gap);
+  const targetShapes = target.kind === "point" || (target.kind === "objective" && !target.rings?.length) ? [[[target.x, target.y]]] : target.unit ? target.polys : target.rings;
+  const areaGap = {
+    edge_band: band == null ? 0 : asReported(Math.min(...targetShapes.map((poly) => Math.max(0, Math.min(...poly.map(([x, y]) => Math.min(x - band, W - band - x, y - band, H - band - y))))))),
+    transport: !hull ? 0 : asReported(Math.min(...targetShapes.flatMap((poly) => hull.map((h) => (poly.length > 1 ? polyDistance(poly, h) : pointPoly(poly[0], h))))) - rule.disembark),
+  };
+  // No placement ends nearer the target than this: the enemy limit toward an enemy, and the area's own gap.
+  const bound = Math.max(floor, areaGap.edge_band, areaGap.transport);
+
+  const shapes = new Map();
+  /** A candidate's checks, kept per spot: searches without a condition share them. */
+  function evaluate(c, ignore, fixes, thorough) {
+    // A spot so near that even a fix taking the unit PATH_STEP further leaves it nearer than any placement can be.
+    if (c.distance + PATH_STEP + 1e-9 < bound) return { kind: null };
+    const spot = c.x + "|" + c.y + "|" + c.angle;
+    let g = shapes.get(spot);
+    if (!g) {
+      const pl = place(c.x, c.y, c.angle), rigid = members.map((v, j) => ({ ...v, x: pl[j].x, y: pl[j].y, angle: pl[j].angle }));
+      const fix = errorOf(rigid) ?? (rigid.some((w, j) => !endsFree.get(members[j]) && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null);
+      shapes.set(spot, (g = { rigid, fix }));
+    }
+    // A formation that needs fixing costs placeCandidate two fixUnit solves to turn down: only the nearest few are
+    // tried, and none nearer than any placement can be (a fix there ends within PATH_STEP of that bound).
+    if (g.placed === undefined && g.fix && (fixes.left <= 0 || (!thorough && c.distance <= bound))) return { ...g.fix, skipped: true };
+    const failing = (list) => list.some((n) => n !== ignore);
+    if (condNames.length) {
+      g.conds ??= groupFailures(state, ctx, g.rigid, conds, features);
+      if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
+    }
+    if (g.placed === undefined) {
+      if (g.fix) fixes.left--;
+      g.placed = settle(c, g);
+    }
+    if (!g.placed.ok) return g.placed;
+    if (condNames.length) {
+      g.pconds ??= g.placed.ok.moved ? groupFailures(state, ctx, g.placed.ok.copies, conds, features) : g.conds;
+      if (failing(g.pconds)) return { kind: null };
+    }
+    return g.placed;
+  }
+  // The candidate placed by placeCandidate, every member then checked as the location action checks it.
+  function settle(c, g) {
+    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf);
+    if (!r) return { kind: g.fix?.kind ?? null };
+    const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
+    const err = errorOf(copies);
+    if (err) return err;
+    const moved = copies.some((w, j) => w.models.some((m, i) => { const a = modelCenter(w, m), b = modelCenter(g.rigid[j], g.rigid[j].models[i]); return Math.hypot(a.x - b.x, a.y - b.y) > 1e-6; }));
+    return { ok: { copies, positions: r.positions, moved } };
+  }
+  /** The nearest candidate that passes. Formations that need fixing are tried only so far: `skippedAt` is the nearest
+      passed over that way. `thorough` tries them all. */
+  function search({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
+    const fixes = { left: thorough ? Infinity : FIX_TRIES };
+    let skippedAt = Infinity;
+    const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); });
+    for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
+      if (late()) return { complete: false, skippedAt };
+      if (c.distance >= before - 1e-9) break;
+      const r = evaluate(c, ignore, fixes, thorough);
+      if (r.ok) return { complete: true, found: r.ok, cand: c, skippedAt, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
+      if (r.skipped) skippedAt = Math.min(skippedAt, c.distance);
+      if (firsts && r.kind && !(firsts.get(r.kind) <= c.distance)) firsts.set(r.kind, c.distance);
+    }
+    return { complete: true, skippedAt };
+  }
+  const distanceOf = (found) => membersDistance(found.copies, target);
+  /** As planMove's planAt: exact to within PATH_STEP. Spots passed over are tried when they are more than PATH_STEP
+      nearer than the answer (or reach it when the answer doesn't) and `bound` allows a placement that near;
+      having found nothing, everything is tried, as only that proves nothing fits. */
+  const planAt = (opts = {}) => {
+    const r = search(opts);
+    if (!r.complete || !(r.skippedAt < Infinity)) return r;
+    let before = opts.before ?? Infinity;
+    if (r.found) {
+      const d = distanceOf(r.found);
+      before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
+      if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
+    }
+    const t = search({ ...opts, firsts: null, thorough: true, before });
+    if (t.found) return t;
+    return t.complete ? r : { ...r, complete: false };
+  };
+  let complete = true;
+  const answer = {};
+  const firsts = new Map();
+  const main = planAt({ firsts });
+  complete &&= main.complete;
+  if (main.found) {
+    const { copies, positions, moved } = main.found, d = distanceOf(main.found), c = main.cand;
+    let placement;
+    if (copies.length === 1) {
+      const w = copies[0];
+      recentreUnit(w);
+      placement = { unit: u.id, action: how, x: w.x, y: w.y, rotation: w.angle ?? 0, models: w.models.map((m) => ({ x: m.x, y: m.y })) };
+      placement.changes = [{ type: "location", ...placement }];
+    } else {
+      placement = { unit: u.id, action: how, x: c.x, y: c.y, rotation: c.angle };
+      placement.changes = [{ type: "location", ...placement }, ...(moved ? [{ type: "fix_unit", unit: u.id, positions }] : [])];
+    }
+    Object.assign(answer, { fits: true, placement, distance_left: round2(d), reached: copies.some((w) => targetDistance(w, target).reached), limited_by: [] });
+    // The area limits the unit when the target lies outside it by more than an enemy target lets the unit come anyway.
+    const fenced = (k) => areaGap[k] >= (target.kind === "enemy" ? enemyGap : 0) + GAIN_MIN;
+    const pushed = d >= c.distance + GAIN_MIN ? main.shape.fix?.kind ?? null : null;
+    answer.limited_by = AREA_KINDS.filter((k) => k === pushed || fenced(k) || (firsts.has(k) && firsts.get(k) <= c.distance - GAIN_MIN)).map((by) => ({ by }));
+    for (const n of condNames) {
+      if (late()) { complete = false; break; }
+      const r = search({ ignore: n, before: c.distance - GAIN_MIN });
+      complete &&= r.complete;
+      const gain = r.found ? round2(d - distanceOf(r.found)) : 0;
+      if (gain >= GAIN_MIN) answer.limited_by.push({ by: n, gain });
+    }
+    if (near != null && target.kind === "enemy") answer.min_charge = minCharge(d);
+  } else if (!main.complete) Object.assign(answer, timedOut());
+  else {
+    const limited = [];
+    for (const n of condNames) {
+      if (late()) { complete = false; break; }
+      const r = planAt({ ignore: n });
+      complete &&= r.complete;
+      if (r.found) limited.push({ by: n });
+    }
+    const kinds = AREA_KINDS.filter((k) => firsts.has(k));
+    const where = how === "drop in" ? "on the battlefield" : how === "deploy reserves" ? `wholly within ${band}″ of a battlefield edge`
+      : `wholly within ${rule.disembark}″ of ${carrier.name}${band != null ? ` and ${band}″ of a battlefield edge` : ""}`;
+    Object.assign(answer, {
+      fits: false,
+      reason: limited.length ? `no ${how} placement ${where} meets ${limited.map((l) => l.by).join(" and ")}`
+        : `no ${how} placement ${where} passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
+      limited_by: [...kinds.map((by) => ({ by })), ...limited],
+    });
+  }
+  answer.complete = complete;
   if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
   return answer;
 }
