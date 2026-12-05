@@ -306,8 +306,17 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
       if (!done[down] && clear(rc, rr, turns[(f + F - 1) % F], id, down)) relax(id, down, 0, TURN_TIE);
     }
   }
-  const cost = Float32Array.from(g);
+  const map = gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete });
+  const { facing, node } = map;
+  return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
+}
 
+/** What a finished search answers, from its grid (origin x0, y0; cols x rows squares of PATH_STEP; F facings from a0),
+    its costs g and the pose each was reached from (prev): costAt and routeTo, as reachMap describes them. */
+function gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete }) {
+  const turn = 360 / F, angleOf = (f) => norm(a0 + f * turn);
+  const pose = (id) => { const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols; return [x0 + col * PATH_STEP, y0 + row * PATH_STEP, angleOf(f)]; };
+  const cost = Float32Array.from(g);
   const node = (x, y, f) => {
     const col = Math.round((x - x0) / PATH_STEP), row = Math.round((y - y0) / PATH_STEP);
     return col < 0 || row < 0 || col >= cols || row >= rows ? -1 : (row * cols + col) * F + f;
@@ -352,8 +361,21 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
     }
     return null;
   };
-  const map = { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo };
-  return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
+  /** The grid as data (the poses reached, with their costs and where each was reached from), for restoreReachMap. */
+  const snapshot = () => {
+    const ids = [];
+    for (let id = 0; id < g.length; id++) if (Number.isFinite(g[id])) ids.push(id);
+    return { x0, y0, cols, rows, facings: F, angle0: a0, complete, ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), prev: Int32Array.from(ids, (id) => prev[id]) };
+  };
+  return { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo, snapshot, facing, node };
+}
+
+/** A reach map rebuilt from what its `snapshot()` gave, without searching again: model `mi` of unit u, standing where it
+    stood when the map was made, with the same lifted checks. */
+export function restoreReachMap(state, u, mi, ctx, { lifted = new Set() } = {}, snap) {
+  const n = snap.cols * snap.rows * snap.facings, g = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
+  snap.ids.forEach((id, k) => { g[id] = snap.g[k]; prev[id] = snap.prev[k]; });
+  return gridQueries(state, u, mi, ctx, lifted, { x0: snap.x0, y0: snap.y0, cols: snap.cols, rows: snap.rows, F: snap.facings, a0: snap.angle0, g, prev, complete: snap.complete });
 }
 
 /** Every pose model `mi` of unit u can reach from where it stands, and the cost of getting there: the length its centre

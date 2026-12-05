@@ -5436,8 +5436,8 @@ function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCos
   pri[start] = 0;
   Q.push(0, start);
   let complete = true, pops = 0;
-  const relax = (from, to, cost2, tie) => {
-    const ng = g[from] + cost2, np = pri[from] + cost2 + tie;
+  const relax = (from, to, cost, tie) => {
+    const ng = g[from] + cost, np = pri[from] + cost + tie;
     if (ng > limit + TINY || np >= pri[to] - TINY) return;
     g[to] = ng;
     pri[to] = np;
@@ -5466,6 +5466,16 @@ function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCos
       if (!done[down] && clear(rc, rr, turns[(f + F - 1) % F], id, down)) relax(id, down, 0, TURN_TIE);
     }
   }
+  const map = gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete });
+  const { facing, node } = map;
+  return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
+}
+function gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete }) {
+  const turn = 360 / F, angleOf = (f) => norm(a0 + f * turn);
+  const pose = (id) => {
+    const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols;
+    return [x0 + col * PATH_STEP, y0 + row * PATH_STEP, angleOf(f)];
+  };
   const cost = Float32Array.from(g);
   const node = (x, y, f) => {
     const col = Math.round((x - x0) / PATH_STEP), row = Math.round((y - y0) / PATH_STEP);
@@ -5523,8 +5533,12 @@ function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCos
     }
     return null;
   };
-  const map = { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo };
-  return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
+  const snapshot = () => {
+    const ids = [];
+    for (let id = 0; id < g.length; id++) if (Number.isFinite(g[id])) ids.push(id);
+    return { x0, y0, cols, rows, facings: F, angle0: a0, complete, ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), prev: Int32Array.from(ids, (id) => prev[id]) };
+  };
+  return { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo, snapshot, facing, node };
 }
 function reachMap(state2, u, mi, ctx, opts = {}) {
   return search(state2, u, mi, ctx, opts).map;
@@ -6290,16 +6304,66 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     transport: !hull ? 0 : asReported(Math.min(...targetShapes.flatMap((poly) => hull.map((h) => poly.length > 1 ? polyDistance(poly, h) : pointPoly(poly[0], h)))) - rule.disembark)
   };
   let clearBound = -Infinity;
-  if (foes.length) {
+  {
     const S = PATH_STEP / 2, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
+    const hullBoxes = hull?.map(boxOf3);
+    const foeShapes = state2.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf3(poly) }));
+    const allowed = (x, y) => (band == null || Math.min(x, W - x, y, H - y) <= band - innerMin + slack + EPS) && (!hull || hull.some((h, n) => boxGap3({ x0: x, y0: y, x1: x, y1: y }, hullBoxes[n]) <= rule.disembark - innerMin + slack + EPS && pointPoly([x, y], h) <= rule.disembark - innerMin + slack + EPS));
     let best = Infinity;
-    for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) {
-      if (foes.some((f) => Math.hypot(x - f.x, y - f.y) <= enemyGap - EPS + innerMin + f.inner - slack)) continue;
+    if (foes.length || band != null || hull) for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) {
+      if (!allowed(x, y)) continue;
+      const reachIn = enemyGap - EPS + innerMin - slack;
+      if (foeShapes.some((f) => boxGap3({ x0: x, y0: y, x1: x, y1: y }, f.b) <= reachIn && pointPoly([x, y], f.poly) <= reachIn)) continue;
       best = Math.min(best, pointBound(target, x, y, outerMax + slack));
     }
-    clearBound = reported(target, best);
+    if (foes.length || band != null || hull) clearBound = reported(target, best);
   }
-  const bound = Math.max(floor, clearBound, areaGap.edge_band, areaGap.transport);
+  let bound = Math.max(floor, clearBound, areaGap.edge_band, areaGap.transport);
+  let tight = resume?.bound ?? null, tightAt = resume?.tightAt ?? { next: 0, best: null };
+  const tightBound = () => {
+    if (tight != null) return tight;
+    const S = PATH_STEP / 4, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
+    const foeShapes = state2.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf3(poly) }));
+    const near3 = (gap) => how === "disembark" ? gap < enemyGap - slack - EPS : gap <= enemyGap - slack;
+    const kinds = /* @__PURE__ */ new Map();
+    for (const p of place2(0, 0, p0.angle)) for (const m of p.unit.models) if (!m.slain) {
+      const key = JSON.stringify(modelDims(p.unit, m));
+      if (!kinds.has(key)) kinds.set(key, { v: p.unit, m: { ...m, x: 0, y: 0 } });
+    }
+    const fits = (poly) => {
+      if (poly.some(([x, y]) => x < -slack || y < -slack || x > W + slack || y > H + slack)) return false;
+      if (band != null && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((edge) => poly.every((q) => edge(q) <= band + slack + EPS))) return false;
+      if (hull && !poly.every((q) => Math.min(...hull.map((h) => pointPoly(q, h))) <= rule.disembark + slack + EPS)) return false;
+      const pb = boxOf3(poly);
+      return !foeShapes.some((f) => boxGap3(pb, f.b) <= enemyGap && near3(polyDistance(poly, f.poly)));
+    };
+    const memberIds = new Set(members.map((v) => String(v.id)));
+    const others = state2.units.filter((v) => !memberIds.has(String(v.id)) && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf3(poly) }));
+    const taken = (x, y) => others.some((o) => {
+      if (boxGap3({ x0: x, y0: y, x1: x, y1: y }, o.b) >= innerMin - slack) return false;
+      const edge = Math.min(...o.poly.map((q, i) => pointSegment([x, y], q, o.poly[(i + 1) % o.poly.length])));
+      return insidePoly([x, y], o.poly) ? edge > slack : edge < innerMin - slack - EPS;
+    });
+    const points = [];
+    for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) points.push({ x, y, lb: reported(target, pointBound(target, x, y, outerMax + slack)) });
+    points.sort((a, b) => a.lb - b.lb);
+    let best = tightAt.best ?? Infinity;
+    for (let n = tightAt.next; n < points.length; n++) {
+      const pt2 = points[n];
+      if (pt2.lb >= best || pt2.lb >= Math.max(bound, 0) + 50) break;
+      if (n % 64 === 0 && late()) {
+        tightAt = { next: n, best: Number.isFinite(best) ? best : null };
+        return null;
+      }
+      if (taken(pt2.x, pt2.y)) continue;
+      for (const { v, m } of kinds.values()) for (const a of facings) {
+        const one = { ...v, x: pt2.x, y: pt2.y, angle: a, models: [m] }, poly = modelPolygon(one, m);
+        if (!fits(poly)) continue;
+        best = Math.min(best, reported(target, targetDistance(one, target).distance - slack));
+      }
+    }
+    return tight = Math.max(bound, best);
+  };
   const admitFor = (thorough, skip, firsts2) => !foes.length ? null : (x, y, a) => {
     let gapT = Infinity, near3 = false, other2 = false;
     for (const m of turned.get(a)) for (const f of foes) {
@@ -6393,7 +6457,7 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     return { complete: true, skippedAt: e.skippedAt };
   }
   function searchFrom({ ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false } = {}, { from: from2 = -Infinity, done = 0, skippedAt: skipped = Infinity, fixesLeft = null, fix = null } = {}) {
-    const fixes = { left: thorough ? Infinity : fixesLeft ?? FIX_TRIES };
+    const fixes = { left: fixesLeft ?? (thorough ? Infinity : FIX_TRIES) };
     let skippedAt = skipped, atD = -Infinity, atN = 0, passed = 0, fixFrom = fix;
     const admit = admitFor(thorough, (d) => {
       skippedAt = Math.min(skippedAt, d);
@@ -6429,6 +6493,12 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
       const d = distanceOf(r.found);
       before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
       if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
+      const tb = tightBound();
+      if (tb == null) {
+        stopped ??= { step: steps, from: null, skippedAt: Infinity, firsts: null };
+        return { ...r, complete: false };
+      }
+      if (tb >= before - 1e-9) return r;
     }
     const t = search2({ ...opts, firsts: null, thorough: true, before });
     if (t.found) return t;
@@ -6489,7 +6559,7 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
   answer.complete = complete && !stopped && !unchecked;
   if (unchecked) answer.unchecked = unchecked;
   if (!answer.complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
-  if (!(complete && !stopped)) answer.progress = { log: log2.map(toLogEntry), at: toLogEntry(stopped ?? { step: steps, from: null, skippedAt: Infinity, firsts: null }), unchecked };
+  if (!(complete && !stopped)) answer.progress = { log: log2.map(toLogEntry), at: toLogEntry(stopped ?? { step: steps, from: null, skippedAt: Infinity, firsts: null }), unchecked, ...tight != null ? { bound: tight } : { tightAt } };
   return answer;
 }
 

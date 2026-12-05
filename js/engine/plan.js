@@ -913,19 +913,78 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   // radii from the enemy's centre. Over a half-PATH_STEP grid of the board, the nearest the target any such centre can
   // be (a grid point within the grid's slack of one), less the most a base reaches from its centre, bounds every
   // placement from below.
+  // A model's base covers the circle of its inner radius, so a model wholly within the edge band, or within 3″ of its
+  // transport, has its centre that much inside the limit: centres elsewhere bound nothing either.
   let clearBound = -Infinity;
-  if (foes.length) {
+  {
     const S = PATH_STEP / 2, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
+    const hullBoxes = hull?.map(boxOf);
+    const foeShapes = state.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf(poly) }));
+    const allowed = (x, y) => (band == null || Math.min(x, W - x, y, H - y) <= band - innerMin + slack + EPS)
+      && (!hull || hull.some((h, n) => boxGap({ x0: x, y0: y, x1: x, y1: y }, hullBoxes[n]) <= rule.disembark - innerMin + slack + EPS && pointPoly([x, y], h) <= rule.disembark - innerMin + slack + EPS));
     let best = Infinity;
-    for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) {
-      if (foes.some((f) => Math.hypot(x - f.x, y - f.y) <= enemyGap - EPS + innerMin + f.inner - slack)) continue;
+    if (foes.length || band != null || hull) for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) {
+      if (!allowed(x, y)) continue;
+      const reachIn = enemyGap - EPS + innerMin - slack; // a centre this near an enemy base can't be clear of it
+      if (foeShapes.some((f) => boxGap({ x0: x, y0: y, x1: x, y1: y }, f.b) <= reachIn && pointPoly([x, y], f.poly) <= reachIn)) continue;
       best = Math.min(best, pointBound(target, x, y, outerMax + slack));
     }
-    clearBound = reported(target, best);
+    if (foes.length || band != null || hull) clearBound = reported(target, best);
   }
   // No placement ends nearer the target than this: the enemy limit toward an enemy, enemies' clearance, and the area's
   // own gap.
-  const bound = Math.max(floor, clearBound, areaGap.edge_band, areaGap.transport);
+  let bound = Math.max(floor, clearBound, areaGap.edge_band, areaGap.transport);
+  /** A tighter lower bound, worked out only before a thorough search (which tries every formation that needs fixing,
+      and is slow): over the half-step grid nearest the target first, each model's own base at each facing, set clear
+      of every enemy base, inside the edge band and the transport's reach and on the board (each within the grid's slack
+      of a true placement), and its distance to the target less that slack. Any legal placement has a model standing
+      within the slack of such a grid point, at one of the facings, so no placement ends nearer. Kept with the plan's
+      progress. */
+  let tight = resume?.bound ?? null, tightAt = resume?.tightAt ?? { next: 0, best: null };
+  const tightBound = () => {
+    if (tight != null) return tight;
+    const S = PATH_STEP / 2, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
+    const foeShapes = state.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf(poly) }));
+    const near = (gap) => (how === "disembark" ? gap < enemyGap - slack - EPS : gap <= enemyGap - slack);
+    const kinds = new Map();
+    for (const p of place(0, 0, p0.angle)) for (const m of p.unit.models) if (!m.slain) {
+      const key = JSON.stringify(modelDims(p.unit, m));
+      if (!kinds.has(key)) kinds.set(key, { v: p.unit, m: { ...m, x: 0, y: 0 } });
+    }
+    const fits = (poly) => {
+      if (poly.some(([x, y]) => x < -slack || y < -slack || x > W + slack || y > H + slack)) return false;
+      if (band != null && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((edge) => poly.every((q) => edge(q) <= band + slack + EPS))) return false;
+      if (hull && !poly.every((q) => Math.min(...hull.map((h) => pointPoly(q, h))) <= rule.disembark + slack + EPS)) return false;
+      const pb = boxOf(poly);
+      return !foeShapes.some((f) => boxGap(pb, f.b) <= enemyGap && near(polyDistance(poly, f.poly)));
+    };
+    // Any other unit's base: a model's base covers the circle of its inner radius, so its centre is at least that far
+    // outside every other base (inside one, as deep as the base reaches).
+    const memberIds = new Set(members.map((v) => String(v.id)));
+    const others = state.units.filter((v) => !memberIds.has(String(v.id)) && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf(poly) }));
+    const taken = (x, y) => others.some((o) => {
+      if (boxGap({ x0: x, y0: y, x1: x, y1: y }, o.b) >= innerMin - slack) return false;
+      const edge = Math.min(...o.poly.map((q, i) => pointSegment([x, y], q, o.poly[(i + 1) % o.poly.length])));
+      return insidePoly([x, y], o.poly) ? edge > slack : edge < innerMin - slack - EPS;
+    });
+    const points = [];
+    for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) points.push({ x, y, lb: reported(target, pointBound(target, x, y, outerMax + slack)) });
+    points.sort((a, b) => a.lb - b.lb);
+    // Out of time, where it got to is kept for the next call (null: not known yet).
+    let best = tightAt.best ?? Infinity;
+    for (let n = tightAt.next; n < points.length; n++) {
+      const pt = points[n];
+      if (pt.lb >= best || pt.lb >= Math.max(bound, 0) + 50) break;
+      if (n % 64 === 0 && late()) { tightAt = { next: n, best: Number.isFinite(best) ? best : null }; return null; }
+      if (taken(pt.x, pt.y)) continue;
+      for (const { v, m } of kinds.values()) for (const a of facings) {
+        const one = { ...v, x: pt.x, y: pt.y, angle: a, models: [m] }, poly = modelPolygon(one, m);
+        if (!fits(poly)) continue;
+        best = Math.min(best, reported(target, targetDistance(one, target).distance - slack));
+      }
+    }
+    return (tight = Math.max(bound, best));
+  };
   // A spot is not measured when its circles put it surely nearer than any placement can end, even after a fix taking it
   // PATH_STEP further (toward an enemy target: within that distance of it). A spot whose formation is surely too near an
   // enemy is a formation that needs fixing: a search that doesn't try them all passes it over unmeasured too, and `skip`
@@ -1030,7 +1089,7 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   /** The nearest candidate that passes, from the `done`+1st candidate at distance `from` on (candidates come in the
       same order every time, many at the same distance). Cut short, `at` and `done` say where it had got to. */
   function searchFrom({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}, { from = -Infinity, done = 0, skippedAt: skipped = Infinity, fixesLeft = null, fix = null } = {}) {
-    const fixes = { left: thorough ? Infinity : fixesLeft ?? FIX_TRIES };
+    const fixes = { left: fixesLeft ?? (thorough ? Infinity : FIX_TRIES) };
     let skippedAt = skipped, atD = -Infinity, atN = 0, passed = 0, fixFrom = fix;
     const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); }, firsts);
     for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
@@ -1061,6 +1120,9 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
       const d = distanceOf(r.found);
       before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
       if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
+      const tb = tightBound();
+      if (tb == null) { stopped ??= { step: steps, from: null, skippedAt: Infinity, firsts: null }; return { ...r, complete: false }; }
+      if (tb >= before - 1e-9) return r;
     }
     const t = search({ ...opts, firsts: null, thorough: true, before });
     if (t.found) return t;
@@ -1118,6 +1180,6 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   answer.complete = complete && !stopped && !unchecked;
   if (unchecked) answer.unchecked = unchecked;
   if (!answer.complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
-  if (!(complete && !stopped)) answer.progress = { log: log.map(toLogEntry), at: toLogEntry(stopped ?? { step: steps, from: null, skippedAt: Infinity, firsts: null }), unchecked };
+  if (!(complete && !stopped)) answer.progress = { log: log.map(toLogEntry), at: toLogEntry(stopped ?? { step: steps, from: null, skippedAt: Infinity, firsts: null }), unchecked, ...(tight != null ? { bound: tight } : { tightAt }) };
   return answer;
 }

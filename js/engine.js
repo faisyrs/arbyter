@@ -21,6 +21,6 @@ export { APP_NAME, APP_SHORT, CROSS_DENSE, CROSS_SOLID, DISPOSITIONS, ENGAGEMENT
 export { advancePhase, commandCpOffers, finishDeployment, returnFromVisit, setPhase, visitPhase } from "./engine/turns.js";
 export { MAX_FIT_ERROR, placeShape, placeTerrain, terrainLabels } from "./engine/terrain.js";
 export { conditionFailures, minCharge, placeCandidate, planArrival, planMove, planTarget, targetDistance, unitCandidates } from "./engine/plan.js";
-export { PATH_FACINGS, PATH_STEP, findRoute, reachMap, routeDrop, withinReach } from "./engine/pathgrid.js";
+export { PATH_FACINGS, PATH_STEP, findRoute, reachMap, restoreReachMap, routeDrop, withinReach } from "./engine/pathgrid.js";
 export { END_ENGAGED_KINDS, MOVE_KINDS, SWEEP_INSET, SWEEP_TURN_STEP, awayFromStart, canCrossDense, canCrossSolid, currentMoveCost, extendRoutes, issueLines, legIssues, legLegal, moveCheck, moveCost, moveLifts, moveType, originAngle, routeShadow, routesOf, terrainMoveIssues, tidyPath, tidyRoutes } from "./engine/routes.js";
 export { canonicalArrival, canonicalTag, effectName, keywordEffect, label, setVocabulary, tagDisplay, vocabulary } from "./engine/vocabulary.js";

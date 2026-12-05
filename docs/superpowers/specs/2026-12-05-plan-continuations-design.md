@@ -41,6 +41,14 @@ it on there. A spot that stops two calls running without getting further is pass
 many (`unchecked`) and can't be complete. Fix Unit gives up a growth that has gone 12 rounds without fewer problems:
 failing tries were most of a plan's time, and this halves the cost of one.
 
+A walk-on's thorough search (every nearer formation that needs rearranging) is where an arrival's time goes, and most
+of those formations stand too near an enemy for any rearrangement to save. Before it runs, a tighter lower bound is
+worked out: the nearest any one model's base, at any facing, can stand clear of every enemy and every other unit's
+base, inside the edge band or the transport's reach. When no formation nearer than the answer can beat that, the
+thorough search is not run. The bound is computed under the same clock, carried on across calls, and kept with the
+progress. It looks at one base at a time, so where a lone base fits but the formation doesn't (a crowded corner), the
+thorough search still runs and may use up the continuations: the answer is then the best found.
+
 For moves, `progress` also lists the finished grids, as data the server stores (`reachMap` can be rebuilt from its
 arrays without searching again).
 

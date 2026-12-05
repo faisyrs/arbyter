@@ -232,6 +232,7 @@
  "rerollIndexes",
  "resetOrigin",
  "resolveSaves",
+ "restoreReachMap",
  "restoreUnit",
  "returnFromVisit",
  "revisionEntries",
