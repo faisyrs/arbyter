@@ -2,7 +2,7 @@
 // Movement helpers: what a move or arrival is aiming at, how far a placement is from it, whether a placement meets the
 // conditions the AI asked for, and where a whole unit could stand. Nothing here changes the state it is given.
 import { RULESET } from "../ruleset.js";
-import { EPS, attachedPositions, attachedUnits, insidePoly, modelCenter, modelPolygons, modelSight, pointPoly, polyDistance, rings } from "./geometry.js";
+import { EPS, attachedPositions, insidePoly, modelCenter, modelPolygons, modelSight, pointPoly, polyDistance, rings } from "./geometry.js";
 import { findUnit, unitMembers } from "./datasheets.js";
 import { fixUnit } from "./fix.js";
 import { PATH_FACINGS, PATH_STEP } from "./pathgrid.js";
@@ -180,10 +180,10 @@ const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid
  */
 function formationOf(state, u) {
   const a0 = u.angle ?? 0, onTable = isOnTable(u) && Number.isFinite(u.x) && Number.isFinite(u.y);
-  const mates = onTable ? unitMembers(state, u).filter((v) => String(v.id) !== String(u.id) && isOnTable(v)) : attachedUnits(state, u, u.locationState);
+  if (!onTable) return (x, y, angle) => [{ unit: u, x, y, angle }, ...attachedPositions(state, u, { x, y, angle }, u.locationState)];
+  const mates = unitMembers(state, u).filter((v) => String(v.id) !== String(u.id) && isOnTable(v));
   return (x, y, angle) => {
     const t = ((angle - a0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
-    if (!onTable) return [{ unit: u, x, y, angle }, ...attachedPositions(state, u, { x, y, angle }, u.locationState)];
     return [{ unit: u, x, y, angle }, ...mates.map((v) => {
       const dx = v.x - u.x, dy = v.y - u.y;
       return { unit: v, x: x + dx * c - dy * s, y: y + dx * s + dy * c, angle: (v.angle ?? 0) + angle - a0 };
@@ -235,7 +235,7 @@ function heap(less) {
  */
 export function* unitCandidates(state, u, target, { boxes = [], facings } = {}) {
   const a0 = u.angle ?? 0;
-  const angles = [...new Set((facings ?? Array.from({ length: PATH_FACINGS }, (_, k) => a0 + (k * 360) / PATH_FACINGS)).map(Number))];
+  const angles = [...new Set((facings ?? Array.from({ length: PATH_FACINGS }, (_, k) => (((a0 + (k * 360) / PATH_FACINGS) % 360) + 360) % 360)).map(Number))];
   if (!angles.length) return;
   const place = formationOf(state, u);
   // Each live model's centre relative to the unit's centre at its own facing, and the radius its footprint reaches.
@@ -255,7 +255,9 @@ export function* unitCandidates(state, u, target, { boxes = [], facings } = {}) 
     return models.map((m) => ({ x: m.x * c - m.y * s, y: m.x * s + m.y * c, r: m.r }));
   });
   // Entries: a square (k 0, its bound over every facing), a facing at a square (k 1, a bound from its models' centres),
-  // a measured candidate (k 2). Ordered by distance, then turn; a measured one first on a tie, as nothing can beat it.
+  // a measured candidate (k 2). Ordered by distance (to a millionth of an inch, so rounding noise doesn't outrank a
+  // smaller turn), then turn; a measured one first on a tie, as nothing can beat it.
+  const level = (d) => Math.round(d * 1e6) / 1e6;
   const q = heap((p, r) => p.d < r.d || (p.d === r.d && (p.t < r.t || (p.t === r.t && p.k > r.k))));
   const seen = new Set();
   for (const b of boxes) {
@@ -265,7 +267,7 @@ export function* unitCandidates(state, u, target, { boxes = [], facings } = {}) 
         if (seen.has(key)) continue;
         seen.add(key);
         const x = i * PATH_STEP, y = j * PATH_STEP;
-        q.push({ k: 0, x, y, d: reported(target, pointBound(target, x, y, reach)), t: minTurn });
+        q.push({ k: 0, x, y, d: level(reported(target, pointBound(target, x, y, reach))), t: minTurn });
       }
   }
   while (q.size) {
@@ -274,13 +276,13 @@ export function* unitCandidates(state, u, target, { boxes = [], facings } = {}) 
       angles.forEach((angle, f) => {
         let d = Infinity;
         for (const m of rotated[f]) d = Math.min(d, pointBound(target, e.x + m.x, e.y + m.y, m.r));
-        q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, reported(target, d)), t: turns[f] });
+        q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, level(reported(target, d))), t: turns[f] });
       });
     } else if (e.k === 1) {
       let d = Infinity;
       for (const p of place(e.x, e.y, angles[e.f])) d = Math.min(d, targetDistance({ ...p.unit, x: p.x, y: p.y, angle: p.angle }, target).distance);
-      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d, t: e.t });
-    } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.d };
+      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, t: e.t });
+    } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.distance };
   }
 }
 

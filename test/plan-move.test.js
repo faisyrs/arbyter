@@ -45,23 +45,45 @@ test("unit candidates come nearest the target first, then with the smallest turn
   assert.equal(first[0].angle, 0, "among spots that reach it, the unit's own facing comes first");
 });
 
-test("unit candidates are the same as sorting every square and facing", () => {
-  const s = game([line(1, "p1", 10, 20, 3), line(2, "p2", 10, 10, 1)]), u = s.units[0];
-  const target = E.planTarget(s, 2, []);
-  const boxes = [{ x0: 8, y0: 14, x1: 11, y1: 16 }, { x0: 10, y0: 15, x1: 12.2, y1: 17 }];
-  const facings = [0, 90, 180, 270, 45];
+/** The candidates' full output against measuring every square and facing and sorting by (distance, turn). */
+const sameAsBruteForce = (s, u, target, boxes, facings, measure = (x, y, angle) => E.targetDistance({ ...u, x, y, angle }, target).distance) => {
   const got = [...E.unitCandidates(s, u, target, { boxes, facings })];
-  const all = [];
-  for (let x = 8; x <= 12; x += 0.5) for (let y = 14; y <= 17; y += 0.5) {
+  const all = [], a0 = u.angle ?? 0;
+  for (let x = 0; x <= 44; x += 0.5) for (let y = 0; y <= 60; y += 0.5) {
     if (!boxes.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)) continue;
-    for (const angle of facings) all.push({ x, y, angle, distance: E.targetDistance({ ...u, x, y, angle }, target).distance });
+    for (const angle of facings) all.push({ x, y, angle, distance: measure(x, y, angle) });
   }
-  all.sort((a, b) => a.distance - b.distance || turnFrom(a.angle, 0) - turnFrom(b.angle, 0));
+  all.sort((a, b) => a.distance - b.distance || turnFrom(a.angle, a0) - turnFrom(b.angle, a0));
   assert.equal(got.length, all.length, "every square once, each facing once (overlapping boxes don't repeat a square)");
   got.forEach((c, i) => {
-    assert.ok(Math.abs(c.distance - all[i].distance) < 1e-9, `candidate ${i}: ${c.distance} is not ${all[i].distance}`);
-    if (i) assert.ok(c.distance > got[i - 1].distance + 1e-9 || turnFrom(c.angle, 0) >= turnFrom(got[i - 1].angle, 0), `candidate ${i}: a bigger turn came first`);
+    assert.ok(Math.abs(c.distance - all[i].distance) < 1e-6, `candidate ${i}: ${c.distance} is not ${all[i].distance}`);
+    if (i) assert.ok(c.distance > got[i - 1].distance + 1e-6 || turnFrom(c.angle, a0) >= turnFrom(got[i - 1].angle, a0), `candidate ${i}: a bigger turn came first`);
   });
+  return got;
+};
+
+test("unit candidates are the same as sorting every square and facing", () => {
+  const s = game([line(1, "p1", 10, 20, 3), line(2, "p2", 10, 10, 1)]), u = s.units[0];
+  const boxes = [{ x0: 8, y0: 14, x1: 11, y1: 16 }, { x0: 10, y0: 15, x1: 12.2, y1: 17 }];
+  sameAsBruteForce(s, u, E.planTarget(s, 2, []), boxes, [0, 90, 180, 270, 45]);
+});
+
+test("among candidates that reach the target, the smallest turn comes first", () => {
+  const features = objective(22, 30);
+  const s = game([line(1, "p1", 22, 38, 3, { angle: 30 })]), u = s.units[0];
+  const got = sameAsBruteForce(s, u, E.planTarget(s, { objective: 1 }, features), [{ x0: 20, y0: 31, x1: 24, y1: 35 }], ALL);
+  const reached = got.filter((c) => c.distance === 0);
+  assert.ok(reached.length > 20, "many candidates reach the objective");
+  assert.ok(reached.slice(0, 5).every((c) => c.angle === 30), "the unit's own facing first");
+});
+
+test("a unit arriving with an attached leader is measured with the leader beside it", () => {
+  const s = game([line(1, "p1", 0, 0, 3, { locationState: "reserves" }), line(2, "p1", 0, 0, 1, { locationState: "reserves", attachedTo: 1 }), line(3, "p2", 10, 30, 1)]);
+  const u = s.units[0], target = E.planTarget(s, 3, []);
+  const measure = (x, y, angle) => Math.min(...[{ unit: u, x, y, angle }, ...E.attachedPositions(s, u, { x, y, angle })].map((p) => E.targetDistance({ ...p.unit, x: p.x, y: p.y, angle: p.angle }, target).distance));
+  sameAsBruteForce(s, u, target, [{ x0: 18, y0: 28, x1: 21, y1: 32 }], [0, 90, 180], measure);
+  const [c] = take(E.unitCandidates(s, u, target, { boxes: [{ x0: 20, y0: 30, x1: 20, y1: 30 }], facings: [0] }), 1);
+  assert.ok(Math.abs(c.distance - (20 - 1.4 - 0.63 - 0.2 - 0.63 - 0.63 - 10 - 0.63)) < 0.02, "the leader stands to the unit's left, nearer the enemy: " + c.distance);
 });
 
 test("an attached leader moves with its unit and counts toward the distance", () => {
