@@ -1368,7 +1368,15 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
         const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
         const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive2);
-        logEntry(state2, { ...c.entry || {}, kind: "attack", slain, ...hits ? { allocation: hits } : {}, ...saveRows ? { saveGroups: saveRows } : {}, ...struck ? { wiped, slainMids, slainModels } : {} });
+        const own = c.entry ? {} : {
+          ...c.attacker != null ? { attacker: unitOf(c.attacker, fail).id } : {},
+          ...c.weapon ? { weapon: String(c.weapon) } : {},
+          target: u.id,
+          melee: !!c.melee,
+          ...saveRows ? { saves: saveRows.map((x) => x.die), failed: saveRows.filter((x) => !x.saved).length } : {},
+          damage: hits ? hits.map((h) => h.damage) : chunks
+        };
+        logEntry(state2, { ...own, ...c.entry || {}, kind: "attack", slain, ...hits ? { allocation: hits } : {}, ...saveRows ? { saveGroups: saveRows } : {}, ...struck ? { wiped, slainMids, slainModels } : {} });
         applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels, ...saveRows ? { saves: saveRows } : {} });
         break;
       }
@@ -4532,14 +4540,14 @@ var rolled = (dice, re, drop) => {
   }).join(", ") + "]";
 };
 function attackText(e, nm) {
-  const parts = [], need = (n, on) => (n ?? on ?? "?") + "+";
+  const parts = [], need = (n, on) => (n ?? on) == null ? "" : (n ?? on) + "+ ";
   if (e.autoHit) parts.push("automatic, " + (e.hitCount ?? e.attacks ?? 0) + " hits");
   else if (e.hits?.length) {
     const extra = [e.hitExtra ? e.hitExtra + " extra" : null, e.autoWounds ? e.autoWounds + " auto-wounding" : null].filter(Boolean);
-    parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe, e.hitDrop) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
+    parts.push("hit " + need(e.hitNeed, e.hitOn) + rolled(e.hits, e.hitRe, e.hitDrop) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
   } else if (e.attacks != null) parts.push(e.attacks + " attacks");
-  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe, e.woundDrop) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
-  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe, e.saveDrop) + " = " + (e.failed ?? 0) + " failed");
+  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + rolled(e.wounds, e.woundRe, e.woundDrop) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
+  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + rolled(e.saves, e.saveRe, e.saveDrop) + " = " + (e.failed ?? 0) + " failed");
   else if (e.failed) parts.push("no save, " + e.failed + " failed");
   if (e.dmgDice?.length) parts.push("damage " + rolled(e.dmgDice));
   if (e.ignoreDice?.length) parts.push(label("ignoreWounds") + " " + e.ignoreOn + "+ " + rolled(e.ignoreDice));
@@ -4548,7 +4556,7 @@ function attackText(e, nm) {
   if (e.mortal) parts.push(e.mortal + " mortal");
   if (!dmg && !e.mortal) parts.push("no damage");
   else if (e.slain != null) parts.push(e.slain + " slain" + (e.wiped ? ", unit wiped out" : ""));
-  return nm(e.attacker) + " \xB7 " + e.weapon + " \u2192 " + nm(e.target) + ": " + parts.join("; ");
+  return (e.attacker != null ? nm(e.attacker) + " \xB7 " : "") + (e.weapon || "Attack") + " \u2192 " + nm(e.target) + ": " + parts.join("; ");
 }
 function diceText(e) {
   const d = e.dice || [];
@@ -6722,6 +6730,9 @@ var changeSchema = {
     save_mod: { type: "integer", description: "attack with saves: modifier to the armour save rolls (+1 cover); an invulnerable save is never modified" },
     chunks: { type: "array", items: { type: "number" }, description: "attack (when the target has no datasheet saves): the damage of each failed save, then each mortal wound" },
     order: { type: "array", items: { type: "object" }, description: "attack: [{unit, mid}] models in the order they take the damage (a wounded model goes first; the bodyguard before its characters)" },
+    attacker: { ...UNIT, description: "attack: the unit making the attack, so the log and the Attacks layer show who shot or fought whom" },
+    weapon: { type: "string", description: "attack: the weapon's name, for the log" },
+    melee: { type: "boolean", description: "attack: true for a melee attack (default false)" },
     precision: { type: "boolean", description: "attack: the weapon can pick out characters: with saves, the first character's group takes the attacks first; with chunks, a chosen character may take the damage first" },
     unit: UNIT,
     x: { type: "number" },

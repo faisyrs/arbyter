@@ -229,14 +229,14 @@ export const rolled = (dice, re, drop) => {
   return "[" + (dice || []).map((d, i) => { const t = was.has(i) ? was.get(i) + "→" + d : d; return gone.has(i) ? "(" + t + " dropped)" : t; }).join(", ") + "]";
 };
 function attackText(e, nm) {
-  const parts = [], need = (n, on) => (n ?? on ?? "?") + "+";
+  const parts = [], need = (n, on) => (n ?? on) == null ? "" : (n ?? on) + "+ "; // the AI's attacks have no target number
   if (e.autoHit) parts.push("automatic, " + (e.hitCount ?? e.attacks ?? 0) + " hits");
   else if (e.hits?.length) {
     const extra = [e.hitExtra ? e.hitExtra + " extra" : null, e.autoWounds ? e.autoWounds + " auto-wounding" : null].filter(Boolean);
-    parts.push("hit " + need(e.hitNeed, e.hitOn) + " " + rolled(e.hits, e.hitRe, e.hitDrop) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
+    parts.push("hit " + need(e.hitNeed, e.hitOn) + rolled(e.hits, e.hitRe, e.hitDrop) + " = " + (e.hitCount ?? 0) + " hits" + (extra.length ? " (" + extra.join(", ") + ")" : ""));
   } else if (e.attacks != null) parts.push(e.attacks + " attacks");
-  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + " " + rolled(e.wounds, e.woundRe, e.woundDrop) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
-  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + " " + rolled(e.saves, e.saveRe, e.saveDrop) + " = " + (e.failed ?? 0) + " failed");
+  if (e.wounds?.length) parts.push("wound " + need(e.woundNeed, e.woundOn) + rolled(e.wounds, e.woundRe, e.woundDrop) + " = " + (e.woundCount ?? 0) + " wounds" + (e.dev ? ", " + e.dev + " as mortal wounds" : ""));
+  if (e.saves?.length) parts.push("save " + need(e.saveNeed, e.saveOn) + rolled(e.saves, e.saveRe, e.saveDrop) + " = " + (e.failed ?? 0) + " failed");
   else if (e.failed) parts.push("no save, " + e.failed + " failed");
   if (e.dmgDice?.length) parts.push("damage " + rolled(e.dmgDice));
   if (e.ignoreDice?.length) parts.push(label("ignoreWounds") + " " + e.ignoreOn + "+ " + rolled(e.ignoreDice));
@@ -245,7 +245,7 @@ function attackText(e, nm) {
   if (e.mortal) parts.push(e.mortal + " mortal");
   if (!dmg && !e.mortal) parts.push("no damage");
   else if (e.slain != null) parts.push(e.slain + " slain" + (e.wiped ? ", unit wiped out" : ""));
-  return nm(e.attacker) + " · " + e.weapon + " → " + nm(e.target) + ": " + parts.join("; ");
+  return (e.attacker != null ? nm(e.attacker) + " · " : "") + (e.weapon || "Attack") + " → " + nm(e.target) + ": " + parts.join("; ");
 }
 /* Dice rolled with no purpose the app knows: plain D6/2D6/D3, or a batch against a target number. */
 function diceText(e) {

@@ -719,6 +719,16 @@ test("the AI's attack with save dice is resolved by allocation group; without da
     assert.equal(r.error, undefined, r.error);
     assert.deepEqual(r.applied[0].saves.map((x) => [x.die, x.saved]), [[1, false], [3, false], [4, false], [6, true]]);
     assert.equal(db.proposals.at(-1).proposed_state.units[1].models.filter((m) => m.slain).length, 3);
+    // Named attacker and weapon: the log line reads like the app's, and the Attacks layer draws it.
+    const named = await call("propose_changes", { game_id: "g1", changes: [{ op: "attack", unit: "Riflemen", attacker: "Grunts", weapon: "Rifle", saves: [1, 6], ap: 0, damage: 1 }] });
+    assert.equal(named.error, undefined, named.error);
+    const st = db.proposals.at(-1).proposed_state, e = st.log.findLast((x) => x.kind === "attack");
+    assert.deepEqual([e.kind, e.attacker, e.target, e.weapon, e.melee, e.slain], ["attack", 1, 2, "Rifle", false, 1]);
+    assert.deepEqual([e.saves, e.failed, e.damage], [[1, 6], 1, [1]]);
+    assert.deepEqual(E.attacksThisPhase(st).map((a) => [a.attacker, a.target, a.weapons]), [[1, 2, ["Rifle"]]]);
+    assert.match(E.entryText(e, st), /^AI: Grunts · Rifle → Riflemen: save \[1, 6\] = 1 failed; 1 damage; 1 slain$/);
+    const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "attack", unit: "Riflemen", attacker: "Nobody", saves: [1], ap: 0, damage: 1 }] });
+    assert.match(bad.error, /Nobody/);
   } finally { db.datasheets.pop(); }
 });
 

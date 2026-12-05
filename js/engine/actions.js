@@ -501,7 +501,14 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const slainModels = members.flatMap((v) => v.models.filter((mm) => mm.slain && !was.has(v.id + ":" + mm.mid)).map((mm) => ({ unit: v.id, mid: mm.mid })));
         const slainMids = slainModels.filter((x) => String(x.unit) === String(u.id)).map((x) => x.mid);
         const struck = hits ? hits.length > 0 : chunks.length > 0, wiped = struck && !members.some(alive);
-        E.logEntry(state, { ...(c.entry || {}), kind: "attack", slain, ...(hits ? { allocation: hits } : {}), ...(saveRows ? { saveGroups: saveRows } : {}), ...(struck ? { wiped, slainMids, slainModels } : {}) });
+        // The AI's attack (no card entry): what attacked, with what, and the dice, so its log line reads like the app's.
+        const own = c.entry ? {} : {
+          ...(c.attacker != null ? { attacker: unitOf(c.attacker, fail).id } : {}), ...(c.weapon ? { weapon: String(c.weapon) } : {}),
+          target: u.id, melee: !!c.melee,
+          ...(saveRows ? { saves: saveRows.map((x) => x.die), failed: saveRows.filter((x) => !x.saved).length } : {}),
+          damage: hits ? hits.map((h) => h.damage) : chunks,
+        };
+        E.logEntry(state, { ...own, ...(c.entry || {}), kind: "attack", slain, ...(hits ? { allocation: hits } : {}), ...(saveRows ? { saveGroups: saveRows } : {}), ...(struck ? { wiped, slainMids, slainModels } : {}) });
         applied.push({ op, unit: u.name, slain, wiped, slainMids, slainModels, ...(saveRows ? { saves: saveRows } : {}) });
         break;
       }
