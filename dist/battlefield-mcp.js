@@ -822,6 +822,18 @@ function applyAll(input, actions, world = {}, opts = {}) {
     });
     return corners.some((l) => l.length) ? corners : null;
   };
+  const overlap = (a, b) => modelPolygons(a).some((pa) => modelPolygons(b).some((pb) => polyDistance(pa, pb) < EPS));
+  const memberPairs = /* @__PURE__ */ new Map();
+  const overlapWarnings = (u) => {
+    const mine = new Set(unitMembers(state2, u).map((v) => String(v.id)));
+    for (const v of state2.units) {
+      if (v.id === u.id || !isOnTable(v)) continue;
+      if (mine.has(String(v.id))) {
+        const key = [String(u.id), String(v.id)].sort().join("|");
+        if (!memberPairs.has(key)) memberPairs.set(key, [u.id, v.id]);
+      } else if (overlap(u, v)) warnings.push(u.name + " overlaps " + v.name);
+    }
+  };
   const relocate = (u, c, op, fail) => {
     if (u.locationState !== "deployed") fail("unit is off-board; use location");
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
@@ -865,12 +877,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
     const W = Number(state2.board.width), H = Number(state2.board.height);
     if (modelPolygons(u).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
-    for (const v of state2.units) if (v.id !== u.id && isOnTable(v)) {
-      for (const pa of modelPolygons(u)) for (const pb of modelPolygons(v)) if (polyDistance(pa, pb) < EPS) {
-        warnings.push(u.name + " overlaps " + v.name);
-        break;
-      }
-    }
+    overlapWarnings(u);
     touched.add(rootOf(state2, u));
     applied.push({ op, unit: u.name, moved: round2(used), allowance: allow == null ? "no limit" : round2(allow) });
   };
@@ -907,12 +914,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         else fail(t);
       }
     }
-    for (const w of state2.units) if (w.id !== v.id && isOnTable(w)) {
-      for (const pa of modelPolygons(v)) for (const pb of modelPolygons(w)) if (polyDistance(pa, pb) < EPS) {
-        warnings.push(v.name + " overlaps " + w.name);
-        break;
-      }
-    }
+    overlapWarnings(v);
   };
   const mates = (u) => unitMembers(state2, u).filter((v) => v.id !== u.id && v.locationState === "deployed");
   const together = (u, from, c, op, fail) => {
@@ -1545,6 +1547,10 @@ function applyAll(input, actions, world = {}, opts = {}) {
       delete state2.map_id;
       applied.push({ op: "muster_map", map_id: null, dropped: true });
     }
+  }
+  for (const [a, b] of memberPairs.values()) {
+    const u = findUnit(state2, a), v = findUnit(state2, b);
+    if (u && v && isOnTable(u) && isOnTable(v) && overlap(u, v)) warnings.push(u.name + " overlaps " + v.name);
   }
   for (const r of touched) {
     const u = state2.units.find((v) => String(v.id) === r);

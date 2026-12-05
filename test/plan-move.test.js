@@ -443,3 +443,21 @@ test("a move toward itself, toward a unit off the table, or of a unit off the ta
   assert.throws(() => E.planMove(s, 2, 1, ctx, {}), /Crew2 is not on the table/);
   assert.throws(() => E.planMove(s, 1, "Nobody", ctx, {}), /Unknown target/);
 });
+
+test("a unit moving toward its leader's side applies its planned moves without overlap warnings between them", () => {
+  const ctx = E.terrainContext([]);
+  const s = game([line(1, "p1", 20, 40, 3), line(2, "p1", 17.2, 40, 1, { attachedTo: 1 })]);
+  const plan = E.planMove(s, 1, { x: 15, y: 40 }, ctx);
+  assert.equal(plan.fits, true, plan.reason);
+  const r = E.applyAll(s, plan.placement.moves, { terrain: ctx });
+  assert.deepEqual(r.warnings, []);
+});
+
+test("members of one unit are checked for overlaps once the whole batch is applied, and still warned when they end overlapping", () => {
+  const ctx = E.terrainContext([]);
+  const s = game([line(1, "p1", 20, 40, 1), line(2, "p1", 21.5, 40, 1, { attachedTo: 1 })]);
+  const swap = [{ type: "move", unit: 1, x: 21.5, y: 40, alone: true }, { type: "move", unit: 2, x: 20, y: 40, alone: true }];
+  assert.deepEqual(E.applyAll(s, swap, { terrain: ctx }).warnings, [], "swapping places: each passes through the other's old spot");
+  const onto = E.applyAll(s, [{ type: "move", unit: 1, x: 21, y: 40, alone: true }], { terrain: ctx }).warnings;
+  assert.deepEqual(onto, ["Crew1 overlaps Crew2"]);
+});

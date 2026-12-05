@@ -1383,6 +1383,19 @@ test("plan_move toward an objective gives moves propose_changes takes as they ar
   });
 });
 
+test("plan_move for a unit with a leader beside it gives moves propose_changes takes with no warnings", async () => {
+  await inMovement(async () => {
+    const plan = await call("plan_move", { game_id: "g1", unit: "Gunners", toward: { x: 15, y: 40 } });
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    assert.equal(plan.placement.moves.length, 2, "one move per member");
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.moves });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+  }, (st) => st.units.push(
+    inf(11, "p1", 20, 40, 3, { name: "Gunners", models: [-1.4, 0, 1.4].map((x) => ({ x, y: 0 })) }),
+    inf(12, "p1", 17.2, 40, 1, { name: "Gunboss", attachedTo: 11, models: [{ x: 0, y: 0 }] })));
+});
+
 test("plan_arrival for a drop-in gives a placement more than 8″ from enemies that propose_changes takes as it is", async () => {
   await inMovement(async () => {
     const plan = await call("plan_arrival", { game_id: "g1", unit: "Bosses", method: "drop in", near: "Riflemen" });

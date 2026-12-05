@@ -75,6 +75,20 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     });
     return corners.some((l) => l.length) ? corners : null;
   };
+  /** Two units' bases overlap. */
+  const overlap = (a, b) => E.modelPolygons(a).some((pa) => E.modelPolygons(b).some((pb) => E.polyDistance(pa, pb) < E.EPS));
+  // Members of one unit often move one after another in a batch (alone, or the lead before those that follow): whether
+  // they overlap each other is checked once the whole batch is applied, by unit id pairs.
+  const memberPairs = new Map();
+  /** "X overlaps Y" for each unit on the table that unit u now overlaps; another member of u's unit is checked later. */
+  const overlapWarnings = (u) => {
+    const mine = new Set(E.unitMembers(state, u).map((v) => String(v.id)));
+    for (const v of state.units) {
+      if (v.id === u.id || !E.isOnTable(v)) continue;
+      if (mine.has(String(v.id))) { const key = [String(u.id), String(v.id)].sort().join("|"); if (!memberPairs.has(key)) memberPairs.set(key, [u.id, v.id]); }
+      else if (overlap(u, v)) warnings.push(u.name + " overlaps " + v.name);
+    }
+  };
   /** Move a deployed unit to x/y (and optional per-model offsets), counting it against its current allowance. */
   const relocate = (u, c, op, fail) => {
     if (u.locationState !== "deployed") fail("unit is off-board; use location");
@@ -109,7 +123,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
     const W = Number(state.board.width), H = Number(state.board.height);
     if (E.modelPolygons(u).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
-    for (const v of state.units) if (v.id !== u.id && E.isOnTable(v)) for (const pa of E.modelPolygons(u)) for (const pb of E.modelPolygons(v)) if (E.polyDistance(pa, pb) < E.EPS) { warnings.push(u.name + " overlaps " + v.name); break; }
+    overlapWarnings(u);
     touched.add(E.rootOf(state, u));
     applied.push({ op, unit: u.name, moved: E.round2(used), allowance: allow == null ? "no limit" : E.round2(allow) });
   };
@@ -150,7 +164,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         if (opts.allow_overrun) warnings.push(t); else fail(t);
       }
     }
-    for (const w of state.units) if (w.id !== v.id && E.isOnTable(w)) for (const pa of E.modelPolygons(v)) for (const pb of E.modelPolygons(w)) if (E.polyDistance(pa, pb) < E.EPS) { warnings.push(v.name + " overlaps " + w.name); break; }
+    overlapWarnings(v);
   };
   /** A leader and its bodyguard are one unit: when one member moves, the others on the table move by the same amount
       (each against its own allowance), unless the action says alone: true (a single model or member repositioned). */
@@ -650,6 +664,10 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       delete state.setup.muster.map; delete state.map_id;
       applied.push({ op: "muster_map", map_id: null, dropped: true });
     }
+  }
+  for (const [a, b] of memberPairs.values()) {
+    const u = E.findUnit(state, a), v = E.findUnit(state, b);
+    if (u && v && E.isOnTable(u) && E.isOnTable(v) && overlap(u, v)) warnings.push(u.name + " overlaps " + v.name);
   }
   for (const r of touched) { const u = state.units.find((v) => String(v.id) === r); if (u) { const c = E.coherency(state, u); if (!c.ok) warnings.push(E.unitMembers(state, u).map((v) => v.name).join(" + ") + " coherency: " + c.issues.join("; ")); } } // one warning per attached unit
   return { state, events: (state.log || []).slice(logBefore), warnings: [...new Set(warnings)], applied };
