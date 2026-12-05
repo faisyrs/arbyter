@@ -1437,7 +1437,7 @@ window.moveLeft = (u) => movedCheck(u)?.left ?? null;
 /* The move readout: above the mode chip, while the selected unit has moved 0.05″ or more this phase, or while dragging. */
 document.head.append(el("style", {}, `
 #moveReadout{position:absolute;left:8px;bottom:44px;z-index:5;max-width:min(440px,calc(100% - 32px));max-height:45%;overflow:auto;background:#14242df0;border:1px solid #4e6878;border-radius:10px;padding:6px 9px;font-size:12px;line-height:1.35;color:#eef5f8;box-shadow:0 6px 18px #0008}
-#moveReadout[hidden]{display:none}#moveReadout .head{font-weight:700}#moveReadout .bad{color:#ff8a80}#moveReadout .ok{color:#8fe3a8}
+#moveReadout[hidden]{display:none}#moveReadout .head{font-weight:700;touch-action:manipulation}#moveReadout .bad{color:#ff8a80}#moveReadout .ok{color:#8fe3a8}
 #moveReadout .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;align-items:center}#moveReadout label{display:flex;gap:6px;align-items:center;margin-top:3px}
 #moveReadout input[type=checkbox]{width:20px;height:20px;margin:0}#moveReadout button,#moveReadout select{padding:4px 8px;font-size:12px;min-height:32px}
 @media(pointer:coarse){#moveReadout button,#moveReadout select{min-height:44px}}
