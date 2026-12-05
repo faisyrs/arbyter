@@ -271,8 +271,27 @@ test("a placement fixed off a ruin wall lands as planned", () => {
   const plan = E.planMove(s, 1, { x: 20, y: 20 }, ctx, {});
   assert.equal(plan.fits, true);
   assert.ok(plan.distance_left > 4.37 && plan.distance_left < 4.87, "the tidied spot: " + plan.distance_left);
+  assert.ok(plan.limited_by.some((l) => l.by === "terrain"), "the wall pushed it back: " + JSON.stringify(plan.limited_by));
   const after = assertLands(s, plan, ctx);
   assert.equal(E.endTerrainIssues(ctx, after.units[0], after.units[0].x, after.units[0].y).length, 0, "off the wall");
+});
+
+test("another unit in the way shows in limited_by", () => {
+  const s = game([line(1, "p1", 22, 40, 3), line(3, "p1", 22, 34, 5)]), ctx = E.terrainContext([]);
+  const plan = E.planMove(s, 1, { x: 22, y: 20 }, ctx, {});
+  assert.equal(plan.fits, true);
+  assert.ok(plan.limited_by.some((l) => l.by === "models"), JSON.stringify(plan.limited_by));
+  assertLands(s, plan, ctx);
+});
+
+test("a condition no placement can meet gives fits: false naming it", () => {
+  const s = game([line(1, "p1", 22, 40, 1), line(2, "p2", 22, 10, 1)]);
+  const plan = E.planMove(s, 1, { x: 22, y: 30 }, E.terrainContext([]), { conditions: { hide_from: "enemies" } });
+  assert.equal(plan.fits, false);
+  assert.equal(plan.complete, true);
+  assert.match(plan.reason, /hide_from/);
+  assert.ok(plan.limited_by.some((l) => l.by === "hide_from"));
+  assert.equal(plan.placement, undefined);
 });
 
 test("a unit that starts engaged gets fits: false with the reason", () => {

@@ -440,7 +440,8 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   // Terrain no model may end on, and is a model's centre on it at the spot (x, y, angle)? Then the formation there
   // surely needs fixing.
   const noEnd = [...(ctx.solid || []), ...(ctx.low || [])].map((r) => ({ r, b: boxOf(r) }));
-  const onTerrain = (turned, x, y, a) => noEnd.length > 0 && turned.get(a).some(([ox, oy]) => {
+  const onTerrain = (turned, x, y, a) => noEnd.length > 0 && turned.get(a).some(([ox, oy], k) => {
+    if (lifted.get(slots[k].v).has("end_terrain")) return false;
     const px = x + ox, py = y + oy;
     return noEnd.some(({ r, b }) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1 && insidePoly([px, py], r));
   });
@@ -496,12 +497,12 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       if (ids.has(String(v.id)) || !isOnTable(v)) continue;
       for (const q of livePolys(v)) { const qb = boxOf(q); if (mine.some((p, n) => boxGap(mb[n], qb) < EPS && polyDistance(p, q) < EPS)) return { kind: "models" }; }
     }
-    return rigid.some((w) => endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null;
+    return rigid.some((w, j) => !lifted.get(members[j]).has("end_terrain") && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null;
   };
 
   // Each candidate's checks, kept per allowance: the plans for each roll and without each condition share them.
   const shapes = new Map(), memo = new Map(), distances = new Map();
-  function evaluate(c, roll, ignore, fixes) {
+  function evaluate(c, roll, ignore, fixes, thorough) {
     const P = prep(roll), spot = c.x + "|" + c.y + "|" + c.angle;
     // What holds for the formation at the spot whatever the allowance (g), and what depends on the allowance (e).
     // An enemy target is never reached: a formation within its engagement range can't end there.
@@ -516,17 +517,18 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     if (e.reach) return e.reach;
     // A formation that needs fixing costs placeCandidate two fixUnit solves to turn down: only the nearest few are tried.
     if (g.fix === undefined) g.fix = needsFix(g.rigid);
-    if (e.placed === undefined && g.fix && fixes.left <= 0) return g.fix;
+    if (e.placed === undefined && g.fix && fixes.left <= 0) return { ...g.fix, skipped: true };
     const failing = (list) => list.some((n) => n !== ignore);
     // Conditions on the formation as it stands at the candidate first: a placement that fails them is not tried.
     if (condNames.length) {
       g.conds ??= groupFailures(state, ctx, g.rigid, conds, features);
-      if (failing(g.conds)) return { kind: null };
+      // A formation that needs fixing may meet them once fixed: skipping it is a shortcut.
+      if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
     }
     if (e.placed === undefined) {
       if (g.fix) fixes.left--;
       // A formation fixUnit could not place for one allowance is not tried for another.
-      if (g.fix && g.unfixable) return g.fix;
+      if (g.fix && g.unfixable && !thorough) return { ...g.fix, skipped: true };
       e.placed = settle(c, P, g);
       if (g.fix && !e.placed.ok && e.placed.kind === g.fix.kind) g.unfixable = true;
     }
@@ -569,25 +571,37 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     return { ok: { copies, routes, moved } };
   }
   // The nearest candidate that passes, for an allowance; `firsts` records the nearest distance each kind of obstacle
-  // stopped a candidate at.
-  function search(roll, { ignore = null, before = Infinity, firsts = null } = {}) {
+  // stopped a candidate at. Formations that need fixing are tried only so far (FIX_TRIES, nothing tried twice, the
+  // conditions checked before the fix): `skipped` says a candidate was passed over that way. `thorough` tries them all.
+  function search(roll, { ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
     const P = prep(roll), area = reachArea(P.allow);
-    let probes = 0;
-    const fixes = { left: FIX_TRIES };
+    let probes = 0, skipped = false;
+    const fixes = { left: thorough ? Infinity : FIX_TRIES };
     // Once the fixes are spent, a formation with a model standing on terrain is not even measured.
-    const admit = (x, y, a) => area.admit(x, y, a) && (fixes.left > 0 || !onTerrain(area.turned, x, y, a));
+    const admit = (x, y, a) => {
+      if (!area.admit(x, y, a)) return false;
+      if (fixes.left > 0 || !onTerrain(area.turned, x, y, a)) return true;
+      skipped = true;
+      return false;
+    };
     for (const c of unitCandidates(state, u, target, { boxes: area.boxes, facings: area.facings, admit, known: distances })) {
-      if (late()) return { complete: false };
+      if (late()) return { complete: false, skipped };
       if (c.distance >= before - 1e-9) break;
-      const r = evaluate(c, roll, ignore, fixes);
-      if (r.ok) return { complete: true, found: r.ok, cand: c };
+      const r = evaluate(c, roll, ignore, fixes, thorough);
+      if (r.ok) return { complete: true, found: r.ok, cand: c, skipped, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
+      if (r.skipped) skipped = true;
       if (!firsts || !r.kind) continue;
       let kind = r.kind;
       if (kind === "blocked") kind = firsts.has("terrain") && firsts.has("models") || probes++ >= BLOCK_PROBES ? null : blockedBy(r.k, r.pose);
       if (kind && !firsts.has(kind)) firsts.set(kind, c.distance);
     }
-    return { complete: true };
+    return { complete: true, skipped };
   }
+  /** A search that found nothing is only sure of it when it passed nothing over: else it is run again, trying all. */
+  const searchSure = (roll, opts) => {
+    const r = search(roll, opts);
+    return r.found || !r.complete || !r.skipped ? r : search(roll, { ...opts, firsts: null, thorough: true });
+  };
   // The nearest candidate a larger allowance (by PATH_STEP twice) would bring within reach in a straight line.
   const furtherReach = (roll) => {
     for (const c of unitCandidates(state, u, target, reachArea(prep(roll).allow.map((a) => a + 2 * PATH_STEP)))) return c.distance;
@@ -598,7 +612,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   let complete = true;
   const answer = {};
   const firsts = new Map();
-  const main = search(advanceRoll, { firsts });
+  const main = searchSure(advanceRoll, { firsts });
   complete &&= main.complete;
   if (main.found) {
     const { copies, routes } = main.found, d = distanceOf(main.found);
@@ -612,7 +626,14 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       limited_by: [],
     });
     if (!answer.reached && !firsts.has("allowance")) firsts.set("allowance", furtherReach(advanceRoll));
-    answer.limited_by = ["allowance", "terrain", "models"].filter((k) => firsts.has(k) && firsts.get(k) <= main.cand.distance - GAIN_MIN).map((by) => ({ by }));
+    // A fix that pushed the formation back from the spot limits it too: what it pushed it off, or out of range of.
+    let pushed = null;
+    if (d >= main.cand.distance + GAIN_MIN) {
+      const rigid = main.shape.rigid.flatMap((w) => livePolys(w));
+      const foe = state.units.some((v) => v.side !== u.side && isOnTable(v) && v !== target.unit && livePolys(v).some((q) => rigid.some((p) => polyDistance(p, q) <= ENGAGEMENT_RANGE + EPS)));
+      pushed = main.shape.fix?.kind ?? (foe ? "models" : null);
+    }
+    answer.limited_by = ["allowance", "terrain", "models"].filter((k) => k === pushed || (firsts.has(k) && firsts.get(k) <= main.cand.distance - GAIN_MIN)).map((by) => ({ by }));
     for (const n of condNames) {
       if (late()) { complete = false; break; }
       const r = search(advanceRoll, { ignore: n, before: main.cand.distance - GAIN_MIN });
@@ -626,7 +647,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     const limited = [];
     for (const n of condNames) {
       if (late()) { complete = false; break; }
-      const r = search(advanceRoll, { ignore: n });
+      const r = searchSure(advanceRoll, { ignore: n });
       complete &&= r.complete;
       if (r.found) limited.push({ by: n });
     }
