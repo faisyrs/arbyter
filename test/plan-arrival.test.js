@@ -139,10 +139,11 @@ test("a unit too long to fit beside its transport is arranged afresh, and the ch
   for (const leader of [false, true]) {
     const units = [
       { ...carrier(), x: 22 },
-      inf(1, "p1", 5, 5, row(10), { locationState: "embarked", transportId: 9, origin: { x: 1, y: 1, angle: 0, models: [] } }),
+      inf(1, "p1", 5, 5, row(10), { locationState: "embarked", transportId: 9 }),
       ...(leader ? [inf(3, "p1", 0, 0, [[0, 0]], { name: "Boss", locationState: "embarked", transportId: 9, attachedTo: 1 })] : []),
     ];
     const s = game(units);
+    E.resetOrigin(s.units[1]); // where it stood before it embarked
     const plan = E.planArrival(s, 1, "disembark", ctx, { near: { x: 40, y: 30 } });
     assert.equal(plan.fits, true, plan.reason);
     assert.equal(plan.complete, true);
@@ -155,6 +156,10 @@ test("a unit too long to fit beside its transport is arranged afresh, and the ch
     }
     const t = E.applyAll(s, plan.placement.changes, { terrain: ctx }).state;
     const group = t.units.filter((v) => v.id !== 9);
+    if (leader) for (const p of plan.placement.changes[1].positions) {
+      const v = group.find((w) => w.id === p.unit), c = E.modelCenter(v, v.models.find((m) => m.mid === p.mid));
+      assert.ok(Math.hypot(c.x - p.x, c.y - p.y) < 1e-6, `${v.name} #${p.mid} stands where planned`);
+    }
     for (const v of group) {
       assert.equal(v.locationState, "deployed");
       assert.equal(v.arrivalMethod, "disembark");
@@ -165,6 +170,54 @@ test("a unit too long to fit beside its transport is arranged afresh, and the ch
     assert.equal(fix.moved, false, "nothing left to fix where the changes put it");
     assert.ok(Math.abs(Math.min(...group.map((v) => E.targetDistance(v, E.planTarget(t, { x: 40, y: 30 })).distance)) - plan.distance_left) < 0.01);
   }
+});
+
+test("a drop-in beside another enemy keeps more than 8″ from it, as near the goal as that allows", () => {
+  // The point is 0.43″ from the enemy's leftmost base: no model may come within 8″ of that base, so the nearest is 8.43″.
+  const ctx = E.terrainContext([]);
+  const s = game([inf(1, "p1", 0, 0, row(5), { locationState: "reserves" }), inf(2, "p2", 25, 30, row(5))]);
+  const { v: plan, ms } = timed(() => E.planArrival(s, 1, "drop in", ctx, { near: { x: 22, y: 30 } }));
+  assert.equal(plan.fits, true, plan.reason);
+  assert.equal(plan.complete, true, `complete within the default budget (${ms} ms)`);
+  assert.ok(plan.distance_left >= 8.43 - 0.01 && plan.distance_left <= 8.43 + E.PATH_STEP, `distance left ${plan.distance_left}`);
+  assert.ok(plan.limited_by.some((l) => l.by === "models"), JSON.stringify(plan.limited_by));
+  assert.equal(plan.min_charge, undefined);
+  const { state: t, warnings } = arrive(s, plan, ctx);
+  assert.deepEqual(warnings, []);
+  for (const p of polys(t.units[0])) for (const q of polys(t.units[1])) assert.ok(E.polyDistance(p, q) > 8);
+});
+
+test("a unit with a leader drops in as one location change when nothing needs fixing", () => {
+  const ctx = E.terrainContext([]);
+  const s = game([
+    inf(1, "p1", 0, 0, row(5), { locationState: "reserves" }),
+    inf(3, "p1", 0, 0, [[0, 0]], { name: "Boss", locationState: "reserves", attachedTo: 1 }),
+    inf(4, "p1", 22, 30, row(3)),
+  ]);
+  const plan = E.planArrival(s, 1, "drop in", ctx, { near: 4 });
+  assert.equal(plan.fits, true, plan.reason);
+  assert.equal(plan.complete, true);
+  assert.equal(plan.distance_left, 0, "within 1″ of the friendly unit");
+  assert.deepEqual(plan.placement.changes.map((c) => c.type), ["location"]);
+  const { state: t, warnings } = arrive(s, plan, ctx);
+  assert.deepEqual(warnings, []);
+  for (const id of [1, 3]) assert.equal(t.units.find((v) => v.id === id).locationState, "deployed");
+  const fix = E.fixUnit(t, 1, ctx);
+  assert.equal(fix.ok && !fix.moved, true, "nothing to fix");
+});
+
+test("an arrival out of time is incomplete and never says it doesn't fit; one with no room says so", () => {
+  const ctx = E.terrainContext([]);
+  const s = game([inf(1, "p1", 0, 0, row(5), { locationState: "reserves" }), inf(2, "p2", 22, 30, row(5))]);
+  const late = E.planArrival(s, 1, "drop in", ctx, { near: 2, budgetMs: 0 });
+  assert.equal(late.complete, false);
+  assert.equal(late.fits, null);
+  // A transport in mid-table that walked on this turn: nowhere within 3″ of it is within 6″ of an edge.
+  const s2 = game([{ ...carrier(walkedOn), x: 22 }, inf(1, "p1", 0, 0, row(3), { locationState: "embarked", transportId: 9 })]);
+  const none = E.planArrival(s2, 1, "disembark", ctx, { near: { x: 30, y: 30 } });
+  assert.equal(none.complete, true);
+  assert.equal(none.fits, false);
+  assert.match(none.reason, /within 3″ of Carrier and 6″ of a battlefield edge/);
 });
 
 test("an arrival needs near or sees", () => {

@@ -805,7 +805,10 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   const innerOf = (poly, c) => Math.min(...poly.map((p, i) => pointSegment([c.x, c.y], p, poly[(i + 1) % poly.length])));
   const base = place(0, 0, p0.angle).flatMap((p, j) => {
     const v = { ...p.unit, x: p.x, y: p.y, angle: p.angle };
-    return v.models.filter((m) => !m.slain).map((m) => { const c = modelCenter(v, m); return { x: c.x, y: c.y, inner: innerOf(modelPolygons({ ...v, models: [m] })[0], c), lead: j === 0 }; });
+    return v.models.filter((m) => !m.slain).map((m) => {
+      const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0];
+      return { x: c.x, y: c.y, inner: innerOf(poly, c), outer: Math.max(...poly.map(([px, py]) => Math.hypot(px - c.x, py - c.y))), lead: j === 0 };
+    });
   });
   if (!base.length) return { fits: false, complete: true, reason: u.name + " has no models left" };
   const a0 = p0.angle;
@@ -813,7 +816,7 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   const facings = round ? [a0] : Array.from({ length: PATH_FACINGS }, (_, k) => (((a0 + (k * 360) / PATH_FACINGS) % 360) + 360) % 360);
   const turned = new Map(facings.map((a) => {
     const t = ((a - a0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
-    return [a, base.map((m) => ({ x: m.x * cs - m.y * sn, y: m.x * sn + m.y * cs, inner: m.inner }))];
+    return [a, base.map((m) => ({ x: m.x * cs - m.y * sn, y: m.x * sn + m.y * cs, inner: m.inner, outer: m.outer }))];
   }));
 
   // The search area for u's centre: the boxes its own models' centroid can be in (u's centre is within `off` of it).
@@ -829,19 +832,14 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
     boxes = boxes.map((b) => cut(b, hb));
   }
   boxes = boxes.filter((b) => b.x0 <= b.x1 && b.y0 <= b.y1);
-  // Toward an enemy, a spot is not measured when a model's circle (the one its base covers) is so near one of the
-  // target's that the spot is surely nearer than any placement can end, even after a fix taking it PATH_STEP further.
-  // A spot whose formation is surely too near is a formation that needs fixing that near the target: a search that
-  // doesn't try them all passes it over unmeasured too, and `skip` hears how near it is at most.
-  const foes = target.kind === "enemy" ? target.unit.models.map((m) => { const c = modelCenter(target.unit, m); return { x: c.x, y: c.y, inner: innerOf(modelPolygons({ ...target.unit, models: [m] })[0], c) }; }) : [];
+  // Enemy models as the circles their bases cover; a placement's models stand clear of each by more than enemyGap.
+  const foes = state.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => v.models.map((m) => {
+    const c = modelCenter(v, m);
+    return { x: c.x, y: c.y, inner: innerOf(modelPolygons({ ...v, models: [m] })[0], c), target: v === target.unit };
+  }));
   const tooNear = (gap) => (how === "disembark" ? gap < enemyGap - EPS : gap <= enemyGap);
-  const admitFor = (thorough, skip) => (!foes.length ? null : (x, y, a) => {
-    let gap = Infinity;
-    for (const m of turned.get(a)) for (const f of foes) gap = Math.min(gap, Math.hypot(x + m.x - f.x, y + m.y - f.y) - m.inner - f.inner);
-    if (gap + PATH_STEP + 1e-9 < floor) return false;
-    if (!thorough && tooNear(gap)) { skip(gap); return false; }
-    return true;
-  });
+  // A lower bound on a spot's distance, from its models' centres.
+  const spotBound = (x, y, a) => reported(target, Math.min(...turned.get(a).map((m) => pointBound(target, x + m.x, y + m.y, m.outer))));
   const known = new Map();
 
   // What placementError says is wrong, as a kind: "models" (another unit's bases, or an enemy other than the target),
@@ -863,8 +861,45 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
     edge_band: band == null ? 0 : asReported(Math.min(...targetShapes.map((poly) => Math.max(0, Math.min(...poly.map(([x, y]) => Math.min(x - band, W - band - x, y - band, H - band - y))))))),
     transport: !hull ? 0 : asReported(Math.min(...targetShapes.flatMap((poly) => hull.map((h) => (poly.length > 1 ? polyDistance(poly, h) : pointPoly(poly[0], h))))) - rule.disembark),
   };
-  // No placement ends nearer the target than this: the enemy limit toward an enemy, and the area's own gap.
-  const bound = Math.max(floor, areaGap.edge_band, areaGap.transport);
+  // Every model of a placement stands clear of every enemy model: its centre more than enemyGap and both bases' inner
+  // radii from the enemy's centre. Over a half-PATH_STEP grid of the board, the nearest the target any such centre can
+  // be (a grid point within the grid's slack of one), less the most a base reaches from its centre, bounds every
+  // placement from below.
+  let clearBound = -Infinity;
+  if (foes.length) {
+    const S = PATH_STEP / 2, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
+    let best = Infinity;
+    for (let x = 0; x <= W + 1e-9; x += S) for (let y = 0; y <= H + 1e-9; y += S) {
+      if (foes.some((f) => Math.hypot(x - f.x, y - f.y) <= enemyGap - EPS + innerMin + f.inner - slack)) continue;
+      best = Math.min(best, pointBound(target, x, y, outerMax + slack));
+    }
+    clearBound = reported(target, best);
+  }
+  // No placement ends nearer the target than this: the enemy limit toward an enemy, enemies' clearance, and the area's
+  // own gap.
+  const bound = Math.max(floor, clearBound, areaGap.edge_band, areaGap.transport);
+  // A spot is not measured when its circles put it surely nearer than any placement can end, even after a fix taking it
+  // PATH_STEP further (toward an enemy target: within that distance of it). A spot whose formation is surely too near an
+  // enemy is a formation that needs fixing: a search that doesn't try them all passes it over unmeasured too, and `skip`
+  // hears how near it can be. `firsts` records the nearest an enemy other than the target turned a spot down ("models").
+  const admitFor = (thorough, skip, firsts) => (!foes.length ? null : (x, y, a) => {
+    let gapT = Infinity, near = false, other = false;
+    for (const m of turned.get(a)) for (const f of foes) {
+      const gap = Math.hypot(x + m.x - f.x, y + m.y - f.y) - m.inner - f.inner;
+      if (f.target && gap < gapT) gapT = gap;
+      if (tooNear(gap)) { near = true; other ||= !f.target; }
+    }
+    if (gapT + PATH_STEP + 1e-9 < bound) return false;
+    if (thorough || !near) return true;
+    const lb = spotBound(x, y, a);
+    skip(lb);
+    if (firsts && other && !(firsts.get("models") <= lb)) {
+      const key = x + "|" + y + "|" + a;
+      if (!known.has(key)) known.set(key, membersDistance(place(x, y, a).map((p) => ({ ...p.unit, x: p.x, y: p.y, angle: p.angle })), target));
+      if (!(firsts.get("models") <= known.get(key))) firsts.set("models", known.get(key));
+    }
+    return false;
+  });
 
   const shapes = new Map();
   /** A candidate's checks, kept per spot: searches without a condition share them. */
@@ -912,7 +947,7 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   function search({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
     const fixes = { left: thorough ? Infinity : FIX_TRIES };
     let skippedAt = Infinity;
-    const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); });
+    const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); }, firsts);
     for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
       if (late()) return { complete: false, skippedAt };
       if (c.distance >= before - 1e-9) break;
