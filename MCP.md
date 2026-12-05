@@ -364,7 +364,8 @@ The journal: each state carries `journal`, the actions applied since the last sa
 revision's state's `journal` lists the actions that produced it. The server starts a fresh journal for each proposal
 (`by: "ai"`); the app starts one after each save and load. Gestures on the board (dragging, rotating, placing units)
 change the units directly and are recorded with `E.recordAction`. A drag is recorded as a `move` whose `model_routes`
-are the corners it added to each model's route, as a `move` with corners is given.
+are the corners it added to each model's route, each `[x, y, angle]` with the model's facing there, as a `move` with
+corners is given, so a hull that turned on the way replays turning.
 
 ## State model (v2)
 A player turn has six phases (`E.PHASES`): `command`, `movement`, `shooting`, `charge`, `fight` and `end` (End of turn).
