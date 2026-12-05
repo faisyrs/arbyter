@@ -16,6 +16,7 @@ import { doubleTapper } from "./ui/doubleTap.js";
 import { idlePoller } from "./ui/idle.js";
 import { autoLayer, autoLayerState, warningsSeen } from "./ui/autoLayer.js";
 import { groupNotes } from "./ui/warnNotes.js";
+import { autoFixPlan } from "./ui/autoFix.js";
 import { startPick, endPick, drawPick, listenForPicks, choosingDamage, picking } from "./card/pickers.js";
 pinPage(); // the page goes back to the top if a browser scrolls it (js/ui/viewport.js)
 window.pickModel = (u, p) => pickModel(u, p, worldModel); // model mode: the press takes the nearest model of the unit (js/ui/pick.js)
@@ -127,6 +128,7 @@ dialog.hud .strat .meta{float:right;color:#9fb6c3}dialog.hud .legend span{margin
 dialog.hud .tagchip{padding:1px 6px;border-radius:9px;font-size:11px;background:#2a4150;margin-left:4px}
 #unitCard .pip.hurt{background:#8f3b2f}#unitCard .chip{background:#2a4150;border-radius:9px;padding:2px 7px;cursor:pointer}
 #unitCard .stats{color:#c8d7e0;font-size:11px}#unitCard.min .body{display:none}
+#hudToast .toastAction{margin-left:8px;padding:3px 9px;font-size:12.5px}
 #hudToast{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);z-index:9;background:#0d1a22f0;border:1px solid #557080;border-radius:8px;padding:7px 11px;font-size:13px;max-width:92%;display:none}
 dialog.hud{width:min(94vw,560px);max-height:84dvh;overflow:auto;background:#1b2a35;color:#eef5f8;border:1px solid #668397;border-radius:12px;padding:12px}
 dialog.hud h2{margin:0 0 8px;font-size:16px}dialog.hud h3{margin:10px 0 5px;font-size:13px;color:#ffe080}
@@ -267,6 +269,35 @@ window.fixUnit = (u) => {
         r.moved ? btn("Keep best try", () => { d.close(); keep("Fix Unit best try · " + name); }, { cls: "primary", title: "Move the models to the best try; the Unit warnings layer shows what is left" }) : null,
         btn("Reset", () => d.close(), { title: "Leave the unit as it was" })));
   });
+};
+/** The setting "Tidy models after a move" (the drawer; on unless turned off on this device). */
+const TIDY_KEY = "gdb-tidy-moves";
+const tidyMovesOn = () => $("tidyMoves")?.checked !== false;
+if ($("tidyMoves")) {
+  try { $("tidyMoves").checked = localStorage.getItem(TIDY_KEY) !== "0"; } catch { /* per-device convenience only */ }
+  $("tidyMoves").onchange = (e) => { try { localStorage.setItem(TIDY_KEY, e.target.checked ? "1" : "0"); } catch { /* per-device convenience only */ } };
+}
+/** Releasing a move (index.html's settleDrag): the unit and the units attached with it are tidied (E.tidyUnit), keeping
+    where the player put what was dragged (the one model of a model drag; every model of the unit otherwise), when the
+    engine finds a full solution. Ctrl (or Cmd) on release, or the setting off, skips it. The tidy is its own undo step
+    after the drag's, and is saved with the drag, by the next save. Nothing happens, and nothing is said, during a
+    replay or deployment, while the rules load, or on a unit the player may not move now. */
+window.autoFix = (drag) => {
+  const u = drag && unitById(drag.id);
+  if (!u || replay || drag.skipFix || !tidyMovesOn() || moveRules.notice() || window.canDrag?.(u) === false) return;
+  const st = gs();
+  if (E.deploymentStatus(st).active) return;
+  const midOf = (v, m, i) => v.id + ":" + (m?.mid ?? i + 1);
+  const keep = new Set((drag.modelIndex ?? -1) >= 0 // a model dragged or turned in Model mode
+    ? [midOf(u, u.models[drag.modelIndex], drag.modelIndex)]
+    : membersOf(u).flatMap((v) => (v.models || []).map((m, i) => midOf(v, m, i))));
+  const result = E.tidyUnit(st, u.id, terrain(), { rulesOf: (v) => unitRules(unitById(v.id) || v), zoneOf: warnZones(st), keep });
+  const plan = autoFixPlan({ result, ctrl: !!drag.skipFix, enabled: tidyMovesOn(), allowed: true });
+  if (!plan.apply) return;
+  snap();
+  try { act({ type: "fix_unit", unit: u.id, positions: result.positions }); } catch { history.pop(); return; }
+  for (const v of membersOf(unitById(u.id))) measureOrigin(v);
+  toast(plan.message, 6000, { label: "Undo", run: () => undoAction() });
 };
 /** The readout's Back to start: the whole unit in Unit mode; in Model mode only the model last pressed (greyed out until
     one of this unit's models has been pressed). */
