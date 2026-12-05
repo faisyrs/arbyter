@@ -27,6 +27,16 @@ const objectivesOf = (features) => {
   return list;
 };
 
+/** Footprints of a unit's models that are still standing; slain models waiting to be removed count for nothing. */
+const livePolys = (u) => modelPolygons(u).filter((_, i) => !u.models[i]?.slain);
+/** The unit without its slain models (the unit itself when none is slain). */
+const alive = (u) => (u.models.some((m) => m.slain) ? { ...u, models: u.models.filter((m) => !m.slain) } : u);
+const knownUnit = (state, ref) => {
+  const u = findUnit(state, ref);
+  if (!u) throw new Error("Unknown unit " + ref);
+  return u;
+};
+
 const shaped = (polys) => ({ polys, boxes: polys.map(boxOf) });
 
 /**
@@ -56,7 +66,7 @@ export function planTarget(state, ref, features = [], side = state.turn?.active)
   }
   const u = findUnit(state, ref);
   if (!u) throw new Error("Unknown target: " + ref);
-  return { kind: u.side === side ? "friend" : "enemy", name: u.name, unit: u, ...shaped(modelPolygons(u)) };
+  return { kind: u.side === side ? "friend" : "enemy", name: u.name, unit: u, ...shaped(livePolys(u)) };
 }
 
 /**
@@ -66,13 +76,13 @@ export function planTarget(state, ref, features = [], side = state.turn?.active)
  * when a footprint covers it. Nothing is changed.
  */
 export function targetDistance(placed, target) {
-  const mine = modelPolygons(placed);
+  const mine = livePolys(placed);
   if (target.kind === "point") {
     let best = Infinity;
     for (const poly of mine) best = Math.min(best, pointPoly([target.x, target.y], poly));
     return { distance: best, reached: best < EPS };
   }
-  if (target.kind === "objective" && !target.rings) {
+  if (target.kind === "objective" && !target.rings?.length) {
     const reach = OBJECTIVE_RANGE + OBJECTIVE_MARKER_MM / 25.4 / 2;
     let best = Infinity;
     for (const poly of mine) best = Math.min(best, pointPoly([target.x, target.y], poly));
@@ -103,7 +113,7 @@ export function minCharge(distance) {
 
 const unitsNamed = (state, refs, placed) => {
   if (refs === "enemies") return state.units.filter((u) => u.side !== placed.side && isOnTable(u));
-  return (Array.isArray(refs) ? refs : [refs]).map((r) => findUnit(state, r)).filter((u) => u && u !== placed && u.id !== placed.id && isOnTable(u));
+  return (Array.isArray(refs) ? refs : [refs]).map((r) => knownUnit(state, r)).filter((u) => u !== placed && u.id !== placed.id && isOnTable(u));
 };
 
 /** Does any model of `seers` see any model of `seen`? Stops at the first sight line found. */
@@ -125,16 +135,16 @@ export function conditionFailures(state, ctx, placed, conds = {}, features = [],
   const out = [];
   const fail = (name) => { out.push(name); return opts.stop === true; };
   let mine = null;
-  const polys = () => mine || (mine = modelPolygons(placed));
+  const polys = () => mine || (mine = livePolys(placed));
   if (conds.on_objective === true || conds.on_objective === false) {
     const list = objectivesOf(features);
-    const on = polys().some((poly, i) => !placed.models[i]?.slain && list.some((o) => onObjective(poly, o)));
+    const on = polys().some((poly) => list.some((o) => onObjective(poly, o)));
     if (on !== conds.on_objective && fail("on_objective")) return out;
   }
   const must = conds.must_see;
   if (must) {
-    const target = findUnit(state, must.unit), need = must.at_least ?? 1;
-    const theirs = target ? modelPolygons(target) : [];
+    const target = knownUnit(state, must.unit), need = must.at_least ?? 1;
+    const theirs = livePolys(target);
     let n = 0;
     const mp = polys();
     for (let i = 0; i < mp.length && n < need; i++) {
@@ -146,11 +156,11 @@ export function conditionFailures(state, ctx, placed, conds = {}, features = [],
   }
   if (conds.hide_from != null) {
     const seen = unitsNamed(state, conds.hide_from, placed);
-    if (seen.some((u) => anySees(ctx, modelPolygons(u), polys())) && fail("hide_from")) return out;
+    if (seen.some((u) => anySees(ctx, livePolys(u), polys())) && fail("hide_from")) return out;
   }
   if (conds.cover_from != null) {
-    const shooter = findUnit(state, conds.cover_from);
-    if (shooter && !unitVisibility(ctx, shooter, placed).models.every((m) => m.sees === 0 || m.cover) && fail("cover_from")) return out;
+    const shooter = knownUnit(state, conds.cover_from);
+    if (!unitVisibility(ctx, alive(shooter), alive(placed)).models.every((m) => m.sees === 0 || m.cover) && fail("cover_from")) return out;
   }
   return out;
 }

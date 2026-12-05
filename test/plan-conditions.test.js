@@ -174,3 +174,28 @@ test("the helpers do not change the state or the placed unit", () => {
   E.targetDistance(s.units[0], E.planTarget(s, 2, []));
   assert.equal(JSON.stringify(s), before);
 });
+
+test("slain models count for nothing in the conditions or the distances", () => {
+  const ctx = wallCtx();
+  // The model at y 20 is behind the wall from the enemy; the slain one at y 30 stands in the open.
+  const slainOpen = { models: [{ mid: 1, x: 0, y: 0 }, { mid: 2, x: 8, y: 10, slain: true }] };
+  const s = game([unit(1, "p1", 10, 20, slainOpen), unit(2, "p2", 22, 20)]);
+  assert.deepEqual(E.conditionFailures(s, ctx, s.units[0], { hide_from: [2] }), [], "a slain model in the open does not break hiding");
+  // The enemy's only visible model is slain.
+  const enemy = unit(2, "p2", 22, 20, { models: [{ mid: 1, x: 0, y: 0, slain: true }, { mid: 2, x: 0, y: 8 }] });
+  const s2 = game([unit(1, "p1", 18, 20), enemy]);
+  assert.deepEqual(E.conditionFailures(s2, ctx, s2.units[0], { must_see: { unit: 2 } }), [], "a live enemy model is in view");
+  const s3 = game([unit(1, "p1", 18, 20), unit(2, "p2", 22, 20, { models: [{ mid: 1, x: 0, y: 0, slain: true }] })]);
+  assert.deepEqual(E.conditionFailures(s3, ctx, s3.units[0], { must_see: { unit: 2 } }), ["must_see"], "a slain model is not seen");
+  const s4 = game([unit(1, "p1", 18, 20, { models: [{ mid: 1, x: 0, y: 0, slain: true }] }), unit(2, "p2", 22, 20)]);
+  assert.deepEqual(E.conditionFailures(s4, ctx, s4.units[0], { hide_from: [2] }), [], "a slain model is not seen");
+  const s5 = game([unit(1, "p1", 10, 10), unit(2, "p1", 20, 10, { models: [{ mid: 1, x: 0, y: 0, slain: true }, { mid: 2, x: 5, y: 0 }] })]);
+  near(E.targetDistance(s5.units[0], E.planTarget(s5, 2, [])).distance, 15 - 2 * R);
+});
+
+test("an unknown unit in a condition throws", () => {
+  const s = game([unit(1, "p1", 10, 20), unit(2, "p2", 22, 20)]), ctx = wallCtx();
+  assert.throws(() => E.conditionFailures(s, ctx, s.units[0], { hide_from: ["typo"] }), /Unknown unit typo/);
+  assert.throws(() => E.conditionFailures(s, ctx, s.units[0], { must_see: { unit: "typo" } }), /Unknown unit typo/);
+  assert.throws(() => E.conditionFailures(s, ctx, s.units[0], { cover_from: "typo" }), /Unknown unit typo/);
+});
