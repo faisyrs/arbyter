@@ -1,6 +1,6 @@
 // Engine module: pathgrid. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 import { isOnTable } from "./state.js";
-import { EPS, convexHull, modelCenter, modelDims, modelPolygon, pieceList } from "./geometry.js";
+import { EPS, convexHull, modelCenter, modelDims, modelPolygon, pieceList, polyDistance } from "./geometry.js";
 import { canCrossDense, canCrossSolid, legLegal, legSteps, localBase, place, tidyPath } from "./routes.js";
 
 /* The route finder. A model's poses lie on a grid: its centre on PATH_STEP squares, its heading one of PATH_FACINGS
@@ -156,7 +156,7 @@ function slab(poly, y0, y1) {
   return lo <= hi ? [lo, hi] : null;
 }
 /** A stamp of convex shapes in a pose's own frame (its centre on a cell corner): `any` the runs of cells they touch,
-    `inner` the runs of cells wholly inside one of them, each as [row, first, last, ...]. */
+    `inner` the runs of cells wholly inside one of them, each as [row, first, last, ...]; and the shapes. */
 function stampOf(shapes) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const s of shapes) for (const [x, y] of s) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
@@ -187,11 +187,16 @@ function stampOf(shapes) {
       }
     return Int32Array.from(out);
   };
-  return { any: runs(any), inner: runs(inner) };
+  return { any: runs(any), inner: runs(inner), shapes };
 }
 
 /* ---------- the search ---------- */
 
+const boxOf = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return { x0, y0, x1, y1 };
+};
 const boardSize = (state) => [Number(state.board?.width) || 44, Number(state.board?.height) || 60];
 
 /** The search behind reachMap, with what findRoute needs to explain a failure. */
@@ -213,20 +218,22 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
   const k = Math.ceil((diag / 2 + 2 * PATH_STEP) / CELL) + 1;
   const R = { x0: x0 - k * CELL, y0: y0 - k * CELL, cols: 2 * (cols - 1) + 2 * k, rows: 2 * (rows - 1) + 2 * k };
   R.any = new Uint8Array(R.cols * R.rows); R.full = new Uint8Array(R.cols * R.rows);
-  const obstacles = [];
+  // Every obstacle on the raster, by name for the reasons; enemy bases and solid pieces (`hard`) are tested exactly
+  // where the raster can't tell, and dense pieces (`walls`) are left to legLegal.
+  const obstacles = [], hard = [], walls = [];
   if (!lifted.has("pass_models"))
     for (const e of state.units || []) {
       if (e.side === u.side || !isOnTable(e)) continue;
       for (const em of e.models || []) {
         if (em.slain) continue;
         const poly = modelPolygon(e, em);
-        if (paint(R, poly)) obstacles.push({ name: e.name, kind: "unit", poly });
+        if (paint(R, poly)) { obstacles.push({ name: e.name, kind: "unit", poly }); hard.push({ poly, b: boxOf(poly) }); }
       }
     }
   if (!lifted.has("cross_dense") && !canCrossDense(u))
-    for (const pc of pieceList(ctx)) if (pc.type === "dense" && paint(R, pc.poly, pc.open)) obstacles.push({ name: "the terrain", kind: "terrain", poly: pc.poly });
+    for (const pc of pieceList(ctx)) if (pc.type === "dense" && paint(R, pc.poly, pc.open)) { obstacles.push({ name: "the terrain", kind: "terrain", poly: pc.poly }); walls.push(pc.b); }
   if (!lifted.has("cross_solid") && !canCrossSolid(u))
-    for (const poly of ctx.solid || []) if (paint(R, poly)) obstacles.push({ name: "the terrain", kind: "terrain", poly });
+    for (const poly of ctx.solid || []) if (paint(R, poly)) { obstacles.push({ name: "the terrain", kind: "terrain", poly }); hard.push({ poly, b: boxOf(poly) }); }
   const edges = !lifted.has("off_board");
   if (edges)
     for (let r = 0; r < R.rows; r++)
@@ -248,11 +255,22 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
   });
 
   const pose = (id) => { const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols; return [x0 + col * PATH_STEP, y0 + row * PATH_STEP, angleOf(f)]; };
-  // Is the move from pose `from` (at raster corner rc, rr) to pose `to`, with stamp s, clear?
+  const alone = { ...state, units: [u] }, overlap = (p, q) => p.x0 <= q.x1 + EPS && q.x0 <= p.x1 + EPS && p.y0 <= q.y1 + EPS && q.y0 <= p.y1 + EPS;
+  // Is the move from pose `from` (at raster corner rc, rr) to pose `to`, with stamp s, clear? Where the raster can't
+  // tell, the swept shapes are tested as legIssues tests them: against the board edge, enemy bases and solid pieces
+  // exactly, and against dense walls by legLegal itself.
   const clear = (rc, rr, s, from, to) => {
     if (!meets(anyP, R, rc, rr, s.any, true)) return true;
     if (meets(fullP, R, rc, rr, s.inner, false)) return false;
-    return legLegal(state, u, mi, pose(from), pose(to), ctx, lifted);
+    const [ax, ay] = pose(from);
+    let near = false;
+    for (const shape of s.shapes) {
+      const h = shape.map(([x, y]) => [x + ax, y + ay]), b = boxOf(h);
+      if (edges && (b.x0 < -EPS || b.y0 < -EPS || b.x1 > W + EPS || b.y1 > H + EPS)) return false;
+      for (const o of hard) if (overlap(b, o.b) && polyDistance(h, o.poly) < EPS) return false;
+      near ||= walls.some((w) => overlap(b, w));
+    }
+    return !near || legLegal(alone, u, mi, pose(from), pose(to), ctx, lifted);
   };
 
   const N = cols * rows * F, g = new Float64Array(N).fill(Infinity), pri = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1), done = new Uint8Array(N);

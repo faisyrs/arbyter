@@ -96,3 +96,26 @@ test("the reach map gives a cost for every pose in constant time, and routes to 
   assert.equal(hm.costAt(21.7, 25, 90), 0, "turning in place is free");
   assert.equal(E.reachMap(h, h.units[0], 0, E.terrainContext([]), { deadline: Date.now() - 1 }).complete, false, "out of time");
 });
+
+test("a vehicle goes around a dense piece's walls", () => {
+  const poly = (id, type, ring, extra = {}) => ({ feature_id: id, feature_type: type, geometry: { type: "Polygon", coordinates: [ring] }, ...extra });
+  const ctx = E.terrainContext([poly("p", "dense", sq(16, 23, 24, 27), { catalogue_id: "piece-t" }), poly("p/floor-0", "piece_floor", sq(16, 23, 24, 25), { parent_feature_id: "p" })]);
+  const s = game([hull(20, 20)]), u = s.units[0], r = E.findRoute(s, u, 0, [20, 31, 0], ctx);
+  assert.ok(r.route, r.reason);
+  assert.ok(legal(s, u, r.route, ctx), "every leg passes the sweep check");
+  assert.ok(r.cost > 11, `cost ${r.cost}`);
+  const m = E.reachMap(s, u, 0, ctx, { maxCost: 12 });
+  assert.ok(Math.abs(m.costAt(20, 23.5, 0) - 3.5) < 1e-6, "onto the floor, open from the near side");
+  assert.equal(m.costAt(20, 24.5, 0), Infinity, "into the wall behind it");
+});
+
+test("a model off its unit's centre, in a unit turned 30 degrees, routes from where it stands", () => {
+  const ctx = solid([17, 24.5, 23, 25.5]);
+  const s = game([walker(20, 20, { angle: 30, footprint: { kind: "hull", w: 50.8, l: 76.2 }, models: [{ mid: 1, x: -1, y: 0 }, { mid: 2, x: 2, y: 0.5 }] })]), u = s.units[0];
+  const c = E.modelCenter(u, u.models[1]), m = E.reachMap(s, u, 1, ctx, { maxCost: 14 });
+  assert.equal(m.costAt(c.x, c.y, 30), 0);
+  const r = m.routeTo(c.x, 30, 30);
+  assert.ok(r, "a route round the wall");
+  assert.deepEqual(r[0], [c.x, c.y, 30]);
+  assert.ok(r.slice(1).every((p, i) => E.legLegal(s, u, 1, r[i], p, ctx)));
+});
