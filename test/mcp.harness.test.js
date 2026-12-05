@@ -153,7 +153,7 @@ test("turn brief is compact and complete", async () => {
 
 test("batch proposal: phase, advance + move, damage, score; overrun rejected", async () => {
   const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 25, y: 30 }] });
-  assert.match(bad.error, /allowance/);
+  assert.match(bad.error, /over by/);
   const r = await call("propose_changes", { game_id: "g1", note: "Battle Cry", changes: [
     { op: "phase", to: "movement" }, { op: "advance", unit: "Grunts", roll: 4 }, { op: "move", unit: "Grunts", x: 19, y: 30 },
     { op: "damage", unit: "Riflemen", wounds: 3 }, { op: "score", side: "p1", kind: "primary", delta: 5, reason: "test" },
@@ -410,10 +410,10 @@ test("pile_in / consolidate apply positions with the 3″ allowance; plain pile_
   assert.deepEqual([grunts().x, grunts().y], [12, 30.5], "unit position persisted");
   assert.deepEqual(p.applied, [{ op: "pile_in", unit: "Grunts", moved: 2.06, allowance: 3 }]);
   const far = await call("propose_changes", { game_id: "g1", changes: [{ op: "pile_in", unit: "Grunts", x: 14, y: 30 }] });
-  assert.match(far.error, /allowance 3\.00/);
+  assert.match(far.error, /over by .*\(Move 3″/);
   const offsets = db.game.state.units[0].models.map((m) => ({ x: m.x, y: m.y }));
   offsets[0] = { x: -1.5, y: -2.2 }; // 2.66″ away: more than 2″ from every other model
-  const c = await call("propose_changes", { game_id: "g1", changes: [{ op: "consolidate", unit: "Grunts", models: offsets }] });
+  const c = await call("propose_changes", { game_id: "g1", changes: [{ op: "consolidate", unit: "Grunts", models: offsets, tidy: false }] });
   assert.equal(c.error, undefined, c.error);
   assert.deepEqual([grunts().x, grunts().y, grunts().models[0].x], [10, 30, -1.5], "per-model offsets persisted, unit centre kept");
   assert.equal(c.applied[0].op, "consolidate");
@@ -1051,7 +1051,7 @@ test("a batch with an overrun move and an advance is checked with the same allow
   await withCpRules(async () => {
     db.game.state.turn = { round: 1, active: "p1", first: "p1", phase: "movement", started: true };
     const changes = [{ op: "move", unit: "Grunts", x: 25, y: 30 }, { op: "phase", to: "next" }];
-    assert.match((await call("propose_changes", { game_id: "g1", changes })).error, /allowance/);
+    assert.match((await call("propose_changes", { game_id: "g1", changes })).error, /over by/);
     const r = await call("propose_changes", { game_id: "g1", changes, allow_overrun: true });
     assert.equal(r.error, undefined, r.error);
     assert.equal(db.proposals.at(-1).proposed_state.turn.phase, "shooting");
@@ -1129,4 +1129,121 @@ test("the brief stands when the table's warnings can't be worked out: they are e
     assert.deepEqual(b.warnings, []);
     assert.equal(b.turn.phase, "movement");
   } finally { db.game = saved; }
+});
+
+/** A movement phase of the p1 turn, every unit's move starting where it stands; the game is put back afterwards. */
+const inMovement = async (fn, setup = () => {}) => {
+  const saved = structuredClone(db.game), savedDocs = db.contentDocuments;
+  db.game.state.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  db.game.state.score = { p1: { cp: 2 }, p2: { cp: 0 } };
+  setup(db.game.state);
+  for (const u of db.game.state.units) E_reset(u);
+  try { await fn(); } finally { db.game = saved; db.contentDocuments = savedDocs; db.proposals.length = 0; }
+};
+const overlapping = (st, a, b) => E.modelPolygons(st.units.find((u) => u.name === a)).some((pa) => E.modelPolygons(st.units.find((u) => u.name === b)).some((pb) => E.polyDistance(pa, pb) < 1e-6));
+// The Grunts move 1″ right; their model #6 (row two, first) then lands 0.16″ onto a friendly crate.
+const withCrate = (st) => st.units.push(inf(6, "p1", 11, 32.5, 1, { name: "Crate" }));
+
+test("propose_move tidies an overlapping model and reports tidied", async () => {
+  await inMovement(async () => {
+    const r = await call("propose_move", { game_id: "g1", unit: "Grunts", x: 11, y: 30 });
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(r.tidied?.length, 1, JSON.stringify(r));
+    assert.equal(r.tidied[0].unit, "Grunts");
+    assert.ok(r.tidied[0].nudged >= 1, JSON.stringify(r.tidied));
+    const st = db.proposals.at(-1).proposed_state;
+    assert.ok(!overlapping(st, "Grunts", "Crate"), "the overlap is gone");
+    assert.equal(st.units.find((u) => u.name === "Crate").x, 11, "the other unit never moves");
+    assert.ok(!/overlaps/.test(r.warning || ""), "no stale overlap warning: " + r.warning);
+    assert.ok(st.journal.some((j) => j.action.type === "fix_unit" && j.by === "ai"), "the tidy is journaled as the AI's");
+    assert.match(db.proposals.at(-1).note, /tidied Grunts/);
+  }, withCrate);
+});
+
+test("tidy:false proposes the positions as given", async () => {
+  await inMovement(async () => {
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30, tidy: false }] });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.tidied, []);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.ok(overlapping(st, "Grunts", "Crate"), "the overlap stays");
+    assert.ok(r.warnings.some((w) => /Grunts overlaps Crate/.test(w)), JSON.stringify(r.warnings));
+    const m = await call("propose_move", { game_id: "g1", unit: "Grunts", x: 11, y: 30, tidy: false });
+    assert.deepEqual(m.tidied, []);
+  }, withCrate);
+});
+
+test("an advance without a roll gets a server roll from 1 to 6", async () => {
+  await inMovement(async () => {
+    const rolls = new Set();
+    for (let k = 0; k < 12; k++) {
+      const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }] });
+      assert.equal(r.error, undefined, r.error);
+      const st = db.proposals.at(-1).proposed_state, e = st.log.find((x) => x.kind === "advance");
+      const roll = e.dice[0];
+      assert.ok(Number.isInteger(roll) && roll >= 1 && roll <= 6, String(roll));
+      assert.equal(st.journal.find((j) => j.action.type === "advance").action.roll, roll, "the roll is recorded in the change");
+      assert.equal(st.units[0].bonus, roll);
+      rolls.add(roll);
+    }
+    assert.ok(rolls.size > 1, "the rolls vary");
+  });
+});
+
+test("advance_reroll through propose_changes logs both rolls", async () => {
+  await inMovement(async () => {
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", roll: 1 }, { op: "advance_reroll", unit: "Grunts", via: "stratagem" }] });
+    assert.equal(r.error, undefined, r.error);
+    const st = db.proposals.at(-1).proposed_state, e = st.log.find((x) => x.kind === "advance_reroll");
+    assert.equal(e.from, 1);
+    assert.ok(e.to >= 1 && e.to <= 6, String(e.to));
+    assert.equal(st.score.p1.cp, 1, "the stratagem re-roll costs 1 CP");
+    // reroll on the advance itself: the unit's rule when it has one (the army rule Battle Cry), otherwise the 1 CP stratagem.
+    const a = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", reroll: true }] });
+    assert.equal(a.error, undefined, a.error);
+    const s2 = db.proposals.at(-1).proposed_state;
+    assert.equal(s2.log.filter((x) => x.kind === "advance").length, 1);
+    const rr = s2.log.find((x) => x.kind === "advance_reroll");
+    assert.equal(rr.via, "Battle Cry");
+    assert.equal(s2.score.p1.cp, 2, "a rule's re-roll is free");
+    // A threshold re-rolls only a roll below it.
+    const t = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", roll: 5, reroll: 4 }] });
+    assert.equal(t.error, undefined, t.error);
+    assert.ok(!db.proposals.at(-1).proposed_state.log.some((x) => x.kind === "advance_reroll"), "a 5 is kept when re-rolling below 4");
+  });
+});
+
+test("the movement brief lists advance_rerolls for a unit with such a rule", async () => {
+  await inMovement(async () => {
+    const b = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(b.error, undefined, b.error);
+    assert.deepEqual(b.yours.find((u) => u.name === "Grunts").advance_rerolls, ["Battle Cry"], "the army rule re-rolls Advance rolls");
+    assert.equal(b.enemy.find((u) => u.name === "Riflemen").advance_rerolls, undefined, "only your own units");
+    db.game.state.turn.phase = "shooting";
+    const s = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(s.yours.find((u) => u.name === "Grunts").advance_rerolls, undefined, "only in the Movement phase");
+    db.game.state.turn.phase = "movement";
+    const rules = structuredClone(db.contentDocuments.find((d) => d.key === "rules").body);
+    rules.factions.marauders.army = rules.factions.marauders.army.filter((r) => !/Advance/.test(r.summary));
+    db.contentDocuments = [{ key: "rules", body: rules }, db.contentDocuments.find((d) => d.key === "abilities")];
+    const none = await call("get_turn_brief", { game_id: "g1", side: "p1" });
+    assert.equal(none.yours.find((u) => u.name === "Grunts").advance_rerolls, undefined, "nothing listed without such a rule");
+    // Without such a rule, reroll on an advance pays the 1 CP stratagem.
+    const a = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", reroll: true }] });
+    assert.equal(a.error, undefined, a.error);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.equal(st.log.find((x) => x.kind === "advance_reroll").via, "stratagem");
+    assert.equal(st.score.p1.cp, 1);
+  });
+});
+
+test("a move over its allowance warns by how much", async () => {
+  await inMovement(async () => {
+    const bad = await call("propose_move", { game_id: "g1", unit: "Grunts", x: 20, y: 30 });
+    assert.match(bad.error, /over by 4″ \(Move 6″, used 10″\)/);
+    const r = await call("propose_changes", { game_id: "g1", allow_overrun: true, changes: [{ op: "move", unit: "Grunts", x: 20, y: 30 }] });
+    assert.equal(r.error, undefined, r.error);
+    assert.ok(r.warnings.some((w) => /^Grunts moves over by 4″ \(Move 6″, used 10″\)/.test(w)), JSON.stringify(r.warnings));
+    assert.equal(db.proposals.at(-1).proposed_state.units[0].x, 20, "an overrun the AI allowed is not pulled back by the tidy");
+  });
 });

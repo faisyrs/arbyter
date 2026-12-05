@@ -21,11 +21,12 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    under the cap after holding back the CP the round's second command phase still owes; one that doesn't fit is offered,
    its reason saying it is over the cap) and
    `costReminders` (rules that change stratagem costs, your army's and the opponent's, the latter with `side` and `opponent: true`;
-   nothing is enforced). In a command phase the `readme` names the offers that
+   nothing is enforced). In your Movement phase each of your units that has a rule letting it re-roll Advance rolls lists
+   those rules' names in `advance_rerolls`. In a command phase the `readme` names the offers that
    are not automatic. If the rules or datasheets fail to load, the brief still answers: `cp` keeps the numbers and has no offers or cost reminders.
 2. Look up only what you need: `find_targets`, `measure`, `check_visibility`, `objective_control`, `get_datasheet`, `get_applicable_scoring`,
    `get_stratagems` (e.g. `{game_id, unit, now: true}` for what that unit can use right now; or `{side, phase, turn, tags, query}`).
-3. Stage everything for the phase in one `propose_changes` call (move, advance, charge, pile_in, consolidate, location, deploy, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
+3. Stage everything for the phase in one `propose_changes` call (move, advance, advance_reroll, charge, pile_in, consolidate, location, deploy, damage, attack, remove_models, destroy, effect, score, phase, set, stratagem).
    A new proposal replaces the AI's earlier pending ones (they are marked withdrawn), so to revise a proposal, propose
    again; pass `keep_pending: true` to leave them standing. `withdraw_proposal` cancels one, or all, without proposing.
    Deploying, arriving or going into reserves takes a unit's attached leaders and support characters along: they are
@@ -58,6 +59,20 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    through Squad A (models 1–3, leg 2)` or `Unit: crosses 2 dense walls (model 1, leg 1)`. A move costs the straight
    line when that is clear, else its route, and that cost is the one checked against the allowance and logged.
    Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules: a unit disembarking from a transport that walked on this turn must also be wholly within 6″ of a battlefield edge). Hard errors reject the batch; warnings are returned.
+   A move over its allowance says by how much: `Unit moves over by 4″ (Move 6″, used 10″)`, an error unless `allow_overrun`.
+   After the changes apply, each unit a `move`, `pile_in`, `consolidate` or `location` arrival put on the table is tidied
+   as the board tidies a player's drag (`E.tidyUnit`): every model of the unit and its attached members is kept where
+   the AI put it where that is legal, and models are nudged only off overlaps, terrain, the board edge, illegal
+   engagement or out of coherency. Only a full solution is applied, as the AI's `fix_unit` in the proposal's journal;
+   otherwise the positions stand as given, with their warnings. A move over its allowance (with `allow_overrun`) is not
+   tidied. The result's `tidied` lists `{unit, nudged}` (`propose_move` and `propose_location` too), the proposal note
+   names them, and the warnings the tidy resolved are dropped. `tidy: false` on a change (or `propose_move`) proposes
+   the positions exactly as given.
+   `advance` takes `roll`, the D6; left out, the server rolls it before applying, so the change records the roll (give
+   it only for real dice). `reroll: true` re-rolls it once, or `reroll: n` only a roll below n. `advance_reroll`
+   (`unit`, optional `roll` and `via`) re-rolls an Advance already made. Either re-roll uses `via`: a rule's name (from
+   `advance_rerolls`), or `stratagem`, which spends 1 CP; left out, the unit's first such rule, else the stratagem. A
+   roll is re-rolled once, and the log shows both rolls.
    `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in
    the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.
    `charge` takes `roll` or the two `dice`, and an optional declared `target` (default: the nearest enemy). `stratagem` takes `side`, `name`,

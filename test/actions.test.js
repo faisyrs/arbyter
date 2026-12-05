@@ -195,9 +195,9 @@ test("model_routes give each model its own corners; unit corners shift by the mo
 test("a move costing more than the allowance by its route fails unless allow_overrun", () => {
   const s = started([inf(1, "p1", 10, 10, 1), inf(2, "p2", 13, 10, 1)]);
   const a = { type: "move", unit: "U1", x: 16, y: 10, route: [[13, 14]] };
-  assert.throws(() => E.apply(s, a), /moves 10\.00″ > allowance 6\.00″/);
+  assert.throws(() => E.apply(s, a), /moves over by 4″ \(Move 6″, used 10″\)/);
   const r = E.apply(s, a, {}, { allow_overrun: true });
-  assert.ok(r.warnings.some((w) => /U1 moves 10\.00″ > allowance/.test(w)), JSON.stringify(r.warnings));
+  assert.ok(r.warnings.some((w) => /U1 moves over by 4″/.test(w)), JSON.stringify(r.warnings));
   assert.equal(r.applied[0].moved, 10);
 });
 

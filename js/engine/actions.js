@@ -101,7 +101,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
       u.moveCost = chk.cost; u.moveCostAt = E.centresOf(u);
       used = chk.cost; allow = chk.allowance;
       for (const t of E.issueLines({ issues: chk.issues.filter((is) => is.check !== "allowance") })) warnings.push(u.name + ": " + t);
-      if (allow != null && used > allow + 1e-6) { /* no allowance (Move "-", e.g. AIRCRAFT): no check */ const t = u.name + " moves " + used.toFixed(2) + "″ > allowance " + allow.toFixed(2) + "″"; if (opts.allow_overrun) warnings.push(t); else fail(t); }
+      if (allow != null && used > allow + 1e-6) { /* no allowance (Move "-", e.g. AIRCRAFT): no check */ const t = u.name + " moves over by " + E.round2(used - allow) + "″ (Move " + E.round2(allow) + "″, used " + E.round2(used) + "″)"; if (opts.allow_overrun) warnings.push(t); else fail(t); }
     }
     if (u.vehicle) u.trail = [[u.origin.x, u.origin.y], [u.x, u.y]];
     const W = Number(state.board.width), H = Number(state.board.height);

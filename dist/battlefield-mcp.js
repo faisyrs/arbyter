@@ -851,7 +851,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
       allow = chk.allowance;
       for (const t of issueLines({ issues: chk.issues.filter((is) => is.check !== "allowance") })) warnings.push(u.name + ": " + t);
       if (allow != null && used > allow + 1e-6) {
-        const t = u.name + " moves " + used.toFixed(2) + "\u2033 > allowance " + allow.toFixed(2) + "\u2033";
+        const t = u.name + " moves over by " + round2(used - allow) + "\u2033 (Move " + round2(allow) + "\u2033, used " + round2(used) + "\u2033)";
         if (opts.allow_overrun) warnings.push(t);
         else fail(t);
       }
@@ -1891,7 +1891,7 @@ var NOTE_TOOL_GROUPS = { move: MOVE_TOOLS, shoot: ["find_targets", "check_visibi
 var PHASE_GUIDE = {
   deployment: { yours: "Deployment: get_map for zones; propose_deployment for the whole army; remember units that deploy forward or move before the battle, and units kept in reserves.", opponents: "Opponent deploying: note where their threats are." },
   command: { yours: "Command phase: CP gained; nerve tests for units below half strength; check command-phase abilities/stratagems (search_rules now=true) and what scores now (get_applicable_scoring).", opponents: "Opponent's Command phase: note their CP and any shaken units." },
-  movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
+  movement: { yours: "Movement: plan every move, then ONE propose_changes. Consider Advance, Fall Back, reserves arriving (more than 8\u2033 from enemies), objectives (objective_control) and coherency; search_rules event=['normal_move','advance','ingress'] for unit tricks. A goal beyond Move, or through terrain: Advance (server rolls; re-roll if advance_rerolls lists a rule, or for 1 CP). Moves are tidied unless tidy:false; a move over its allowance says by how much.", opponents: "Opponent's Movement: end-of-phase reactions (reaction fire, quick arrivals) \u2014 get_stratagems turn=opponents phase=movement." },
   shooting: { yours: "Shooting: for each unit find_targets (equipped weapons, per-model line of sight), then search_rules {unit, event:['select_to_shoot']} and get_stratagems now=true before proposing the damage you inflict. Propose it as attack with your save dice (saves, ap, damage): the engine allocates it by group.", opponents: "Opponent's Shooting: when your units are targeted consider defensive rules/stratagems (search_rules event=['targeted'] turn=opponents). The player applies damage to you." },
   charge: { yours: "Charge: charge roll 2D6 vs distance (enemies within 12\u2033); check modifiers (search_rules event=['charge']) and the risk of reaction fire.", opponents: "Opponent's Charge: counter-charge / reaction fire options \u2014 get_stratagems phase=charge turn=opponents." },
   fight: { yours: "Fight: chargers fight first, then alternate; pile in and consolidate 3\u2033; search_rules event=['select_to_fight'] and melee stratagems. Propose damage as attack with your save dice (saves, ap, damage).", opponents: "Opponent's Fight: you still fight with engaged units in alternation; check melee and defensive stratagems." },
@@ -2330,6 +2330,10 @@ function tagRule(rule) {
   rule.turn ??= turnFromText(txt);
   rule._tagged = true;
   return rule;
+}
+function advanceRerollRules(rules) {
+  const re = /re-?roll[^.]*advance roll|advance roll[^.]*re-?roll/i;
+  return (rules || []).filter((r) => (r.tags || []).includes("advance_reroll") || re.test([r.summary, r.text, r.when_text, r.target_text].filter(Boolean).join(" ")));
 }
 function weaponAbilityNames(sheet, kind) {
   const out = /* @__PURE__ */ new Set();
@@ -3496,8 +3500,451 @@ function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
   }
   return [...byUnit.keys()];
 }
+var GAP = 0.02;
+var HULL_STEPS = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3];
+var MAX_ITER = 60;
 var DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos(k * Math.PI / 12), Math.sin(k * Math.PI / 12)]);
 var RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25), ...Array.from({ length: 12 }, (_, k) => 6.5 + k * 0.5)];
+var boundsOf2 = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return { x0, y0, x1, y1 };
+};
+function inRadius(conv, cx = 0, cy = 0) {
+  if (conv.length < 3) return 0;
+  const area = conv.reduce((t, p, i) => {
+    const q = conv[(i + 1) % conv.length];
+    return t + p[0] * q[1] - q[0] * p[1];
+  }, 0), sign = area < 0 ? -1 : 1;
+  let r = Infinity;
+  conv.forEach((p, i) => {
+    const q = conv[(i + 1) % conv.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy);
+    if (l > 1e-12) r = Math.min(r, sign * (dx * (cy - p[1]) - dy * (cx - p[0])) / l);
+  });
+  return Math.max(0, r);
+}
+var within = (a, b, limit) => {
+  const cd = Math.hypot(a.c.x - b.c.x, a.c.y - b.c.y);
+  if (cd - a.r - b.r > limit) return false;
+  if (cd - a.rin - b.rin <= limit) return true;
+  return polyDistance(typeof a.poly === "function" ? a.poly() : a.poly, typeof b.poly === "function" ? b.poly() : b.poly) <= limit;
+};
+var boxGap2 = (a, b) => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
+function separation(a, b, m = 0) {
+  let best = null;
+  for (const p of [a, b])
+    for (let i = 0; i < p.length; i++) {
+      const q = p[(i + 1) % p.length], dx = q[0] - p[i][0], dy = q[1] - p[i][1], l = Math.hypot(dx, dy);
+      if (l < 1e-9) continue;
+      const x = -dy / l, y = dx / l;
+      let al = Infinity, ah = -Infinity, bl = Infinity, bh = -Infinity;
+      for (const v of a) {
+        const t = v[0] * x + v[1] * y;
+        al = Math.min(al, t);
+        ah = Math.max(ah, t);
+      }
+      for (const v of b) {
+        const t = v[0] * x + v[1] * y;
+        bl = Math.min(bl, t);
+        bh = Math.max(bh, t);
+      }
+      const left = ah - bl, right = bh - al;
+      if (left <= -m || right <= -m) return null;
+      const d = Math.min(left, right), sign = left < right ? -1 : 1;
+      if (!best || d < best.d) best = { x: x * sign, y: y * sign, d };
+    }
+  return best;
+}
+function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null } = {}) {
+  const ruleFor = rulesOf || (() => rules);
+  const u0 = (state2.units || []).find((v) => sameId(v.id, unitId));
+  if (!u0 || !isOnTable(u0)) return { ok: false, positions: [], issues: [{ text: "The unit is not on the table", unit: unitId, mid: null }] };
+  const group = unitMembers(state2, u0).filter(isOnTable), ids = new Set(group.map((v) => String(v.id)));
+  const W = Number(state2.board?.width) || 44, H = Number(state2.board?.height) || 60;
+  const ER = ENGAGEMENT_RANGE, RANGE = RULESET.coherency.range, SPREAD = RULESET.coherency.maxSpread;
+  const deploying = deploymentStatus(state2).active;
+  const EDGE_NAME = ["left", "right", "top", "bottom"];
+  const placeRule = (v) => {
+    if (deploying || !settingUp(state2, v)) return null;
+    const how = canonicalArrival(v.arrivalMethod), band = RULESET.reserves.edgeBand;
+    if (how === "disembark") {
+      const from = v.arrival?.from ?? v.transportId, carrier = (state2.units || []).find((w) => sameId(w.id, from) && isOnTable(w));
+      if (!carrier) return {};
+      return { hull: v.arrival?.hull ?? modelPolygons(carrier), carrier: carrier.name, near: RULESET.disembark, band: walkedOnThisTurn(state2, carrier) ? band : null };
+    }
+    if (how === "deploy reserves") return { band, enemy: RULESET.reserves.enemyDistance };
+    if (how === "drop in" || how === "quick arrival") return { enemy: RULESET.reserves.enemyDistance };
+    return null;
+  };
+  const members = group.map((v) => {
+    const kind = moveType(state2, v), { lifted } = moveLifts(ruleFor(v) ?? [], kind, v.moveTicks || []);
+    const place2 = placeRule(v), hasOrigin = !!v.origin && v.origin.models?.length === v.models.length, al = place2 ? null : allowance(v);
+    const mc = hasOrigin && al != null ? moveCost(state2, v, ctx, lifted) : null;
+    const leaves = kind === "fall_back" && (v.moveKind === "fall_back" || awayFromStart(v)) || !!place2;
+    return {
+      v,
+      kind,
+      routes: routesOf(v),
+      zone: deploying ? zoneOf(v) || null : null,
+      lifted,
+      terrain: !lifted.has("end_terrain"),
+      engage: !lifted.has("end_engaged") && (END_ENGAGED_KINDS.includes(kind) || !!place2),
+      leaves,
+      place: place2,
+      hasOrigin,
+      al,
+      mc
+    };
+  });
+  const items = [];
+  for (const mem of members)
+    mem.v.models.forEach((m, i) => {
+      if (m.slain) return;
+      const c = modelCenter(mem.v, m), shape = modelPolygon(mem.v, m).map(([x, y]) => [x - c.x, y - c.y]);
+      const origin = mem.hasOrigin ? mem.v.origin.models[i] : c, used = mem.mc?.models[i];
+      const straight = !used || used.used === "straight" || (mem.routes[i]?.length ?? 0) <= 2;
+      const anchor = straight ? { x: origin.x, y: origin.y } : { x: c.x, y: c.y };
+      const limit = mem.al == null ? Infinity : straight ? mem.al : Math.max(0, mem.al - used.cost);
+      const xs = shape.map((p) => p[0]), ys = shape.map((p) => p[1]);
+      items.push({
+        mem,
+        v: mem.v,
+        i,
+        kept: !!keep?.has(String(mem.v.id) + ":" + midOf2(mem.v, i)),
+        origin: { x: origin.x, y: origin.y },
+        mid: midOf2(mem.v, i),
+        shape,
+        conv: convexHull(shape),
+        r: Math.max(...shape.map(([x, y]) => Math.hypot(x, y))),
+        rin: inRadius(convexHull(shape)),
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minY: Math.min(...ys),
+        maxY: Math.max(...ys),
+        p0: c,
+        anchor,
+        limit
+      });
+    });
+  const positionsOf = (ps) => items.map((it, k) => ({ unit: it.v.id, mid: it.mid, x: ps[k].x, y: ps[k].y }));
+  if (!items.length) return { ok: true, moved: false, positions: [], issues: [] };
+  const edges = edgeDistances(W, H);
+  for (const mem of members) {
+    if (mem.place?.band == null) continue;
+    const pts = items.filter((it) => it.mem === mem).flatMap((it) => it.shape.map(([x, y]) => [x + it.p0.x, y + it.p0.y]));
+    const worst = edges.map((f) => Math.max(...pts.map(f)));
+    mem.edge = worst.indexOf(Math.min(...worst));
+  }
+  const placeOff = (mem, poly, margin = 1e-3) => {
+    const pl = mem.place;
+    if (!pl) return null;
+    if (pl.hull && poly.some((q) => Math.min(...pl.hull.map((h) => pointPoly(q, h))) > pl.near - margin)) return "not wholly within " + pl.near + "\u2033 of " + pl.carrier;
+    if (pl.band != null && poly.some((q) => edges[mem.edge](q) > pl.band - margin)) return "not wholly within " + pl.band + "\u2033 of the " + EDGE_NAME[mem.edge] + " battlefield edge";
+    return null;
+  };
+  const maxR = Math.max(...items.map((it) => it.r)), reach = 12 + ER + maxR;
+  const area = { x0: Math.min(...items.map((it) => it.p0.x)) - reach, y0: Math.min(...items.map((it) => it.p0.y)) - reach, x1: Math.max(...items.map((it) => it.p0.x)) + reach, y1: Math.max(...items.map((it) => it.p0.y)) + reach };
+  const others = [];
+  for (const v of state2.units || []) {
+    if (ids.has(String(v.id)) || !isOnTable(v)) continue;
+    for (const m of v.models || []) {
+      if (m.slain) continue;
+      const poly = modelPolygon(v, m), b = boundsOf2(poly);
+      if (boxGap2(b, area) > 0) continue;
+      const conv = convexHull(poly), c = { x: poly.reduce((t, p) => t + p[0], 0) / poly.length, y: poly.reduce((t, p) => t + p[1], 0) / poly.length };
+      others.push({ poly, conv, b, c, r: Math.max(...poly.map(([x, y]) => Math.hypot(x - c.x, y - c.y))), rin: inRadius(conv, c.x, c.y), enemy: v.side !== u0.side, unit: String(v.id), name: v.name });
+    }
+  }
+  const engagedAt = (it, p) => others.filter((o) => o.enemy && within({ c: p, r: it.r, rin: it.rin, poly: it.shape.map(([x, y]) => [x + p.x, y + p.y]) }, o, ER + EPS)).map((o) => o.unit);
+  const inCombatAlready = state2.turn?.phase !== "movement";
+  for (const it of items) {
+    const now = engagedAt(it, it.p0);
+    it.engagedWith = it.mem.leaves ? /* @__PURE__ */ new Set() : /* @__PURE__ */ new Set([...engagedAt(it, it.origin), ...inCombatAlready ? now : []]);
+    it.stay = [...new Set(now.filter((id) => it.engagedWith.has(id)))].map((id) => others.filter((o) => o.unit === id));
+  }
+  const outline = convexHull(items.flatMap((it) => [it.p0, it.origin].flatMap((p) => it.shape.map(([x, y]) => [x + p.x, y + p.y]))));
+  const mid0 = outline.reduce((s, p) => ({ x: s.x + p[0] / outline.length, y: s.y + p[1] / outline.length }), { x: 0, y: 0 });
+  const planes = outline.length < 3 ? [] : outline.map((p, i) => {
+    const q = outline[(i + 1) % outline.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1;
+    let x = dy / l, y = -dx / l, c = x * p[0] + y * p[1];
+    if (x * mid0.x + y * mid0.y > c) {
+      x = -x;
+      y = -y;
+      c = -c;
+    }
+    return { x, y, c };
+  });
+  const sup = items.map((it) => planes.map((h) => Math.max(...it.shape.map((v) => v[0] * h.x + v[1] * h.y))));
+  const polyAt = (k, p) => items[k].shape.map(([x, y]) => [x + p.x, y + p.y]);
+  const convAt = (k, p) => items[k].conv.map(([x, y]) => [x + p.x, y + p.y]);
+  const disc = (k, p) => ({ c: p, r: items[k].r, rin: items[k].rin, poly: () => polyAt(k, p) });
+  const boxAt = (k, p) => ({ x0: p.x + items[k].minX, y0: p.y + items[k].minY, x1: p.x + items[k].maxX, y1: p.y + items[k].maxY });
+  const admissible = (k, p, grow) => {
+    const it = items[k];
+    if (p.x + it.minX < -1e-9 || p.y + it.minY < -1e-9 || p.x + it.maxX > W + 1e-9 || p.y + it.maxY > H + 1e-9) return false;
+    if (Math.hypot(p.x - it.anchor.x, p.y - it.anchor.y) > it.limit + 1e-7) return false;
+    return planes.every((h, n) => p.x * h.x + p.y * h.y + sup[k][n] <= h.c + grow + 1e-6);
+  };
+  const project = (k, p, grow) => {
+    const it = items[k];
+    for (let round = 0; round < 5; round++) {
+      planes.forEach((h, n) => {
+        const d2 = p.x * h.x + p.y * h.y + sup[k][n] - h.c - grow;
+        if (d2 > 0) {
+          p.x -= d2 * h.x;
+          p.y -= d2 * h.y;
+        }
+      });
+      p.x = Math.max(-it.minX, Math.min(W - it.maxX, p.x));
+      p.y = Math.max(-it.minY, Math.min(H - it.maxY, p.y));
+      const dx = p.x - it.anchor.x, dy = p.y - it.anchor.y, d = Math.hypot(dx, dy);
+      if (d > it.limit) {
+        const s = d > 0 ? it.limit / d : 0;
+        p.x = it.anchor.x + dx * s;
+        p.y = it.anchor.y + dy * s;
+      }
+    }
+  };
+  const blocked = (k, p) => {
+    const it = items[k], d = disc(k, p), b = boxAt(k, p);
+    for (const o of others) {
+      const g = boxGap2(b, o.b);
+      if (g <= GAP && within(d, o, GAP / 2)) return true;
+      if (o.enemy && it.mem.engage && !it.engagedWith.has(o.unit) && g <= ER + GAP && within(d, o, ER + GAP)) return true;
+      const keep2 = it.mem.place?.enemy;
+      if (o.enemy && keep2 != null && g <= keep2 + GAP && within(d, o, keep2 + GAP)) return true;
+    }
+    if (it.mem.place && placeOff(it.mem, polyAt(k, p))) return true;
+    if (it.stay.some((foe) => !foe.some((o) => boxGap2(b, o.b) <= ER && within(d, o, ER)))) return true;
+    if (it.mem.zone && !footprintWithin(polyAt(k, p), it.mem.zone)) return true;
+    return it.mem.terrain && footprintTerrain(ctx, polyAt(k, p)).length > 0;
+  };
+  const touching = (j2, k, ps) => within(disc(j2, ps[j2]), disc(k, ps[k]), EPS);
+  const escape = (k, ps, grow) => {
+    const it = items[k], p = ps[k], cap = it.limit + Math.hypot(p.x - it.anchor.x, p.y - it.anchor.y);
+    for (const r of RADII) {
+      if (r > cap + 1e-9) break;
+      let best2 = null;
+      for (const [dx, dy] of DIRS) {
+        const q = { x: p.x + dx * r, y: p.y + dy * r };
+        if (!admissible(k, q, grow) || blocked(k, q)) continue;
+        const save = ps[k];
+        ps[k] = q;
+        let over = 0;
+        for (let j2 = 0; j2 < items.length; j2++) if (j2 !== k && touching(j2, k, ps)) over++;
+        ps[k] = save;
+        const score = over * 1e6 + Math.hypot(q.x - it.anchor.x, q.y - it.anchor.y);
+        if (!best2 || score < best2.score) best2 = { q, score };
+      }
+      if (best2) return best2.q;
+    }
+    return null;
+  };
+  const nearestMate = (k, ps) => {
+    let best2 = [-1, Infinity];
+    const dk = disc(k, ps[k]);
+    for (let j2 = 0; j2 < items.length; j2++) {
+      if (j2 === k) continue;
+      const cd = Math.hypot(ps[j2].x - ps[k].x, ps[j2].y - ps[k].y), lo = cd - items[j2].r - items[k].r;
+      if (lo >= best2[1]) continue;
+      if (within(dk, disc(j2, ps[j2]), RANGE + EPS)) return [j2, Math.max(0, lo)];
+      best2 = [j2, lo];
+    }
+    return best2;
+  };
+  const problems = (ps, grow) => {
+    let n = 0;
+    for (let k = 0; k < items.length; k++) {
+      if (!admissible(k, ps[k], grow) || blocked(k, ps[k])) n++;
+      for (let j2 = k + 1; j2 < items.length; j2++) if (touching(j2, k, ps)) n++;
+      if (items.length > 1 && nearestMate(k, ps)[1] > RANGE + EPS) n++;
+    }
+    for (let k = 0; k < items.length; k++)
+      for (let j2 = k + 1; j2 < items.length; j2++)
+        if (Math.hypot(ps[j2].x - ps[k].x, ps[j2].y - ps[k].y) - items[j2].r - items[k].r > SPREAD) {
+          n++;
+          k = items.length;
+          break;
+        }
+    return n;
+  };
+  const moved = (ps) => ps.reduce((s, p, k) => s + Math.hypot(p.x - items[k].p0.x, p.y - items[k].p0.y) * (items[k].kept ? 10 : 1), 0);
+  const solve = (grow) => {
+    const ps = items.map((it) => ({ ...it.p0 }));
+    for (let iter = 0; iter < MAX_ITER; iter++) {
+      const before = ps.map((p) => ({ ...p }));
+      for (let k = 0; k < items.length; k++)
+        for (let j2 = k + 1; j2 < items.length; j2++) {
+          if (Math.hypot(ps[j2].x - ps[k].x, ps[j2].y - ps[k].y) >= items[j2].r + items[k].r + GAP) continue;
+          const s = separation(convAt(k, ps[k]), convAt(j2, ps[j2]), GAP / 2);
+          if (!s) continue;
+          const d = s.d + GAP;
+          if (items[k].kept !== items[j2].kept) {
+            const [a, sign] = items[k].kept ? [j2, -1] : [k, 1], q = { x: ps[a].x + sign * s.x * d, y: ps[a].y + sign * s.y * d };
+            if (!blocked(a, q)) {
+              ps[a] = q;
+              project(a, ps[a], grow);
+              continue;
+            }
+          }
+          const kq = { x: ps[k].x + s.x * d / 2, y: ps[k].y + s.y * d / 2 }, jq = { x: ps[j2].x - s.x * d / 2, y: ps[j2].y - s.y * d / 2 };
+          const kb = blocked(k, kq), jb = blocked(j2, jq);
+          if (kb && !jb) ps[j2] = { x: ps[j2].x - s.x * d, y: ps[j2].y - s.y * d };
+          else if (jb && !kb) ps[k] = { x: ps[k].x + s.x * d, y: ps[k].y + s.y * d };
+          else {
+            ps[k] = kq;
+            ps[j2] = jq;
+          }
+          project(k, ps[k], grow);
+          project(j2, ps[j2], grow);
+        }
+      for (let k = 0; k < items.length; k++) {
+        const b = boxAt(k, ps[k]);
+        for (const o of others) {
+          if (boxGap2(b, o.b) > GAP) continue;
+          const s = separation(convAt(k, ps[k]), o.conv, GAP / 2);
+          if (s) {
+            ps[k].x += s.x * (s.d + GAP);
+            ps[k].y += s.y * (s.d + GAP);
+          }
+        }
+        project(k, ps[k], grow);
+        if (blocked(k, ps[k])) {
+          const q = escape(k, ps, grow);
+          if (q) ps[k] = q;
+        }
+        if (items.length > 1) {
+          const [j2, gap] = nearestMate(k, ps);
+          if (j2 >= 0 && gap > RANGE + EPS) {
+            const step = gap - RANGE + 0.1;
+            const toward = (a, b2) => {
+              const dx = ps[b2].x - ps[a].x, dy = ps[b2].y - ps[a].y, l = Math.hypot(dx, dy) || 1, q = { x: ps[a].x + dx / l * step, y: ps[a].y + dy / l * step };
+              project(a, q, grow);
+              if (blocked(a, q)) return false;
+              ps[a] = q;
+              return true;
+            };
+            if (!(items[k].kept && !items[j2].kept && toward(j2, k))) toward(k, j2);
+          }
+        }
+      }
+      if (items.length > 1) {
+        let w = null;
+        for (let k = 0; k < items.length; k++) for (let j2 = k + 1; j2 < items.length; j2++) {
+          const sp = Math.hypot(ps[j2].x - ps[k].x, ps[j2].y - ps[k].y) - items[j2].r - items[k].r;
+          if (sp > SPREAD + EPS && (!w || sp > w.sp)) w = { k, j: j2, sp };
+        }
+        const toward = (a, b, step) => {
+          const dx = ps[b].x - ps[a].x, dy = ps[b].y - ps[a].y, l = Math.hypot(dx, dy) || 1, q = { x: ps[a].x + dx / l * step, y: ps[a].y + dy / l * step };
+          project(a, q, grow);
+          if (blocked(a, q)) return false;
+          ps[a] = q;
+          return true;
+        };
+        if (w && items[w.k].kept !== items[w.j].kept) {
+          const [a, b] = items[w.k].kept ? [w.j, w.k] : [w.k, w.j];
+          if (toward(a, b, w.sp - SPREAD + 0.1)) w = null;
+        }
+        if (w) for (const [a, b] of [[w.k, w.j], [w.j, w.k]]) toward(a, b, (w.sp - SPREAD) / 2 + 0.05);
+      }
+      if (!problems(ps, grow)) break;
+      if (ps.every((p, k) => Math.hypot(p.x - before[k].x, p.y - before[k].y) < 1e-4)) break;
+    }
+    return ps;
+  };
+  const legKey = (is) => is.check + "|" + (is.against ?? "") + "|" + is.model;
+  const legBefore = new Map(group.map((v) => [String(v.id), new Set(moveCheck(state2, v, ctx, { rules: ruleFor(v) ?? [] }).issues.map(legKey))]));
+  const LEGS = /* @__PURE__ */ new Set(["pass_models", "cross_dense", "cross_solid", "off_board"]);
+  const TERRAIN_WORD2 = { solid: "solid terrain", low: "low terrain", piece: "a terrain piece" };
+  const validate = (ps) => {
+    const copy = { ...state2, units: (state2.units || []).map((v) => ids.has(String(v.id)) ? structuredClone(v) : v) };
+    const orig = new Map(group.map((v) => [String(v.id), v]));
+    placeModels(copy, positionsOf(ps), ctx, { rulesOf: (v) => ruleFor(orig.get(String(v.id)) || v) ?? [] });
+    const issues = [], mine = copy.units.filter((v) => ids.has(String(v.id))), label2 = (v, i) => v.name + " model #" + midOf2(v, i);
+    for (const v of mine) {
+      const mem = members.find((x) => sameId(x.v.id, v.id)), chk = moveCheck(copy, v, ctx, { rules: ruleFor(mem.v) ?? [] });
+      for (const is of chk.issues) {
+        const text = is.text.replace(/ \(model \d+(, leg \d+)?\)$/, "");
+        if (is.check === "end_engaged") continue;
+        if (LEGS.has(is.check) && !legBefore.get(String(v.id)).has(legKey(is)) && !issues.some((x) => x.unit === v.id && x.mid === midOf2(v, is.model) && x.text.endsWith(text)))
+          issues.push({ text: label2(v, is.model) + ": " + text, unit: v.id, mid: midOf2(v, is.model) });
+        else if (is.check === "allowance") {
+          const over = chk.models.map((m, i) => [m, i]).filter(([m, i]) => !v.models[i].slain && m.cost > chk.allowance + EPS);
+          if (!over.length) issues.push({ text: v.name + ": " + text, unit: v.id, mid: null });
+          for (const [m, i] of over) issues.push({ text: label2(v, i) + ": " + round2(m.cost) + "\u2033 is over the " + chk.allowance + "\u2033 allowance", unit: v.id, mid: midOf2(v, i) });
+        }
+      }
+      v.models.forEach((m, i) => {
+        if (m.slain) return;
+        const poly = modelPolygon(v, m);
+        if (poly.some(([x, y]) => x < -EPS || y < -EPS || x > W + EPS || y > H + EPS)) issues.push({ text: label2(v, i) + ": off the battlefield", unit: v.id, mid: midOf2(v, i) });
+        const it = items.find((x) => sameId(x.v.id, v.id) && x.i === i), here = { c: modelCenter(v, m), r: it.r, rin: it.rin, poly };
+        if (mem.engage)
+          for (const id of new Set(others.filter((o) => o.enemy && !it.engagedWith.has(o.unit) && within(here, o, ER + EPS)).map((o) => o.unit)))
+            issues.push({ text: label2(v, i) + ": ends within " + ER + "\u2033 of " + others.find((o) => o.unit === id).name, unit: v.id, mid: midOf2(v, i) });
+        for (const foe of it.stay)
+          if (!foe.some((o) => within(here, o, ER + EPS))) issues.push({ text: label2(v, i) + ": no longer within " + ER + "\u2033 of " + foe[0].name, unit: v.id, mid: midOf2(v, i) });
+        const off = placeOff(mem, poly, -EPS);
+        if (off) issues.push({ text: label2(v, i) + ": " + off, unit: v.id, mid: midOf2(v, i) });
+        const keep2 = mem.place?.enemy;
+        if (keep2 != null)
+          for (const id of new Set(others.filter((o) => o.enemy && within(here, o, keep2 + EPS)).map((o) => o.unit)))
+            issues.push({ text: label2(v, i) + ": within " + keep2 + "\u2033 of " + others.find((o) => o.unit === id).name + " (an arriving unit must be more than " + keep2 + "\u2033 away)", unit: v.id, mid: midOf2(v, i) });
+        if (mem.zone && !footprintWithin(poly, mem.zone)) issues.push({ text: label2(v, i) + ": not wholly within its deployment zone", unit: v.id, mid: midOf2(v, i) });
+        if (mem.terrain) for (const t of footprintTerrain(ctx, poly)) issues.push({ text: label2(v, i) + ": would end on " + TERRAIN_WORD2[t], unit: v.id, mid: midOf2(v, i) });
+      });
+    }
+    const all = copy.units.filter(isOnTable).flatMap((v) => v.models.map((m, i) => m.slain ? null : { v, i, poly: modelPolygon(v, m), mine: ids.has(String(v.id)) }).filter(Boolean));
+    const boxes = all.map((a) => boundsOf2(a.poly));
+    all.forEach((a, x) => {
+      if (!a.mine) return;
+      all.forEach((b, y) => {
+        if (x === y || b.mine && y < x || boxGap2(boxes[x], boxes[y]) > EPS || polyDistance(a.poly, b.poly) >= EPS) return;
+        issues.push({ text: label2(a.v, a.i) + ": overlaps " + (b.mine ? label2(b.v, b.i) : b.v.name), unit: a.v.id, mid: midOf2(a.v, a.i) });
+      });
+    });
+    const c = coherency(copy, mine[0]);
+    for (const s of c.stray) {
+      const v = mine.find((x) => sameId(x.id, s.unit));
+      issues.push({ text: v.name + " model #" + s.mid + ": more than " + RANGE + "\u2033 from the rest of the unit (nearest " + s.nearest + "\u2033)", unit: v.id, mid: s.mid });
+    }
+    for (const t of c.issues) if (/apart/.test(t)) issues.push({ text: mine.map((v) => v.name).join(" + ") + ": " + t, unit: mine[0].id, mid: null });
+    return issues;
+  };
+  const start = items.map((it) => ({ ...it.p0 }));
+  const tries = [{ ps: start, quick: problems(start, 0), moved: 0 }];
+  if (!tries[0].quick) {
+    const issues = validate(start);
+    if (!issues.length) return { ok: true, moved: false, positions: positionsOf(start), issues: [] };
+    tries[0].issues = issues;
+  }
+  for (const grow of HULL_STEPS) {
+    const ps = solve(grow), quick = problems(ps, grow), t = { ps, quick, moved: moved(ps) };
+    tries.push(t);
+    if (quick) continue;
+    t.issues = validate(ps);
+    if (!t.issues.length) return { ok: true, moved: t.moved > 1e-9, positions: positionsOf(ps), issues: [] };
+  }
+  const byQuick = [...tries].sort((a, b) => a.quick - b.quick || a.moved - b.moved).slice(0, 3);
+  if (!byQuick.includes(tries[0])) byQuick.push(tries[0]);
+  for (const t of byQuick) t.issues ??= validate(t.ps);
+  const best = byQuick.sort((a, b) => a.issues.length - b.issues.length || a.moved - b.moved)[0];
+  return { ok: false, moved: best.moved > 1e-9, positions: positionsOf(best.ps), issues: best.issues };
+}
+function tidyUnit(state2, unitId, ctx, { rulesOf = null, zoneOf, keep = null } = {}) {
+  const r = fixUnit(state2, unitId, ctx, { rulesOf, zoneOf, keep });
+  if (!r.ok || !r.moved) return null;
+  const nudged = r.positions.filter((p) => {
+    const u = state2.units.find((v) => sameId(v.id, p.unit)), i = u.models.findIndex((m, k) => midOf2(u, k) === p.mid), c = modelCenter(u, u.models[i]);
+    return Math.hypot(p.x - c.x, p.y - c.y) > 0.01;
+  }).length;
+  return { nudged, positions: r.positions };
+}
 
 // js/engine/history.js
 var json = (x) => x === void 0 ? void 0 : JSON.parse(JSON.stringify(x));
@@ -4533,7 +4980,7 @@ var changeSchema = {
   type: "object",
   required: ["op"],
   properties: {
-    op: { type: "string", enum: ["move", "location", "deploy", "advance", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain", "cp"] },
+    op: { type: "string", enum: ["move", "location", "deploy", "advance", "advance_reroll", "charge", "pile_in", "consolidate", "damage", "attack", "remove_models", "destroy", "restore", "effect", "score", "phase", "set", "stratagem", "secondary", "remove_slain", "cp"] },
     alone: { type: "boolean", description: "move/pile_in/consolidate: move only this member of a unit with attached leaders (by default the whole unit moves by the same amount)" },
     saves: { type: "array", items: { type: "integer" }, description: "attack (preferred): one save die per attack that wounded. The engine splits the target into allocation groups (one per CHARACTER model; others by W, Sv and InSv), takes them in the defender's usual order and resolves the dice lowest first against the current group (core rules 05.03-05.04). Needs ap and damage; mortal, damage_rolls, ignore_rolls, save_mod and precision as they apply. If dice are missing the change is refused with how many more it needs" },
     ap: { type: "integer", description: "attack with saves: the weapon's AP after modifiers (e.g. -1)" },
@@ -4553,7 +5000,10 @@ var changeSchema = {
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
     action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
-    roll: { type: "number", description: "advance: D6 result; charge: 2D6 result" },
+    roll: { type: "number", description: "advance/advance_reroll: the D6 (leave it out and the server rolls it; give it only for real dice); charge: 2D6 result" },
+    reroll: { type: ["boolean", "integer"], description: "advance: re-roll the Advance roll once (true), or only a roll below this number; it uses via" },
+    via: { type: "string", description: "advance_reroll, or advance with reroll: the rule that allows the re-roll (from advance_rerolls in get_turn_brief), or stratagem (1 CP); default the unit's first such rule, else stratagem. A roll is re-rolled once" },
+    tidy: { type: "boolean", description: "move/pile_in/consolidate/location, default true: nudge the models off overlaps, terrain and illegal engagement, keeping your positions where legal" },
     dice: { type: "array", items: { type: "integer" }, description: "charge: the two dice (logged); roll is their sum" },
     target: { ...UNIT, description: "charge: the declared target (default: nearest enemy)" },
     name: { type: "string", description: "stratagem: its name; secondary: the mission card's name (as list_secondary_missions gives it)" },
@@ -4597,7 +5047,7 @@ var tools = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance(roll), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true or a number re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -4612,7 +5062,7 @@ var tools = [
   { name: "send_message", description: "Post a chat message to the game table (shown to the player)", inputSchema: { type: "object", properties: { game_id: GAME, text: { type: "string" }, side: SIDE }, required: ["game_id", "text"] } },
   { name: "get_battlefield", description: "Saved game state (large), with only the last 20 log entries. Prefer get_turn_brief. include_map adds terrain/objective geometry.", inputSchema: { type: "object", properties: { game_id: GAME, include_map: { type: "boolean" } }, required: ["game_id"] } },
   { name: "get_unit", description: "Full record for one unit", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT }, required: ["game_id", "unit"] } },
-  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: POINT, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs" }, model_routes: { type: "array", items: { type: "array", items: POINT }, description: "each model's own corners, instead of route" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
+  { name: "propose_move", description: "Stage one unit move (prefer propose_changes for several).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, route: { type: "array", items: POINT, description: "corners the unit's centre takes between its start and x/y, as [x, y] pairs" }, model_routes: { type: "array", items: { type: "array", items: POINT }, description: "each model's own corners, instead of route" }, tidy: { type: "boolean", description: "default true: nudge the models off overlaps, terrain and illegal engagement, keeping your positions where legal" }, note: { type: "string" } }, required: ["game_id", "unit", "x", "y"] } },
   { name: "propose_location", description: "Stage embark, disembark, reserves, drop in, quick arrival or deploy reserves.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["embark", "disembark", "reserves", "drop in", "quick arrival", "deploy reserves"] }, transport_id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, disembark: { type: "number" }, enemy: { type: "number" }, edge: { type: "number" } }, required: ["game_id", "unit", "action"] } },
   { name: "propose_deployment", description: "Stage initial deployment (deploy/reserves/embark) for an undeployed unit.", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, unit: UNIT, action: { type: "string", enum: ["deploy", "reserves", "embark"] }, x: { type: "number" }, y: { type: "number" }, rotation: { type: "number" }, models: { type: "array", items: { type: "object" } }, transport_id: { type: "string" } }, required: ["game_id", "unit", "action"] } },
   { name: "withdraw_proposal", description: "Take back your pending proposal(s) so the player no longer sees them: one by proposal_id, or all of yours in the game. A new proposal already replaces your earlier pending ones (unless keep_pending), so use this only to cancel without proposing again.", inputSchema: { type: "object", properties: { game_id: GAME, proposal_id: { type: "string" } }, required: ["game_id"] } },
@@ -4838,15 +5288,43 @@ Deno.serve(async (req) => {
   };
   let secondaryCards = null;
   const secondaryCatalog = async () => secondaryCards ??= await api("mission_secondary_catalog?edition=eq.11&select=mission_name,fixed_available");
-  const applyChanges = async (state2, changes, opts = {}) => {
+  const tidiedNote = (t) => t.length ? " \xB7 tidied " + t.map((x) => x.unit + " (" + x.nudged + " nudged)").join(", ") : "";
+  const applyChanges = async (state2, input, opts = {}) => {
     const { m, ctx } = await terrainFor(state2);
-    for (const [i, c] of changes.entries()) {
+    for (const [i, c] of input.entries()) {
       const t = c?.type ?? c?.op;
       if (!AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op");
     }
-    const needsCatalog = changes.some((c) => (c?.type ?? c?.op) === "secondary");
+    const opOf = (c) => c?.type ?? c?.op;
+    const d6 = () => 1 + Math.floor(Math.random() * 6);
+    const rerollVia = async (c) => {
+      if (c.via) return String(c.via);
+      const u = findUnit(state2, c.unit);
+      const rules = u ? await rulesForUnit2(state2, u).catch(() => []) : [];
+      return advanceRerollRules(rules)[0]?.name ?? "stratagem";
+    };
+    const changes = [];
+    for (const c0 of input) {
+      const op = opOf(c0);
+      if (op !== "advance" && op !== "advance_reroll") {
+        changes.push(c0);
+        continue;
+      }
+      const c = { ...c0 };
+      if (c.roll == null) c.roll = d6();
+      if (op === "advance_reroll") {
+        c.via = await rerollVia(c);
+        changes.push(c);
+        continue;
+      }
+      const { reroll, via, ...adv } = c;
+      changes.push(adv);
+      if (reroll === true || typeof reroll === "number" && Number(c.roll) < reroll) changes.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
+    }
+    const needsCatalog = changes.some((c) => opOf(c) === "secondary");
+    const TIDIED = ["move", "pile_in", "consolidate", "location"];
     const moving = /* @__PURE__ */ new Set();
-    for (const c of changes) if (["move", "pile_in", "consolidate"].includes(c?.type ?? c?.op) && c.unit != null) {
+    for (const c of changes) if (TIDIED.includes(opOf(c)) && c.unit != null) {
       const u = findUnit(state2, c.unit);
       if (u) for (const v of unitMembers(state2, u)) moving.add(v.id);
     }
@@ -4854,9 +5332,45 @@ Deno.serve(async (req) => {
     for (const id of moving) ruleMap.set(id, await rulesForUnit2(state2, findUnit(state2, id)));
     const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : void 0, rules: (u) => ruleMap.get(u.id) ?? [] };
     const r = applyAll(startJournal(state2), changes, world, { by: "ai", ...opts });
+    let next = r.state, warnings = r.warnings;
+    const tidied = [], done = /* @__PURE__ */ new Set();
+    const deploying = deploymentStatus(next).active, placed = /* @__PURE__ */ new Set();
+    for (const c of changes) if (opOf(c) === "location" && c.unit != null) {
+      const u = findUnit(next, c.unit);
+      if (u) placed.add(String(unitMembers(next, u)[0].id));
+    }
+    const zoneOf = (u) => {
+      const role = sideRole(next.setup, u.side);
+      return role && m?.features ? deploymentZone(m.features, role) : null;
+    };
+    for (const c of changes) {
+      if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
+      const u = findUnit(next, c.unit);
+      if (!u || u.locationState !== "deployed") continue;
+      const members = unitMembers(next, u), root = members[0];
+      if (done.has(String(root.id))) continue;
+      done.add(String(root.id));
+      if (members.some((v) => {
+        const al = allowance(v);
+        return al != null && Number(v.moveCost) > al + 1e-6;
+      })) continue;
+      const keep = new Set(members.flatMap((v) => (v.models || []).map((mm, i) => v.id + ":" + (mm?.mid ?? i + 1))));
+      const t = tidyUnit(next, root.id, ctx, { rulesOf: (v) => ruleMap.get(v.id) ?? [], zoneOf, keep });
+      if (!t) continue;
+      let f;
+      try {
+        f = applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" });
+      } catch {
+        continue;
+      }
+      next = f.state;
+      tidied.push({ unit: members.map((v) => v.name).join(" + "), nudged: t.nudged });
+      const names = members.map((v) => String(v.name)), moveLines = !deploying && !placed.has(String(root.id));
+      warnings = warnings.filter((w) => !names.some((n) => moveLines && w.startsWith(n + ": ") || w.startsWith(n + " overlaps ") || w.startsWith(n + " coherency") || w.endsWith(" overlaps " + n)));
+    }
     for (const k of Object.keys(state2)) delete state2[k];
-    Object.assign(state2, r.state);
-    return { warnings: r.warnings, applied: r.applied };
+    Object.assign(state2, next);
+    return { warnings, applied: r.applied, tidied };
   };
   const warningsFor = async (s, m, ctx) => {
     try {
@@ -4897,6 +5411,17 @@ Deno.serve(async (req) => {
       }
       return sum;
     });
+    const withAdvanceRerolls = async (list) => {
+      if (s.turn?.phase !== "movement" || s.turn?.active !== me) return list;
+      await Promise.all(list.map(async (sum) => {
+        try {
+          const names = advanceRerollRules(await rulesForUnit2(s, findUnit(s, sum.id))).map((r) => r.name);
+          if (names.length) sum.advance_rerolls = [...new Set(names)];
+        } catch {
+        }
+      }));
+      return list;
+    };
     return {
       game: game.name,
       revision: game.revision,
@@ -4940,7 +5465,7 @@ Deno.serve(async (req) => {
       })(),
       warnings,
       prompts: phasePrompts(s),
-      yours: army(me),
+      yours: await withAdvanceRerolls(army(me)),
       enemy: army(other(me)),
       destroyed: s.units.filter((u) => u.locationState === "destroyed").map((u) => u.side + ":" + u.name),
       objectives: oc?.objectives.map((o) => ({ id: o.id, kind: o.kind, x: o.x, y: o.y, controller: o.controller, oc: o.oc })),
@@ -5011,9 +5536,9 @@ Deno.serve(async (req) => {
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
         const r = await applyChanges(next, await withCommandCp(game.state, a.changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
-        const note = (a.note ? a.note + " \xB7 " : "") + r.applied.map((x) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : "");
+        const note = (a.note ? a.note + " \xB7 " : "") + r.applied.map((x) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
-        return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));
+        return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));
       }
       case "withdraw_proposal": {
         if (!a.game_id) throw Error("game_id required");
@@ -5024,15 +5549,15 @@ Deno.serve(async (req) => {
       case "propose_location":
       case "propose_deployment": {
         const game = notInMuster(await loadGame(a.game_id));
-        const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation, route: a.route, model_routes: a.model_routes } : { op: name === "propose_location" ? "location" : "deploy", ...a };
+        const change = name === "propose_move" ? { op: "move", unit: a.unit, x: a.x, y: a.y, rotation: a.rotation, route: a.route, model_routes: a.model_routes, tidy: a.tidy } : { op: name === "propose_location" ? "location" : "deploy", ...a };
         const next = structuredClone(game.state);
         const r = await applyChanges(next, [change], { allow_overrun: false });
         if (name === "propose_deployment") {
           const d = deploymentStatus(game.state), u = unitOf(game.state, a.unit);
           if (d.active && d.next && u && u.side !== d.next) r.warnings.push("Not " + sideName(game.state, u.side) + "'s turn to place: " + sideName(game.state, d.next) + " places next");
         }
-        const p = await propose(game, next, (a.note || name.replace("propose_", "")) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : ""));
-        return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, warning: r.warnings.join("; ") || void 0 }));
+        const p = await propose(game, next, (a.note || name.replace("propose_", "")) + tidiedNote(r.tidied) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : ""));
+        return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warning: r.warnings.join("; ") || void 0 }));
       }
       case "measure": {
         const g = await loadGame(a.game_id), f = unitOf(g.state, a.from), t = unitOf(g.state, a.to);
