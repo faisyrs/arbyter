@@ -202,6 +202,7 @@
  "placeTerrain",
  "placementCost",
  "placementError",
+ "planMove",
  "planTarget",
  "playerSetup",
  "pointPoly",

@@ -176,3 +176,126 @@ test("a fix that ends within a grid step of the candidate's distance is kept", (
   const before = E.targetDistance({ ...u, ...cand }, target).distance;
   assert.ok(after > before && after <= before + E.PATH_STEP, `${before} -> ${after}`);
 });
+
+/* ---------- planMove ---------- */
+
+/** Apply a plan's moves to a copy of the state, as the AI would propose them. */
+const applyPlan = (s, plan, ctx) => E.applyAll(s, plan.placement.moves, { terrain: ctx }).state;
+/** Every model of the planned units stands where the plan's routes end, and every unit's move passes moveCheck. */
+const assertLands = (s, plan, ctx) => {
+  const after = applyPlan(s, plan, ctx);
+  const ids = plan.placement.moves.map((m) => m.unit);
+  const units = ids.map((id) => after.units.find((v) => v.id === id));
+  const before = ids.flatMap((id) => { const v = s.units.find((w) => w.id === id); return v.models.map((m) => E.modelCenter(v, m)); });
+  const now = units.flatMap((v) => v.models.map((m) => E.modelCenter(v, m)));
+  assert.equal(plan.placement.model_routes.length, now.length, "a route per model, members included");
+  plan.placement.model_routes.forEach((r, k) => {
+    const end = r.length ? r[r.length - 1] : [before[k].x, before[k].y];
+    assert.ok(Math.hypot(now[k].x - end[0], now[k].y - end[1]) < 0.01, `model ${k + 1} ends where its route ends`);
+  });
+  for (const v of units) assert.deepEqual(E.moveCheck(after, v, ctx).issues, [], v.name + " moves legally");
+  return after;
+};
+
+test("a move uses the whole allowance toward the target", () => {
+  const features = objective(22, 20), ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 22, 23 + 10 + 0.63, 3)]), before = JSON.stringify(s);
+  const t0 = Date.now(), plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.equal(JSON.stringify(s), before, "the state is unchanged");
+  assert.equal(plan.fits, true);
+  assert.equal(plan.complete, true);
+  assert.ok(Math.abs(plan.distance_left - 4) <= 0.5, "distance left " + plan.distance_left);
+  assert.equal(plan.reached, false);
+  assert.ok(plan.limited_by.some((l) => l.by === "allowance"), JSON.stringify(plan.limited_by));
+  assert.equal(plan.min_charge, undefined, "only toward an enemy unit");
+  assert.ok(Date.now() - t0 < 2500, "within the budget");
+  assertLands(s, plan, ctx);
+});
+
+test("hide_from limits the move and reports the gain", () => {
+  // A solid block off to the right hides the unit from the enemy beyond it only in its shadow, which lies further back.
+  const block = { feature_id: "blk", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(30, 40, 33, 52)] } };
+  const ctx = E.terrainContext([block]);
+  const s = game([line(1, "p1", 22, 46, 1), line(2, "p2", 42, 34, 1)]);
+  const open = E.planMove(s, 1, { x: 22, y: 20 }, ctx, {});
+  const hidden = E.planMove(s, 1, { x: 22, y: 20 }, ctx, { conditions: { hide_from: [2] } });
+  assert.equal(hidden.fits, true);
+  assert.ok(hidden.distance_left >= open.distance_left + 2, `${open.distance_left} -> ${hidden.distance_left}`);
+  const lim = hidden.limited_by.find((l) => l.by === "hide_from");
+  assert.ok(lim && lim.gain >= 2, JSON.stringify(hidden.limited_by));
+  const after = assertLands(s, hidden, ctx);
+  assert.deepEqual(E.conditionFailures(after, ctx, after.units[0], { hide_from: [2] }), [], "the placement is hidden");
+});
+
+test("the lowest Advance roll that reaches", () => {
+  const features = objective(22, 20), ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 22, 23 + 9 + 0.63, 1)]);
+  const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.deepEqual(plan.advance.map((a) => a.roll), [1, 2, 3, 4, 5, 6]);
+  assert.ok(plan.min_advance === 3 || plan.min_advance === 4, "min_advance " + plan.min_advance);
+  assert.equal(plan.advance.find((a) => a.distance_left === 0).roll, plan.min_advance);
+  assert.ok(plan.advance[0].distance_left > 0);
+  const rolled = E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: plan.min_advance });
+  assert.equal(rolled.distance_left, 0, "planned with that roll, the move reaches");
+  assert.equal(rolled.advance, undefined, "no table once the roll is known");
+});
+
+test("min_charge from 8.01″ is 9", () => {
+  // Straight ahead, a full 6″ move ends 8.01″ from the enemy, edge to edge.
+  const s = game([line(1, "p1", 22, 40, 1), line(2, "p2", 22, 40 - 6 - 8.01 - 1.26, 1)]), ctx = E.terrainContext([]);
+  const plan = E.planMove(s, 1, 2, ctx, {});
+  assert.ok(Math.abs(plan.distance_left - 8.01) < 0.005, String(plan.distance_left));
+  assert.equal(plan.min_charge, 9);
+  assert.equal(plan.reached, false);
+});
+
+test("an attached leader moves with its unit", () => {
+  const features = objective(30, 22), ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 20, 40, 3), line(2, "p1", 17.2, 40, 1, { attachedTo: 1 })]);
+  const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.equal(plan.fits, true);
+  assert.deepEqual(plan.placement.moves.map((m) => m.unit), [1, 2], "one move per member");
+  assert.notEqual(plan.placement.rotation, 0, "the formation turns toward the objective, the leader with it");
+  assert.equal(plan.placement.moves[1].rotation, plan.placement.rotation);
+  assert.equal(plan.placement.model_routes.length, 4, "the leader's model has a route too");
+  const after = assertLands(s, plan, ctx);
+  const lead = after.units.find((v) => v.id === 2), was = s.units.find((v) => v.id === 2);
+  assert.ok(Math.hypot(lead.x - was.x, lead.y - was.y) > 4, "the leader moved with the unit");
+  assert.equal(E.coherency(after, after.units[0]).ok, true, "the unit and its leader stay together");
+});
+
+test("a placement fixed off a ruin wall lands as planned", () => {
+  // A full 6″ puts the bases 0.43″ into the wall; the tidy pushes them back out, still nearer than any clean spot.
+  const wall = { feature_id: "w", feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(10, 24.4, 30, 24.8)] } };
+  const ctx = E.terrainContext([wall]), s = game([line(1, "p1", 20, 31)]);
+  const plan = E.planMove(s, 1, { x: 20, y: 20 }, ctx, {});
+  assert.equal(plan.fits, true);
+  assert.ok(plan.distance_left > 4.37 && plan.distance_left < 4.87, "the tidied spot: " + plan.distance_left);
+  const after = assertLands(s, plan, ctx);
+  assert.equal(E.endTerrainIssues(ctx, after.units[0], after.units[0].x, after.units[0].y).length, 0, "off the wall");
+});
+
+test("a unit that starts engaged gets fits: false with the reason", () => {
+  const s = game([line(1, "p1", 20, 30, 1), line(2, "p2", 20, 28.5, 1)]);
+  const plan = E.planMove(s, 1, { x: 20, y: 10 }, E.terrainContext([]), {});
+  assert.equal(plan.fits, false);
+  assert.equal(plan.placement, undefined);
+  assert.match(plan.reason, /engagement range of Crew2/);
+});
+
+test("a target in a board corner never puts models off the board", () => {
+  const s = game([line(1, "p1", 5, 5, 5)]), ctx = E.terrainContext([]);
+  const plan = E.planMove(s, 1, { x: 0.2, y: 0.2 }, ctx, {});
+  assert.equal(plan.fits, true);
+  const after = assertLands(s, plan, ctx);
+  for (const poly of E.modelPolygons(after.units[0])) for (const [x, y] of poly) assert.ok(x >= -1e-6 && y >= -1e-6 && x <= 44 + 1e-6 && y <= 60 + 1e-6, `(${x}, ${y}) is off the board`);
+});
+
+test("out of time: complete false, never fits false", () => {
+  const features = objective(22, 20), ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 22, 40, 5)]);
+  const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features, budgetMs: 0 });
+  assert.equal(plan.complete, false);
+  assert.notEqual(plan.fits, false);
+  assert.match(plan.reason, /in time/);
+});
