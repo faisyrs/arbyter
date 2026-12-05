@@ -1,3 +1,3 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 // Thin entrypoint: imports the tested bundle dist/battlefield-mcp.js at a pinned commit (see MCP.md).
-import "https://cdn.jsdelivr.net/gh/faisyrs/arbyter@44d3f3e/dist/battlefield-mcp.js";
+import "https://cdn.jsdelivr.net/gh/faisyrs/arbyter@8657f02/dist/battlefield-mcp.js";
