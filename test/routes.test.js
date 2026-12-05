@@ -738,3 +738,17 @@ test("the end-in-engagement check and the fall-back test give the same results a
   lone.y += 5;
   assert.equal(E.moveCheck(s2, lone, ctx).kind, "move");
 });
+
+test("a move's unit route with facings swings each model round the unit's centre as the unit turns", () => {
+  // Two models side by side, 1.4″ apart along x; the unit turns 90° at the first corner and goes on.
+  const s = game([inf(1, "p1", 20, 30, 2, { models: [{ x: -0.7, y: 0 }, { x: 0.7, y: 0 }] })]);
+  s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(s.units[0]);
+  const r = E.apply(s, { type: "move", unit: 1, x: 20, y: 25, rotation: 90, route: [[20, 28, 90], [20, 25, 90]] }, { terrain: E.terrainContext([]) });
+  const routes = r.state.units[0].routes.map((l) => l.map((p) => p.map(E.round2)));
+  assert.deepEqual(routes[0].slice(1), [[20, 27.3, 90], [20, 24.3, 90]], "model 1 swung to the unit's other side");
+  assert.deepEqual(routes[1].slice(1), [[20, 28.7, 90], [20, 25.7, 90]]);
+  // A corner without a facing keeps the start's, and the model only shifts.
+  const plain = E.apply(s, { type: "move", unit: 1, x: 20, y: 25, route: [[20, 28], [20, 25]] }, { terrain: E.terrainContext([]) });
+  assert.deepEqual(plain.state.units[0].routes[0].slice(1).map((p) => p.map(E.round2)), [[19.3, 28, 0], [19.3, 25, 0]]);
+});

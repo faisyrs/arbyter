@@ -46,14 +46,16 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    During deployment a `move` repositions a unit with no movement budget; it is checked instead for its deployment zone,
    more than 8″ from enemy models, overlaps and coherency (warnings).
    A `move` (and `propose_move`) can carry the way the unit goes. `route` is `[[x, y], ...]`, the corners the unit's
-   centre takes between its start and `x`/`y`; each model follows them, shifted by its offset from the unit's centre.
+   centre takes between its start and `x`/`y`; each model follows them at its offset from the unit's centre.
    `model_routes` is `[[[x, y], ...], ...]`: each model's own corners, in model order (an empty or missing list is a
-   straight line). A corner may carry the model's facing there, `[x, y, angle]`, so a hull that turns through a gap is
-   checked turning; a corner without one faces as the unit did at the start of its move (in `route` too). Corners are
+   straight line). A corner may carry the facing there, `[x, y, angle]`, so a hull that turns through a gap is
+   checked turning; in `route` the unit faces `angle` there and each model's offset swings round the unit's centre with
+   it. A corner without one faces as the unit did at the start of its move (in `route` too). Corners are
    kept as given. Without either, or with only empty lists, each model goes straight and the
    route is tidied. A later move of the same unit in the same phase continues its route, as on the board: its cost is
    the route so far plus the new leg when the straight line from the start is blocked; otherwise the straight line is
-   the cost. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's. Each
+   the cost. Attached members follow the lead's corners, each shifted by how far its own start is from the lead's, facing as
+   they did (they don't swing round the lead's centre: to turn a leader with its unit, give each member its own move). Each
    model's legs are checked the way the board checks a drawn route (`E.moveCheck`, with the unit's rules lifting what
    they allow): passing through enemy models, crossing dense or solid terrain a model may not cross, leaving the
    battlefield, ending within 2″ of an enemy (move, advance, fall back), ending on terrain it can't. Each leg problem

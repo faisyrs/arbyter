@@ -817,7 +817,11 @@ function applyAll(input, actions, world = {}, opts = {}) {
     const facing = (p) => p.length === 3 ? Number(p[2]) : oa;
     const corners = u.models.map((mm, i) => {
       const from = o.models[i];
-      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y, ...p.slice(2)]);
+      const turned = (p) => {
+        const t = (facing(p) - oa) * Math.PI / 180, dx = from.x - o.x, dy = from.y - o.y;
+        return [Number(p[0]) + dx * Math.cos(t) - dy * Math.sin(t), Number(p[1]) + dx * Math.sin(t) + dy * Math.cos(t), ...p.slice(2)];
+      };
+      const mine = per ? c.model_routes[i] || [] : c.route.map(turned);
       return mine.map((p) => [Number(p[0]), Number(p[1]), facing(p)]);
     });
     return corners.some((l) => l.length) ? corners : null;
@@ -6423,7 +6427,7 @@ var changeSchema = {
     x: { type: "number" },
     y: { type: "number" },
     rotation: { type: "number" },
-    route: { type: "array", items: CORNER, description: "move/pile_in/consolidate: the corners the unit's centre takes between its start and x/y, as [x, y] pairs ([x, y, angle] to face angle there); each model follows them shifted by its offset. The move is checked and costed along them (without, straight from the start; legs through enemy models or terrain a model may not cross are warnings)" },
+    route: { type: "array", items: CORNER, description: "move/pile_in/consolidate: the corners the unit's centre takes between its start and x/y, as [x, y] pairs ([x, y, angle] to face angle there, each model swinging round the unit's centre); each model follows them at its offset. The move is checked and costed along them (without, straight from the start; legs through enemy models or terrain a model may not cross are warnings)" },
     model_routes: { type: "array", items: { type: "array", items: CORNER }, description: "move/pile_in/consolidate: each model's own corners (in model order, as [x, y] or [x, y, angle] for the model's facing at that corner; without an angle it faces as the unit did at the start; an empty or missing list is a straight line), instead of route" },
     positions: { type: "array", items: { type: "object", properties: { unit: UNIT, mid: { type: "integer" }, x: { type: "number" }, y: { type: "number" } }, required: ["unit", "mid", "x", "y"] }, description: "fix_unit: where each model of the unit and its attached units stands, [{unit (id), mid (the model's number), x, y (its centre)}]: as a move (checked against the allowance and terrain), or, for a unit set up this phase, as setting it up again" },
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },

@@ -59,8 +59,9 @@ export function applyAll(input, actions, world = {}, opts = {}) {
   const setUpWarnings = new Map(); // unit id → the warnings its set-up in this batch gave (a later fix_unit replaces them)
   const unitOf = (ref, fail) => E.findUnit(state, ref) || fail("Unit not found: " + ref);
   /** The corners each model takes, in board inches, from the action: `model_routes` are per model; `route` is the unit
-      centre's corners, shifted by the model's offset from the unit's start. A corner is [x, y], facing as the unit did
-      at the start, or [x, y, angle], facing `angle` there. Null when the action gives none (empty lists give none). */
+      centre's corners, each model at its offset from the unit's centre at the start, turned with the unit. A corner is
+      [x, y], facing as the unit did at the start, or [x, y, angle], facing `angle` there (in `route`, the unit faces
+      `angle` and its models swing round its centre). Null when the action gives none (empty lists give none). */
   const modelCorners = (u, c, fail) => {
     const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
     if (!per && !unit) return null;
@@ -70,7 +71,11 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     const facing = (p) => (p.length === 3 ? Number(p[2]) : oa);
     const corners = u.models.map((mm, i) => {
       const from = o.models[i];
-      const mine = per ? c.model_routes[i] || [] : c.route.map((p) => [Number(p[0]) + from.x - o.x, Number(p[1]) + from.y - o.y, ...p.slice(2)]);
+      const turned = (p) => { // the model's offset from the unit's centre, turned by the unit's turn at corner p
+        const t = ((facing(p) - oa) * Math.PI) / 180, dx = from.x - o.x, dy = from.y - o.y;
+        return [Number(p[0]) + dx * Math.cos(t) - dy * Math.sin(t), Number(p[1]) + dx * Math.sin(t) + dy * Math.cos(t), ...p.slice(2)];
+      };
+      const mine = per ? c.model_routes[i] || [] : c.route.map(turned);
       return mine.map((p) => [Number(p[0]), Number(p[1]), facing(p)]);
     });
     return corners.some((l) => l.length) ? corners : null;
