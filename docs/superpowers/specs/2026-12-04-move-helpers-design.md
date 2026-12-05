@@ -48,7 +48,7 @@ obstacle, instead of the player dragging it round every corner.
   objective is a model's footprint overlapping the objective's area, as `objective_control` counts it.
 - A charge reaches when the roll exceeds the distance. The lowest charge roll from distance d is the next whole number
   above d (8.01″ needs 9). Over 12, it can't be reached.
-- Turning costs no movement. A model's cost is the length of its centre's route, as `moveCost` measures it now.
+- Turning costs no movement: only the centre of the model counts as moving. A model's cost is the length of its centre's route, as `moveCost` measures it now.
 - Each helper call should finish in about two seconds in the edge function.
 
 ## Approaches
@@ -189,7 +189,7 @@ allowance unless it chooses not to, and to check `min_advance` for units that wo
   - It runs only when the model's route is one straight leg. Corners the player placed by hand are left alone.
   - If no route exists within the allowance, the drop stays as made, and the warnings show why.
   - It runs in the browser with a time limit of about 150 ms. When that runs out, the drop stays as made.
-- *(Decided by me, for Mike to confirm)* No "Move toward…" menu in the app in this project. Dragging plus routing covers
+- No "Move toward…" menu in the app in this project. Dragging plus routing covers
   the player. The menu can reuse `plan_move` later.
 
 ## Ready for the next project
