@@ -176,6 +176,22 @@ export function logEntry(state, entry) {
   return e;
 }
 export const log = logEntry;
+/** What has attacked what in the current phase, from the log: one entry per attacker, target and kind (melee or not),
+    in the order each pair first attacked, with the weapons fired (each named once) and the models slain. Attacks
+    logged without an attacker are left out. */
+export function attacksThisPhase(state) {
+  const m = moment(state), out = new Map();
+  for (const e of state.log || []) {
+    if (e.kind !== "attack" || e.attacker == null || e.target == null) continue;
+    if (e.round !== m.round || e.side !== m.active || e.phase !== m.phase) continue;
+    const key = e.attacker + ">" + e.target + (e.melee ? ":melee" : "");
+    const a = out.get(key) ?? { attacker: e.attacker, target: e.target, melee: !!e.melee, weapons: [], slain: 0 };
+    if (e.weapon && !a.weapons.includes(e.weapon)) a.weapons.push(e.weapon);
+    a.slain += Number(e.slain) || 0;
+    out.set(key, a);
+  }
+  return [...out.values()];
+}
 /** Stratagems used on any of the units `ids` in the current phase, with their text from `catalog` (by name). */
 export function stratagemsUsedOn(state, ids, catalog = []) {
   const t = state?.turn || {}, want = new Set((ids || []).map(String));

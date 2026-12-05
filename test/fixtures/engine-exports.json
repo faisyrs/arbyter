@@ -58,6 +58,7 @@
  "attackDamages",
  "attackSetup",
  "attackSteps",
+ "attacksThisPhase",
  "autoOrder",
  "awayFromStart",
  "belowHalf",

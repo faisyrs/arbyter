@@ -576,7 +576,7 @@ const LAYERS = [
   ["zones", "Deployment zones", true], ["territory", "Territories", false], ["terrain", "Terrain areas", true],
   ["dense", "Dense / light terrain", true], ["objectives", "Objective control", true], ["markers", "Objective markers", false],
   ["joins", "Terrain join marks", false], ["terrainIds", "Terrain IDs (A = area, F = piece)", false], ["obstacles", "Solid / low terrain", true], ["labels", "Unit names", true],
-  ["status", "Wounds & effects", true], ["paths", "Movement paths", true], ["sight", "Line-of-sight shading (selected unit)", false], ["los", "Line-of-sight lines to target", true],
+  ["status", "Wounds & effects", true], ["paths", "Movement paths", true], ["sight", "Line-of-sight shading (selected unit)", false], ["los", "Line-of-sight lines to target", true], ["attacks", "Attacks this phase", true],
   ["warnings", "Unit warnings", false], ["unitIds", "Unit IDs (unit#model)", false],
 ];
 let layers = {};
@@ -1002,6 +1002,7 @@ window.drawPendingProposals = function () {
     }
   } catch (e) { console.warn("proposal preview", e); }
   try { drawEngaged(); } catch (e) { console.warn("engaged", e); }
+  try { if (show("attacks")) drawAttacks(); } catch (e) { console.warn("attacks", e); }
   try { drawTargeting(); } catch (e) { console.warn("targeting", e); }
   try { drawPick(); } catch (e) { console.warn("casualty pick", e); }
   try { drawSlain(); } catch (e) { console.warn("slain models", e); }
@@ -2641,6 +2642,43 @@ document.getElementById("unitContext")?.addEventListener("click", (e) => {
 
 /** Rings every enemy unit within engagement range (2") of the selected unit. Drawn on every render, so it follows the
     models while they are dragged (charges included); in model mode the whole unit still counts. */
+/** The Attacks layer: an arrow from each unit to each unit it has attacked this phase (E.attacksThisPhase), in the
+    attacker's side colour, dashed for melee, labelled with the weapons fired and the models slain. Arrows each way
+    between two units sit side by side. A target wiped out keeps its arrow, to where it stood. */
+function drawAttacks() {
+  if (!inBattle()) return;
+  const Sx = 20, st = gs();
+  const centre = (v) => {
+    const pts = E.modelPolygons(v).flat();
+    return pts.length ? pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length], [0, 0]) : [v.x, v.y];
+  };
+  for (const a of E.attacksThisPhase(st)) {
+    const from = units.find((v) => String(v.id) === String(a.attacker)), to = units.find((v) => String(v.id) === String(a.target));
+    if (!from || !to || !E.isOnTable(from) || !Number.isFinite(to.x)) continue;
+    const [x0, y0] = centre(from), [x1, y1] = E.isOnTable(to) ? centre(to) : [to.x, to.y];
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    if (len < 1) continue;
+    const ux = (x1 - x0) / len, uy = (y1 - y0) / len, side = 0.3; // to the right of the way it points
+    const ax = x0 - uy * side + ux * 0.6, ay = y0 + ux * side + uy * 0.6, bx = x1 - uy * side - ux * 0.9, by = y1 + ux * side - uy * 0.9;
+    const col = SIDE_COLOR[from.side] || "#fff";
+    ctx.save();
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.setLineDash(a.melee ? [7, 5] : []);
+    ctx.beginPath(); ctx.moveTo(ax * Sx, ay * Sx); ctx.lineTo(bx * Sx, by * Sx); ctx.stroke();
+    ctx.setLineDash([]);
+    const h = 0.7; // arrowhead, inches
+    ctx.beginPath(); ctx.moveTo(bx * Sx, by * Sx);
+    ctx.lineTo((bx - ux * h - uy * h * 0.5) * Sx, (by - uy * h + ux * h * 0.5) * Sx);
+    ctx.lineTo((bx - ux * h + uy * h * 0.5) * Sx, (by - uy * h - ux * h * 0.5) * Sx);
+    ctx.closePath(); ctx.fill();
+    const names = a.weapons.length > 2 ? a.weapons.slice(0, 2).join(", ") + " +" + (a.weapons.length - 2) : a.weapons.join(", ");
+    const lbl = (names || (a.melee ? "Melee" : "Shot")) + (a.slain ? " · " + a.slain + " slain" : "");
+    const mx = (ax + bx) / 2 * Sx, my = (ay + by) / 2 * Sx;
+    ctx.font = "bold 13px system-ui"; ctx.textAlign = "center"; ctx.lineWidth = 4; ctx.strokeStyle = "#000c";
+    ctx.strokeText(lbl, mx, my - 6); ctx.fillText(lbl, mx, my - 6);
+    ctx.restore();
+  }
+}
 function drawEngaged() {
   if (selected == null) return;
   const u = selUnit();
