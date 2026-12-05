@@ -3,7 +3,7 @@
 // conditions the AI asked for, where a whole unit could stand, and the move that gets it nearest a goal. Nothing here
 // changes the state it is given.
 import { RULESET } from "../ruleset.js";
-import { EPS, attachedPositions, endTerrainIssues, insidePoly, modelCenter, modelDims, modelPolygons, modelSight, pointPoly, pointSegment, polyDistance, recentreUnit, rings, round2 } from "./geometry.js";
+import { EPS, attachedPositions, endTerrainIssues, footprintTerrain, insidePoly, modelCenter, modelDims, modelPolygon, modelPolygons, modelSight, pointPoly, pointSegment, polyDistance, recentreUnit, rings, round2 } from "./geometry.js";
 import { findUnit, unitMembers } from "./datasheets.js";
 import { fixUnit } from "./fix.js";
 import { PATH_FACINGS, PATH_STEP, reachMap, withinReach } from "./pathgrid.js";
@@ -599,12 +599,19 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     return { complete: true, skipped };
   }
   /** The plan for one allowance (`roll`, null for the plain move), the one path the main answer and every Advance
-      table entry take. A search is only sure of its answer when it passed nothing over as near as that answer: else it
-      is run again trying everything up to it, ties included. Cut short by the clock, the answer stands, incomplete. */
+      table entry take. Answers are exact to within PATH_STEP, as the grid is: when the search passed spots over, it is
+      run again trying everything more than PATH_STEP nearer than its answer, and every spot that reaches when the
+      answer doesn't. Having found nothing, it tries everything: only that proves nothing fits. Cut short by the clock,
+      the answer stands, incomplete. */
   const planAt = (roll, opts = {}) => {
     const r = search(roll, opts);
     if (!r.complete || !r.skipped) return r;
-    const t = search(roll, { ...opts, firsts: null, thorough: true, before: r.found ? r.cand.distance + 1e-6 : opts.before ?? Infinity });
+    const d = r.found ? distanceOf(r.found) : Infinity;
+    const before = r.found ? (d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0) : opts.before ?? Infinity;
+    if (before <= 0) return r;
+    // Nothing the rerun could find would come nearer than the nearest any model can stand: then it is not run.
+    if (r.found && nearestStand(roll) >= before - 1e-9) return r;
+    const t = search(roll, { ...opts, firsts: null, thorough: true, before });
     if (t.found) return t;
     return t.complete ? r : { ...r, complete: false };
   };
@@ -614,6 +621,35 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     return Infinity;
   };
   const distanceOf = (found) => membersDistance(found.copies, target);
+  /** A lower bound on how near the target any placement for an allowance can end: over every model, the nearest grid
+      pose its reach map reaches within the allowance (and within it in a straight line) where its base may end (no terrain it may not end on), less the
+      most a pose off the grid can gain (half a square's diagonal, and for a base that turns, a facing's swing). */
+  const standMemo = new Map();
+  const nearestStand = (roll) => {
+    if (standMemo.has(roll)) return standMemo.get(roll);
+    const allow = prep(roll).allow;
+    let best = Infinity;
+    slots.forEach((s, k) => {
+      const map = maps[k], F = map.facings, A = allow[s.j], free = lifted.get(s.v).has("end_terrain");
+      const poly0 = modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, 0, 0, 0), reach = Math.max(...poly0.map(([x, y]) => Math.hypot(x, y)));
+      const slack = Math.SQRT1_2 * PATH_STEP + (F > 1 ? reach * 2 * Math.sin(Math.PI / (2 * F)) : 0);
+      const near = [];
+      for (let id = 0; id < map.cost.length; id++) {
+        if (!withinReach(map.cost[id], A)) continue;
+        const f = id % F, q = (id - f) / F, x = map.x0 + (q % map.cols) * map.step, y = map.y0 + Math.floor(q / map.cols) * map.step;
+        if (Math.hypot(x - s.start[0], y - s.start[1]) > A + Math.SQRT1_2 * PATH_STEP + EPS) continue; // out of reach in a straight line
+        const b = reported(target, pointBound(target, x, y, reach)) - slack;
+        if (b < best) near.push([b, x, y, map.angle0 + (f * 360) / F]);
+      }
+      near.sort((p, q) => p[0] - q[0]);
+      for (const [b, x, y, a] of near) {
+        if (b >= best) break;
+        if (free || !footprintTerrain(ctx, modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, x, y, a)).length) { best = b; break; }
+      }
+    });
+    standMemo.set(roll, best);
+    return best;
+  };
 
   let complete = true;
   const answer = {};
