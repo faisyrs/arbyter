@@ -233,6 +233,26 @@ test("an arrival keeps to its time even while a unit is being rearranged", () =>
   if (!v.complete) assert.notEqual(v.fits, false, "out of time, it never says nothing fits");
 });
 
+test("an arrival planned a slice at a time, resuming from its progress, gives the answer it gives in one go", () => {
+  // Ten models beside a transport: every spot near the goal needs Fix Unit, so slices stop inside fixes too.
+  const ctx = E.terrainContext([]);
+  const s = game([{ ...carrier(), x: 22, y: 45 }, inf(1, "p1", 5, 5, row(10), { locationState: "embarked", transportId: 9 })]);
+  const near = { x: 40, y: 45 };
+  const whole = timed(() => E.planArrival(s, 1, "disembark", ctx, { near }));
+  assert.equal(whole.v.complete, true);
+  assert.equal(whole.v.progress, undefined, "a complete plan has no progress to carry on");
+  let resume = null, plan, calls = 0;
+  do {
+    plan = E.planArrival(structuredClone(s), 1, "disembark", ctx, { near, budgetMs: Math.max(20, Math.ceil(whole.ms * 0.6)), resume });
+    resume = plan.progress ? JSON.parse(JSON.stringify(plan.progress)) : null; // as the token carries it
+    calls++;
+  } while (resume && calls < 20);
+  assert.ok(calls >= 2, "cut short at least once");
+  assert.equal(plan.complete, true, JSON.stringify(plan));
+  assert.equal(plan.distance_left, whole.v.distance_left);
+  assert.deepEqual(plan.placement, whole.v.placement);
+});
+
 test("an arrival needs near or sees", () => {
   const s = game([inf(1, "p1", 0, 0, row(3), { locationState: "reserves" })]);
   assert.throws(() => E.planArrival(s, 1, "drop in", E.terrainContext([]), {}), /plan_arrival needs near or sees/);

@@ -145,6 +145,11 @@ The answer:
 - `fits`: `true` with a placement; `false` only after the whole search has proved that nothing fits, with the `reason`;
   `null` when nothing was found in time. `complete` is `false` when the search ran out of time: the answer is then the
   best found. A complete answer is exact to within 0.5″ (the planning grid).
+- `continue`: given with `complete: false` when the search can go on. Call the same tool with `{game_id, continue}` (no
+  other arguments: the token carries them) to carry it on from where it stopped, with the time of a new call; the answer
+  is then the one the search would have given in one go. At most 3 continuations; a token is refused once the game has
+  changed. `unchecked`: spots whose check outlasted two calls, passed over: the answer is the best found, not proved the
+  nearest. A plan_move answer carries no token yet.
 - `distance_left` (inches from the nearest model to the target, 0 when reached), `reached`, `min_charge` (toward an enemy
   unit: the lowest charge roll that reaches from there, null over 12).
 - `limited_by`: `[{by, gain?}]`, what stopped the unit getting nearer: `allowance`, `terrain`, `models` (other units'

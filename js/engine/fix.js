@@ -55,6 +55,7 @@ export function placeModels(state, positions, ctx, { rulesOf = () => [] } = {}) 
 const GAP = 0.02; // inches: how far apart a push leaves two bases, and the margin kept from what a model may not end near
 const HULL_STEPS = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3]; // inches the group's outline may grow by
 const MAX_ITER = 60;
+const STALL = 12; // rounds of a push-apart without fewer problems before it gives up
 const DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos((k * Math.PI) / 12), Math.sin((k * Math.PI) / 12)]);
 const OUT_OF_TIME = Symbol("out of time"); // thrown from the push-apart when the caller's deadline passes
 const RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25), ...Array.from({ length: 12 }, (_, k) => 6.5 + k * 0.5)];
@@ -120,13 +121,14 @@ function separation(a, b, m = 0) {
  * player just moved). Their unit-mates give way to them; a kept model moves only when it is itself somewhere it may not
  * end, or when none of its unit-mates can move to close a gap.
  * deadline: a Date.now() time after which the search stops: it then returns ok false and timedOut true (not known, not
- * proved impossible), with the models where they stand.
+ * proved impossible), with the models where they stand, and `step`, the outline growth it had got to; fromStep starts
+ * there (the growths before it found no full solution), and the best try is then chosen among the growths it ran.
  * Returns { ok, moved, positions: [{ unit, mid, x, y }] (every model's centre), issues: [{ text, unit, mid }] }: ok when
  * nothing is left wrong; otherwise the best try (fewest problems, then least movement) and what is still wrong with it
  * (mid null: the unit as a whole). moved: whether any model is placed away from where it stands. The positions are what
  * the `fix_unit` action takes.
  */
-export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null, deadline = null } = {}) {
+export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null, deadline = null, fromStep = 0 } = {}) {
   const ruleFor = rulesOf || (() => rules);
   const late = () => deadline != null && Date.now() >= deadline;
   const u0 = (state.units || []).find((v) => sameId(v.id, unitId));
@@ -332,6 +334,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   /** One push-apart with the outline grown by `grow`: from where the models stand, until nothing moves or it looks right. */
   const solve = (grow) => {
     const ps = items.map((it) => ({ ...it.p0 }));
+    let fewest = Infinity, since = 0;
     for (let iter = 0; iter < MAX_ITER; iter++) {
       if (late()) throw OUT_OF_TIME;
       const before = ps.map((p) => ({ ...p }));
@@ -405,8 +408,11 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
         }
         if (w) for (const [a, b] of [[w.k, w.j], [w.j, w.k]]) toward(a, b, (w.sp - SPREAD) / 2 + 0.05);
       }
-      if (!problems(ps, grow)) break;
+      const left = problems(ps, grow);
+      if (!left) break;
       if (ps.every((p, k) => Math.hypot(p.x - before[k].x, p.y - before[k].y) < 1e-4)) break;
+      // Shuffling without getting better: STALL rounds with no fewer problems than the fewest so far end the try.
+      if (left < fewest) { fewest = left; since = 0; } else if (++since >= STALL) break;
     }
     return ps;
   };
@@ -481,11 +487,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
     if (!issues.length) return { ok: true, moved: false, positions: positionsOf(start), issues: [] };
     tries[0].issues = issues;
   }
-  for (const grow of HULL_STEPS) {
+  for (let n = fromStep; n < HULL_STEPS.length; n++) {
+    const grow = HULL_STEPS[n];
     let ps;
     try { ps = solve(grow); } catch (e) {
       if (e !== OUT_OF_TIME) throw e;
-      return { ok: false, timedOut: true, moved: false, positions: positionsOf(start), issues: [{ text: "Fix Unit ran out of time", unit: unitId, mid: null }] };
+      return { ok: false, timedOut: true, step: n, moved: false, positions: positionsOf(start), issues: [{ text: "Fix Unit ran out of time", unit: unitId, mid: null }] };
     }
     const quick = problems(ps, grow), t = { ps, quick, moved: moved(ps) };
     tries.push(t);

@@ -1996,8 +1996,8 @@ var TOOL_GUIDE = {
   propose_changes: "Next: tell the player what you proposed and wait with get_events_since(since_revision). Never commit_move without explicit approval.",
   propose_move: "Next: tell the player and wait with get_events_since. Prefer one propose_changes per phase.",
   propose_location: "Next: tell the player and wait with get_events_since.",
-  plan_move: "Pass placement.moves to propose_changes as they are. fits null means nothing was found in time: try a nearer target or fewer conditions.",
-  plan_arrival: "Pass placement.changes to propose_changes as they are. fits null means nothing was found in time.",
+  plan_move: "Pass placement.moves to propose_changes as they are. complete false with continue: call plan_move again with {game_id, continue} to carry the search on; without continue, take the best placement, or try a nearer target or fewer conditions.",
+  plan_arrival: "Pass placement.changes to propose_changes as they are. complete false with continue: call plan_arrival again with {game_id, continue} to carry the search on; without continue, take the best placement.",
   propose_deployment: "Next: tell the player and wait with get_events_since.",
   commit_move: "Resolved as the player said. After an approval, continue with the next step of the phase, or get_turn_brief; after a rejection, ask what they want instead.",
   get_events_since: "If the player moved your units or applied damage, re-check (get_turn_brief) before acting.",
@@ -3656,6 +3656,7 @@ function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
 var GAP = 0.02;
 var HULL_STEPS = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3];
 var MAX_ITER = 60;
+var STALL = 12;
 var DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos(k * Math.PI / 12), Math.sin(k * Math.PI / 12)]);
 var OUT_OF_TIME = /* @__PURE__ */ Symbol("out of time");
 var RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25), ...Array.from({ length: 12 }, (_, k) => 6.5 + k * 0.5)];
@@ -3714,7 +3715,7 @@ function separation(a, b, m = 0) {
     }
   return best;
 }
-function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null, deadline = null } = {}) {
+function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null, deadline = null, fromStep = 0 } = {}) {
   const ruleFor = rulesOf || (() => rules);
   const late = () => deadline != null && Date.now() >= deadline;
   const u0 = (state2.units || []).find((v) => sameId(v.id, unitId));
@@ -3932,6 +3933,7 @@ function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () 
   const moved = (ps) => ps.reduce((s, p, k) => s + Math.hypot(p.x - items[k].p0.x, p.y - items[k].p0.y) * (items[k].kept ? 10 : 1), 0);
   const solve = (grow) => {
     const ps = items.map((it) => ({ ...it.p0 }));
+    let fewest = Infinity, since = 0;
     for (let iter = 0; iter < MAX_ITER; iter++) {
       if (late()) throw OUT_OF_TIME;
       const before = ps.map((p) => ({ ...p }));
@@ -4009,8 +4011,13 @@ function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () 
         }
         if (w) for (const [a, b] of [[w.k, w.j], [w.j, w.k]]) toward(a, b, (w.sp - SPREAD) / 2 + 0.05);
       }
-      if (!problems(ps, grow)) break;
+      const left = problems(ps, grow);
+      if (!left) break;
       if (ps.every((p, k) => Math.hypot(p.x - before[k].x, p.y - before[k].y) < 1e-4)) break;
+      if (left < fewest) {
+        fewest = left;
+        since = 0;
+      } else if (++since >= STALL) break;
     }
     return ps;
   };
@@ -4080,13 +4087,14 @@ function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () 
     if (!issues.length) return { ok: true, moved: false, positions: positionsOf(start), issues: [] };
     tries[0].issues = issues;
   }
-  for (const grow of HULL_STEPS) {
+  for (let n = fromStep; n < HULL_STEPS.length; n++) {
+    const grow = HULL_STEPS[n];
     let ps;
     try {
       ps = solve(grow);
     } catch (e) {
       if (e !== OUT_OF_TIME) throw e;
-      return { ok: false, timedOut: true, moved: false, positions: positionsOf(start), issues: [{ text: "Fix Unit ran out of time", unit: unitId, mid: null }] };
+      return { ok: false, timedOut: true, step: n, moved: false, positions: positionsOf(start), issues: [{ text: "Fix Unit ran out of time", unit: unitId, mid: null }] };
     }
     const quick = problems(ps, grow), t = { ps, quick, moved: moved(ps) };
     tries.push(t);
@@ -5774,7 +5782,7 @@ function* unitCandidates(state2, u, target, { boxes = [], facings, admit = null,
   }
 }
 var membersDistance = (units, target) => Math.min(...units.map((v) => targetDistance(v, target).distance));
-function placeCandidate(state2, u, cand, target, ctx, rulesOf = () => [], deadline = null) {
+function placeCandidate(state2, u, cand, target, ctx, rulesOf = () => [], deadline = null, fixFrom = null) {
   const placed = formationOf(state2, u)(cand.x, cand.y, cand.angle);
   const copies = new Map(placed.map((p) => {
     const v = structuredClone(p.unit);
@@ -5795,12 +5803,12 @@ function placeCandidate(state2, u, cand, target, ctx, rulesOf = () => [], deadli
     return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0;
   };
   const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
-  let r = fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline });
-  if (r.timedOut) return { timedOut: true };
-  if (r.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
-  if (!(r.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
-    r = fixUnit(moved, u.id, ctx, { rulesOf, deadline });
-    if (r.timedOut) return { timedOut: true };
+  let r = fixFrom?.free ? null : fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline, fromStep: fixFrom?.step ?? 0 });
+  if (r?.timedOut) return { timedOut: true, fix: { free: false, step: r.step ?? 0 } };
+  if (r?.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  if (!(r?.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
+    r = fixUnit(moved, u.id, ctx, { rulesOf, deadline, fromStep: fixFrom?.free ? fixFrom.step : 0 });
+    if (r.timedOut) return { timedOut: true, fix: { free: true, step: r.step ?? 0 } };
     if (!r.ok) return null;
   }
   for (const p of r.positions) {
@@ -6190,9 +6198,12 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
   if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
   return answer;
 }
+var spotOf = (c) => ({ x: c.x, y: c.y, angle: c.angle, distance: c.distance });
+var toLogEntry = (e) => ({ ...e, skippedAt: Number.isFinite(e.skippedAt) ? e.skippedAt : null });
+var fromLogEntry = (e) => ({ ...e, skippedAt: e.skippedAt ?? Infinity });
 var ARRIVALS = { "drop in": "reserves", "deploy reserves": "reserves", "disembark": "embarked" };
 var AREA_KINDS = ["terrain", "models", "edge_band", "transport"];
-function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () => [], near: near2 = null, sees = null, conditions = {}, budgetMs = 2e3 } = {}) {
+function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () => [], near: near2 = null, sees = null, conditions = {}, budgetMs = 2e3, resume = null } = {}) {
   if (near2 == null && sees == null) throw new Error("plan_arrival needs near or sees");
   const how = canonicalArrival(method), from = ARRIVALS[how];
   if (!from) throw new Error("Unknown arrival method " + method);
@@ -6311,7 +6322,7 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     return false;
   };
   const shapes = /* @__PURE__ */ new Map();
-  function evaluate(c, ignore, fixes, thorough) {
+  function evaluate(c, ignore, fixes, thorough, fixFrom = null) {
     if (c.distance + PATH_STEP + 1e-9 < bound) return { kind: null };
     const spot = c.x + "|" + c.y + "|" + c.angle;
     let g = shapes.get(spot);
@@ -6327,8 +6338,10 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
       if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
     }
     if (g.placed === void 0) {
+      const placed = settle(c, g, fixFrom);
+      if (placed.timedOut) return placed;
       if (g.fix) fixes.left--;
-      g.placed = settle(c, g);
+      g.placed = placed;
     }
     if (!g.placed.ok) return g.placed;
     if (condNames.length) {
@@ -6337,9 +6350,9 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     }
     return g.placed;
   }
-  function settle(c, g) {
-    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf, deadline);
-    if (r?.timedOut) return { kind: null, timedOut: true };
+  function settle(c, g, fixFrom) {
+    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf, deadline, fixFrom);
+    if (r?.timedOut) return { kind: null, timedOut: true, fix: r.fix };
     if (!r) return { kind: g.fix?.kind ?? null };
     const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
     const err = errorOf(copies);
@@ -6350,17 +6363,57 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     }));
     return { ok: { copies, positions: r.positions, moved } };
   }
-  function search2({ ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false } = {}) {
-    const fixes = { left: thorough ? Infinity : FIX_TRIES };
-    let skippedAt = Infinity;
+  const log2 = (resume?.log ?? []).map(fromLogEntry), at2 = resume?.at ?? null;
+  let steps = 0, stopped = null, unchecked = resume?.unchecked ?? 0;
+  function search2(opts = {}) {
+    const n = steps++;
+    if (n < log2.length) return replay(log2[n], opts);
+    if (stopped || late()) {
+      stopped ??= { step: n, from: null, skippedAt: Infinity, firsts: null };
+      return { complete: false, skippedAt: Infinity };
+    }
+    const go = at2 && at2.step === n && at2.from != null ? fromLogEntry(at2) : null;
+    if (go?.firsts && opts.firsts) for (const [k, d] of go.firsts) opts.firsts.set(k, d);
+    const stuck = (go?.tries ?? 0) >= 1;
+    if (stuck) unchecked++;
+    const r = searchFrom(opts, go && !stuck ? go : { from: go?.from ?? -Infinity, done: (go?.done ?? 0) + (stuck ? 1 : 0), skippedAt: go?.skippedAt ?? Infinity, fixesLeft: go?.fixesLeft });
+    if (r.complete) log2.push({ cand: r.cand ? spotOf(r.cand) : null, skippedAt: r.skippedAt, firsts: opts.firsts ? [...opts.firsts] : null });
+    else {
+      const same = !stuck && go && r.at === go.from && r.done === go.done && JSON.stringify(r.fix ?? null) === JSON.stringify(go.fix ?? null);
+      stopped = { step: n, from: r.at, done: r.done, fix: r.fix ?? null, fixesLeft: r.fixesLeft, tries: same ? (go.tries ?? 0) + 1 : 0, skippedAt: r.skippedAt, firsts: opts.firsts ? [...opts.firsts] : null };
+    }
+    return r;
+  }
+  function replay(e, opts) {
+    if (opts.firsts && e.firsts) for (const [k, d] of e.firsts) opts.firsts.set(k, d);
+    if (e.cand) {
+      const r = evaluate(e.cand, opts.ignore ?? null, { left: Infinity }, true);
+      if (r.ok) return { complete: true, found: r.ok, cand: e.cand, skippedAt: e.skippedAt, shape: shapes.get(e.cand.x + "|" + e.cand.y + "|" + e.cand.angle) };
+    }
+    return { complete: true, skippedAt: e.skippedAt };
+  }
+  function searchFrom({ ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false } = {}, { from: from2 = -Infinity, done = 0, skippedAt: skipped = Infinity, fixesLeft = null, fix = null } = {}) {
+    const fixes = { left: thorough ? Infinity : fixesLeft ?? FIX_TRIES };
+    let skippedAt = skipped, atD = -Infinity, atN = 0, passed = 0, fixFrom = fix;
     const admit = admitFor(thorough, (d) => {
       skippedAt = Math.min(skippedAt, d);
     }, firsts2);
     for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
-      if (late()) return { complete: false, skippedAt };
+      if (c.distance < from2 - 1e-9) continue;
+      if (Math.abs(c.distance - from2) <= 1e-9 && passed < done) {
+        passed++;
+        continue;
+      }
+      if (Math.abs(c.distance - atD) > 1e-9) {
+        atD = c.distance;
+        atN = Math.abs(atD - from2) <= 1e-9 ? passed : 0;
+      }
+      if (late()) return { complete: false, skippedAt, at: atD, done: atN, fix: fixFrom, fixesLeft: fixes.left };
       if (c.distance >= before - 1e-9) break;
-      const r = evaluate(c, ignore, fixes, thorough);
-      if (r.timedOut) return { complete: false, skippedAt };
+      const r = evaluate(c, ignore, fixes, thorough, fixFrom);
+      fixFrom = null;
+      if (r.timedOut) return { complete: false, skippedAt, at: atD, done: atN, fix: r.fix, fixesLeft: fixes.left };
+      atN++;
       if (r.ok) return { complete: true, found: r.ok, cand: c, skippedAt, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
       if (r.skipped) skippedAt = Math.min(skippedAt, c.distance);
       if (firsts2 && r.kind && !(firsts2.get(r.kind) <= c.distance)) firsts2.set(r.kind, c.distance);
@@ -6433,8 +6486,10 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
       limited_by: [...kinds.map((by) => ({ by })), ...limited]
     });
   }
-  answer.complete = complete;
-  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  answer.complete = complete && !stopped && !unchecked;
+  if (unchecked) answer.unchecked = unchecked;
+  if (!answer.complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  if (!(complete && !stopped)) answer.progress = { log: log2.map(toLogEntry), at: toLogEntry(stopped ?? { step: steps, from: null, skippedAt: Infinity, firsts: null }), unchecked };
   return answer;
 }
 
@@ -6528,8 +6583,8 @@ var tools = [
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
   { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: fix_unit (unit, positions: rearrange the models of a unit and its attached units, checked as a move, or as a set-up for a unit that arrived this phase; plan_arrival gives one), cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
-  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5\u2033), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}], rising rolls up to the first that reaches) and min_advance (that lowest roll; 0 when the move reaches without one, with no table). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first and wait until the player approves it (get_events_since), then plan_move with its roll and propose the moves. A unit that has Advanced is planned with the roll it made (another advance_roll is refused); one that has already moved this phase goes on from where it stands with what is left of its allowance. Plans read the saved game, not pending proposals.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id", "unit", "toward"] } },
-  { name: "plan_arrival", description: "Read-only: where a unit (with its attached units) can be set up by an arrival nearest a target (near), or nearest a unit it must see (sees), meeting optional conditions (give near, sees or both); nothing is proposed and no dice are rolled. method: drop in (more than 8\u2033 from enemies), deploy reserves (walking on, wholly within 6\u2033 of a battlefield edge) or disembark (within 3\u2033 of its transport). Answer: fits, complete, distance_left, reached, limited_by (terrain, models, edge_band, transport, or a condition with its gain), min_charge, as plan_move. placement.changes are the location change (and a fix_unit for a unit whose models had to be rearranged): pass them to propose_changes unchanged.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, method: { type: "string", enum: ["drop in", "deploy reserves", "disembark"] }, near: TARGET, sees: { ...UNIT, description: "A unit at least one of yours must see from there" }, hide_from: HIDE_FROM, on_objective: ON_OBJECTIVE }, required: ["game_id", "unit", "method"] } },
+  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5\u2033), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}], rising rolls up to the first that reaches) and min_advance (that lowest roll; 0 when the move reaches without one, with no table). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first and wait until the player approves it (get_events_since), then plan_move with its roll and propose the moves. A unit that has Advanced is planned with the roll it made (another advance_roll is refused); one that has already moved this phase goes on from where it stands with what is left of its allowance. Plans read the saved game, not pending proposals. complete false with continue: call again with {game_id, continue} to carry the search on (up to 3 times; the game must not have changed), or take the placement as it is. unchecked: spots too slow to check, passed over.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id"] } },
+  { name: "plan_arrival", description: "Read-only: where a unit (with its attached units) can be set up by an arrival nearest a target (near), or nearest a unit it must see (sees), meeting optional conditions (give near, sees or both); nothing is proposed and no dice are rolled. method: drop in (more than 8\u2033 from enemies), deploy reserves (walking on, wholly within 6\u2033 of a battlefield edge) or disembark (within 3\u2033 of its transport). Answer: fits, complete, distance_left, reached, limited_by (terrain, models, edge_band, transport, or a condition with its gain), min_charge, as plan_move. placement.changes are the location change (and a fix_unit for a unit whose models had to be rearranged): pass them to propose_changes unchanged. complete false with continue: call again with {game_id, continue}, as plan_move.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, method: { type: "string", enum: ["drop in", "deploy reserves", "disembark"] }, near: TARGET, sees: { ...UNIT, description: "A unit at least one of yours must see from there" }, hide_from: HIDE_FROM, on_objective: ON_OBJECTIVE }, required: ["game_id"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -6565,6 +6620,18 @@ var CPU_LIMIT_MS = 2e3;
 var PLAN_MARGIN_MS = 300;
 var PLAN_MIN_MS = 200;
 var PLAN_MAX_MS = 1e3;
+var PLAN_CONTINUATIONS = 3;
+var planToken = (t) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(t)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+var readPlanToken = (token, tool, game) => {
+  let t;
+  try {
+    t = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(String(token).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
+  } catch {
+    t = null;
+  }
+  if (!t || t.v !== 1 || t.tool !== tool || t.game !== game || !t.p) throw Error("This continue token is not from " + tool + " in this game");
+  return t;
+};
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return j({});
   if (req.method === "GET") return j({ name: "grim-dark-battles-mcp", status: "ready", version: "0.2.0" });
@@ -7117,24 +7184,35 @@ Deno.serve(async (req) => {
       }
       case "plan_move":
       case "plan_arrival": {
-        const g = await loadGame(a.game_id), s = g.state, u = unitOf(s, a.unit), { m, ctx } = await terrainFor(s);
+        const t = a.continue != null ? readPlanToken(a.continue, name, a.game_id) : null;
+        const args = t ? { ...t.args, game_id: a.game_id } : a;
+        if (!t && (args.unit == null || (name === "plan_move" ? args.toward == null : args.method == null))) throw Error(name === "plan_move" ? "plan_move needs unit and toward, or continue" : "plan_arrival needs unit and method, or continue");
+        const g = await loadGame(args.game_id);
+        if (t && g.revision !== t.rev) throw Error("The game has changed since this plan began: plan again without continue");
+        const s = g.state, u = unitOf(s, args.unit), { m, ctx } = await terrainFor(s);
         const idOf = (r) => unitOf(s, r).id;
-        const target = (t) => t == null || typeof t === "object" ? t : idOf(t);
+        const target = (t2) => t2 == null || typeof t2 === "object" ? t2 : idOf(t2);
         const conditions = {};
-        if (a.hide_from != null) conditions.hide_from = a.hide_from === "enemies" ? "enemies" : (Array.isArray(a.hide_from) ? a.hide_from : [a.hide_from]).map(idOf);
-        if (a.must_see != null) conditions.must_see = { ...a.must_see, unit: idOf(a.must_see.unit) };
-        if (a.on_objective === true || a.on_objective === false) conditions.on_objective = a.on_objective;
-        if (a.cover_from != null) conditions.cover_from = idOf(a.cover_from);
+        if (args.hide_from != null) conditions.hide_from = args.hide_from === "enemies" ? "enemies" : (Array.isArray(args.hide_from) ? args.hide_from : [args.hide_from]).map(idOf);
+        if (args.must_see != null) conditions.must_see = { ...args.must_see, unit: idOf(args.must_see.unit) };
+        if (args.on_objective === true || args.on_objective === false) conditions.on_objective = args.on_objective;
+        if (args.cover_from != null) conditions.cover_from = idOf(args.cover_from);
         const group = attachedGroup(s, u);
         const ruleMap = /* @__PURE__ */ new Map();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit2(s, v));
-        const before = cpuSoFar(), budgetMs = Math.round(Math.min(PLAN_MAX_MS, Math.max(PLAN_MIN_MS, CPU_LIMIT_MS - PLAN_MARGIN_MS - before)));
+        const most = globalThis.__PLAN_MAX_MS ?? PLAN_MAX_MS;
+        const before = cpuSoFar(), budgetMs = Math.round(Math.min(most, Math.max(Math.min(PLAN_MIN_MS, most), CPU_LIMIT_MS - PLAN_MARGIN_MS - before)));
         const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs };
-        const plan = name === "plan_move" ? planMove(s, u.id, target(a.toward), ctx, { ...opts, advanceRoll: a.advance_roll ?? null }) : planArrival(s, u.id, a.method, ctx, { ...opts, near: target(a.near), sees: a.sees == null ? null : idOf(a.sees) });
+        const plan = name === "plan_move" ? planMove(s, u.id, target(args.toward), ctx, { ...opts, advanceRoll: args.advance_roll ?? null }) : planArrival(s, u.id, args.method, ctx, { ...opts, resume: t?.p ?? null, near: target(args.near), sees: args.sees == null ? null : idOf(args.sees) });
         console.log(`${name}: ${Math.round(before)} ms CPU before planning, ${budgetMs} ms to plan, ${Math.round(cpuSoFar())} ms after`);
         const asOp = (list) => list.map(({ type, ...c }) => ({ op: type, ...c }));
         if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);
         if (plan.placement?.changes) plan.placement.changes = asOp(plan.placement.changes);
+        if (plan.progress) {
+          const n = t?.n ?? 0, { game_id: _g, continue: _c, ...rest } = args;
+          if (n < PLAN_CONTINUATIONS) plan.continue = planToken({ v: 1, tool: name, game: args.game_id, rev: g.revision, args: rest, n: n + 1, p: plan.progress });
+          delete plan.progress;
+        }
         return reply(result({ unit: u.name, ...plan }));
       }
       case "measure": {

@@ -320,9 +320,10 @@ const membersDistance = (units, target) => Math.min(...units.map((v) => targetDi
  * PATH_STEP is null too: the fix has taken the unit away from the spot.
  * Returns { state, positions }: a new state with the members where they end (`state` itself is not changed), and
  * every model's centre in the form the `fix_unit` action takes. The members' routes and move costs are cleared: the
- * move to the spot has not been routed yet. { timedOut: true } when `deadline` (a Date.now() time) passed during a fix.
+ * move to the spot has not been routed yet. { timedOut: true, fix } when `deadline` (a Date.now() time) passed during a fix:
+ * `fix` ({ free, step }) passed back as `fixFrom` carries that fix on.
  */
-export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], deadline = null) {
+export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], deadline = null, fixFrom = null) {
   const placed = formationOf(state, u)(cand.x, cand.y, cand.angle);
   const copies = new Map(placed.map((p) => {
     const v = structuredClone(p.unit);
@@ -337,12 +338,13 @@ export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], 
   const shift = (p) => { const c = at.get(String(p.unit) + ":" + p.mid); return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0; };
 
   const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
-  let r = fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline });
-  if (r.timedOut) return { timedOut: true };
-  if (r.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
-  if (!(r.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
-    r = fixUnit(moved, u.id, ctx, { rulesOf, deadline });
-    if (r.timedOut) return { timedOut: true };
+  // Two fixes, the models kept where they stand and then arranged freely; cut short, `fix` says where to go on from.
+  let r = fixFrom?.free ? null : fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline, fromStep: fixFrom?.step ?? 0 });
+  if (r?.timedOut) return { timedOut: true, fix: { free: false, step: r.step ?? 0 } };
+  if (r?.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  if (!(r?.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
+    r = fixUnit(moved, u.id, ctx, { rulesOf, deadline, fromStep: fixFrom?.free ? fixFrom.step : 0 });
+    if (r.timedOut) return { timedOut: true, fix: { free: true, step: r.step ?? 0 } };
     if (!r.ok) return null;
   }
   // Each model's place written into its copy, relative to its unit's centre and facing.
@@ -778,6 +780,11 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
 
 /* ---------- planning an arrival ---------- */
 
+/* What a plan cut short has done, as JSON: Infinity is written as null. */
+const spotOf = (c) => ({ x: c.x, y: c.y, angle: c.angle, distance: c.distance });
+const toLogEntry = (e) => ({ ...e, skippedAt: Number.isFinite(e.skippedAt) ? e.skippedAt : null });
+const fromLogEntry = (e) => ({ ...e, skippedAt: e.skippedAt ?? Infinity });
+
 const ARRIVALS = { "drop in": "reserves", "deploy reserves": "reserves", "disembark": "embarked" };
 const AREA_KINDS = ["terrain", "models", "edge_band", "transport"]; // what can stop an arrival nearer its goal
 
@@ -801,7 +808,7 @@ const AREA_KINDS = ["terrain", "models", "edge_band", "transport"]; // what can 
  * "terrain", "models" (other units' bases, or enemies other than the target), "edge_band", "transport", or a condition
  * with the `gain` from dropping it. `min_charge` is given when `near` is an enemy unit.
  */
-export function planArrival(state, unitId, method, ctx, { features = [], rulesOf = () => [], near = null, sees = null, conditions = {}, budgetMs = 2000 } = {}) {
+export function planArrival(state, unitId, method, ctx, { features = [], rulesOf = () => [], near = null, sees = null, conditions = {}, budgetMs = 2000, resume = null } = {}) {
   if (near == null && sees == null) throw new Error("plan_arrival needs near or sees");
   const how = canonicalArrival(method), from = ARRIVALS[how];
   if (!from) throw new Error("Unknown arrival method " + method);
@@ -944,7 +951,7 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
 
   const shapes = new Map();
   /** A candidate's checks, kept per spot: searches without a condition share them. */
-  function evaluate(c, ignore, fixes, thorough) {
+  function evaluate(c, ignore, fixes, thorough, fixFrom = null) {
     // A spot so near that even a fix taking the unit PATH_STEP further leaves it nearer than any placement can be.
     if (c.distance + PATH_STEP + 1e-9 < bound) return { kind: null };
     const spot = c.x + "|" + c.y + "|" + c.angle;
@@ -963,8 +970,11 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
       if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
     }
     if (g.placed === undefined) {
+      // A fix cut short is not kept: the next call carries it on from where it got to, and counts it then.
+      const placed = settle(c, g, fixFrom);
+      if (placed.timedOut) return placed;
       if (g.fix) fixes.left--;
-      g.placed = settle(c, g);
+      g.placed = placed;
     }
     if (!g.placed.ok) return g.placed;
     if (condNames.length) {
@@ -974,9 +984,9 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
     return g.placed;
   }
   // The candidate placed by placeCandidate, every member then checked as the location action checks it.
-  function settle(c, g) {
-    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf, deadline);
-    if (r?.timedOut) return { kind: null, timedOut: true };
+  function settle(c, g, fixFrom) {
+    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf, deadline, fixFrom);
+    if (r?.timedOut) return { kind: null, timedOut: true, fix: r.fix };
     if (!r) return { kind: g.fix?.kind ?? null };
     const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
     const err = errorOf(copies);
@@ -986,15 +996,53 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   }
   /** The nearest candidate that passes. Formations that need fixing are tried only so far: `skippedAt` is the nearest
       passed over that way. `thorough` tries them all. */
-  function search({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
-    const fixes = { left: thorough ? Infinity : FIX_TRIES };
-    let skippedAt = Infinity;
+  // The plan runs the same searches in the same order every time, so what it has done is a log: each finished
+  // search's outcome, and where the one stopped short had got to. `resume` replays the log and carries that search on.
+  // A spot whose check alone outlasts a call stops the search where it is twice running: the second time it is passed
+  // over, unchecked, and the plan can't be complete.
+  const log = (resume?.log ?? []).map(fromLogEntry), at = resume?.at ?? null;
+  let steps = 0, stopped = null, unchecked = resume?.unchecked ?? 0;
+  function search(opts = {}) {
+    const n = steps++;
+    if (n < log.length) return replay(log[n], opts);
+    if (stopped || late()) { stopped ??= { step: n, from: null, skippedAt: Infinity, firsts: null }; return { complete: false, skippedAt: Infinity }; }
+    const go = at && at.step === n && at.from != null ? fromLogEntry(at) : null;
+    if (go?.firsts && opts.firsts) for (const [k, d] of go.firsts) opts.firsts.set(k, d);
+    const stuck = (go?.tries ?? 0) >= 1;
+    if (stuck) unchecked++;
+    const r = searchFrom(opts, go && !stuck ? go : { from: go?.from ?? -Infinity, done: (go?.done ?? 0) + (stuck ? 1 : 0), skippedAt: go?.skippedAt ?? Infinity, fixesLeft: go?.fixesLeft });
+    if (r.complete) log.push({ cand: r.cand ? spotOf(r.cand) : null, skippedAt: r.skippedAt, firsts: opts.firsts ? [...opts.firsts] : null });
+    else {
+      const same = !stuck && go && r.at === go.from && r.done === go.done && JSON.stringify(r.fix ?? null) === JSON.stringify(go.fix ?? null);
+      stopped = { step: n, from: r.at, done: r.done, fix: r.fix ?? null, fixesLeft: r.fixesLeft, tries: same ? (go.tries ?? 0) + 1 : 0, skippedAt: r.skippedAt, firsts: opts.firsts ? [...opts.firsts] : null };
+    }
+    return r;
+  }
+  /** A finished search, from the log: the spot it found placed again. */
+  function replay(e, opts) {
+    if (opts.firsts && e.firsts) for (const [k, d] of e.firsts) opts.firsts.set(k, d);
+    if (e.cand) {
+      const r = evaluate(e.cand, opts.ignore ?? null, { left: Infinity }, true);
+      if (r.ok) return { complete: true, found: r.ok, cand: e.cand, skippedAt: e.skippedAt, shape: shapes.get(e.cand.x + "|" + e.cand.y + "|" + e.cand.angle) };
+    }
+    return { complete: true, skippedAt: e.skippedAt };
+  }
+  /** The nearest candidate that passes, from the `done`+1st candidate at distance `from` on (candidates come in the
+      same order every time, many at the same distance). Cut short, `at` and `done` say where it had got to. */
+  function searchFrom({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}, { from = -Infinity, done = 0, skippedAt: skipped = Infinity, fixesLeft = null, fix = null } = {}) {
+    const fixes = { left: thorough ? Infinity : fixesLeft ?? FIX_TRIES };
+    let skippedAt = skipped, atD = -Infinity, atN = 0, passed = 0, fixFrom = fix;
     const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); }, firsts);
     for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
-      if (late()) return { complete: false, skippedAt };
+      if (c.distance < from - 1e-9) continue;
+      if (Math.abs(c.distance - from) <= 1e-9 && passed < done) { passed++; continue; }
+      if (Math.abs(c.distance - atD) > 1e-9) { atD = c.distance; atN = Math.abs(atD - from) <= 1e-9 ? passed : 0; }
+      if (late()) return { complete: false, skippedAt, at: atD, done: atN, fix: fixFrom, fixesLeft: fixes.left };
       if (c.distance >= before - 1e-9) break;
-      const r = evaluate(c, ignore, fixes, thorough);
-      if (r.timedOut) return { complete: false, skippedAt };
+      const r = evaluate(c, ignore, fixes, thorough, fixFrom);
+      fixFrom = null; // only the spot the last call stopped at carries a fix on
+      if (r.timedOut) return { complete: false, skippedAt, at: atD, done: atN, fix: r.fix, fixesLeft: fixes.left };
+      atN++;
       if (r.ok) return { complete: true, found: r.ok, cand: c, skippedAt, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
       if (r.skipped) skippedAt = Math.min(skippedAt, c.distance);
       if (firsts && r.kind && !(firsts.get(r.kind) <= c.distance)) firsts.set(r.kind, c.distance);
@@ -1067,7 +1115,9 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
       limited_by: [...kinds.map((by) => ({ by })), ...limited],
     });
   }
-  answer.complete = complete;
-  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  answer.complete = complete && !stopped && !unchecked;
+  if (unchecked) answer.unchecked = unchecked;
+  if (!answer.complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  if (!(complete && !stopped)) answer.progress = { log: log.map(toLogEntry), at: toLogEntry(stopped ?? { step: steps, from: null, skippedAt: Infinity, firsts: null }), unchecked };
   return answer;
 }

@@ -1429,6 +1429,39 @@ test("plan_arrival for a unit with a leader whose models had to be rearranged is
   });
 });
 
+test("a plan_arrival cut short carries on with its continue token, at most 3 times, and only in the game as it was", async () => {
+  const setup = (st) => {
+    Object.assign(st.units.find((v) => v.name === "Truck"), { x: 22, y: 45, diam: undefined, footprint: { kind: "hull", w: 101.6, l: 71.12 } });
+    const b = st.units.find((v) => v.name === "Bosses");
+    Object.assign(b, { locationState: "embarked", transportId: 3, models: Array.from({ length: 10 }, (_, i) => ({ x: (i - 4.5) * 1.4, y: 0 })) });
+  };
+  const args = { game_id: "g1", unit: "Bosses", method: "disembark", near: { x: 40, y: 45 } };
+  const savedMax = globalThis.__PLAN_MAX_MS;
+  try {
+    await inMovement(async () => {
+      // The plan with all the time it needs, then the same plan a slice at a time: three quarters of that each call.
+      globalThis.__PLAN_MAX_MS = 60000;
+      const t = Date.now(), whole = await call("plan_arrival", args), ms = Date.now() - t;
+      assert.equal(whole.complete, true, JSON.stringify(whole));
+      globalThis.__PLAN_MAX_MS = Math.ceil(ms * 0.75);
+      const first = await call("plan_arrival", args);
+      assert.equal(first.complete, false, JSON.stringify(first));
+      assert.equal(typeof first.continue, "string");
+      // Another tool, another game, or a changed game: refused.
+      assert.match((await call("plan_move", { game_id: "g1", continue: first.continue })).error, /not from plan_move/);
+      assert.match((await call("plan_arrival", { game_id: "g2", continue: first.continue })).error, /not from plan_arrival|Game not found/);
+      let plan = first, calls = 1;
+      while (plan.continue && calls < 10) { plan = await call("plan_arrival", { game_id: "g1", continue: plan.continue }); calls++; }
+      assert.ok(calls <= 4, "the first call and at most 3 continuations");
+      assert.ok(calls >= 2, "cut short at least once");
+      assert.equal(plan.complete, true, JSON.stringify(plan));
+      assert.ok(Math.abs(plan.distance_left - whole.distance_left) < 1e-9, `${plan.distance_left} vs ${whole.distance_left}`);
+      db.game.revision++;
+      assert.match((await call("plan_arrival", { game_id: "g1", continue: first.continue })).error, /changed since this plan began/);
+    }, setup);
+  } finally { globalThis.__PLAN_MAX_MS = savedMax; }
+});
+
 test("plan_move and plan_arrival plan with the CPU the call has left inside the edge function's 2-second limit, and the docs say so", async () => {
   const { readFileSync } = await import("node:fs");
   const server = readFileSync(new URL("../supabase/functions/battlefield-mcp/server.ts", import.meta.url), "utf8");
@@ -1442,9 +1475,15 @@ test("plan_move and plan_arrival plan with the CPU the call has left inside the 
   assert.doesNotMatch(docs, /5 seconds|1\.2 seconds/);
 });
 
+/** A plan, carried on with its continue tokens until it completes or has none. */
+const planned = async (tool, args) => {
+  let plan = await call(tool, args), calls = 1;
+  while (plan.continue) { plan = await call(tool, { game_id: args.game_id, continue: plan.continue }); calls++; }
+  return { ...plan, calls };
+};
 test("plan_arrival for a disembark with a leader whose models had to be rearranged is proposed with no warnings", async () => {
   await inMovement(async () => {
-    const plan = await call("plan_arrival", { game_id: "g1", unit: "Bosses", method: "disembark", near: { x: 40, y: 45 } });
+    const plan = await planned("plan_arrival", { game_id: "g1", unit: "Bosses", method: "disembark", near: { x: 40, y: 45 } });
     assert.equal(plan.fits, true, JSON.stringify(plan));
     assert.deepEqual(plan.placement.changes.map((c) => c.op), ["location", "fix_unit"], "the unit and its leader are rearranged");
     const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.changes });
