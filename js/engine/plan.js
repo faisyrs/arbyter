@@ -1,14 +1,18 @@
 // Engine module: plan. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
-// Movement helpers: what a move or arrival is aiming at, how far a placement is from it, and whether a placement
-// meets the conditions the AI asked for. Everything here reads a placement and never changes it.
-import { EPS, insidePoly, modelPolygons, modelSight, pointPoly, polyDistance, rings } from "./geometry.js";
-import { findUnit } from "./datasheets.js";
+// Movement helpers: what a move or arrival is aiming at, how far a placement is from it, whether a placement meets the
+// conditions the AI asked for, and where a whole unit could stand. Nothing here changes the state it is given.
+import { RULESET } from "../ruleset.js";
+import { EPS, attachedPositions, attachedUnits, insidePoly, modelCenter, modelPolygons, modelSight, pointPoly, polyDistance, rings } from "./geometry.js";
+import { findUnit, unitMembers } from "./datasheets.js";
+import { fixUnit } from "./fix.js";
+import { PATH_FACINGS, PATH_STEP } from "./pathgrid.js";
 import { OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, isOnTable } from "./state.js";
 import { objectivesFromFeatures, onObjective } from "./board.js";
 import { terrainLabels } from "./terrain.js";
 import { unitVisibility } from "./firing.js";
 
 const FRIEND_REACH = 1; // a friendly unit is reached when a model is within this many inches of it
+const OBJECTIVE_REACH = OBJECTIVE_RANGE + OBJECTIVE_MARKER_MM / 25.4 / 2; // a marker-only objective: range from its centre
 
 const boxOf = (poly) => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -83,10 +87,9 @@ export function targetDistance(placed, target) {
     return { distance: best, reached: best < EPS };
   }
   if (target.kind === "objective" && !target.rings?.length) {
-    const reach = OBJECTIVE_RANGE + OBJECTIVE_MARKER_MM / 25.4 / 2;
     let best = Infinity;
     for (const poly of mine) best = Math.min(best, pointPoly([target.x, target.y], poly));
-    best = Math.max(0, best - reach);
+    best = Math.max(0, best - OBJECTIVE_REACH);
     return { distance: best, reached: best < EPS };
   }
   const theirs = target.unit ? target.polys : target.rings, tboxes = target.boxes;
@@ -163,4 +166,158 @@ export function conditionFailures(state, ctx, placed, conds = {}, features = [],
     if (!unitVisibility(ctx, alive(shooter), alive(placed)).models.every((m) => m.sees === 0 || m.cover) && fail("cover_from")) return out;
   }
   return out;
+}
+
+/* ---------- moving a whole unit ---------- */
+
+const turnOf = (a, from) => Math.abs(((((a - from) % 360) + 540) % 360) - 180);
+const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1);
+
+/**
+ * The unit `u` and the units attached with it, standing as they do now, moved so u's centre is at (x, y) and turned
+ * about that centre to `angle`: [{ unit, x, y, angle }] for each member, u first. A member that is not on the table
+ * with u (a unit arriving) stands beside it as the app sets attached units up.
+ */
+function formationOf(state, u) {
+  const a0 = u.angle ?? 0, onTable = isOnTable(u) && Number.isFinite(u.x) && Number.isFinite(u.y);
+  const mates = onTable ? unitMembers(state, u).filter((v) => String(v.id) !== String(u.id) && isOnTable(v)) : attachedUnits(state, u, u.locationState);
+  return (x, y, angle) => {
+    const t = ((angle - a0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+    if (!onTable) return [{ unit: u, x, y, angle }, ...attachedPositions(state, u, { x, y, angle }, u.locationState)];
+    return [{ unit: u, x, y, angle }, ...mates.map((v) => {
+      const dx = v.x - u.x, dy = v.y - u.y;
+      return { unit: v, x: x + dx * c - dy * s, y: y + dx * s + dy * c, angle: (v.angle ?? 0) + angle - a0 };
+    })];
+  };
+}
+
+/** A lower bound on the distance to `target` from anything within `r` of the point (x, y). */
+function pointBound(target, x, y, r) {
+  let d;
+  if (target.kind === "point") d = Math.hypot(x - target.x, y - target.y);
+  else if (target.kind === "objective" && !target.rings?.length) d = Math.hypot(x - target.x, y - target.y) - OBJECTIVE_REACH;
+  else {
+    d = Infinity;
+    for (const b of target.boxes) d = Math.min(d, Math.hypot(Math.max(b.x0 - x, x - b.x1, 0), Math.max(b.y0 - y, y - b.y1, 0)));
+  }
+  return d - r;
+}
+/** A distance bound as targetDistance reports it: a friend within reach counts as 0. */
+const reported = (target, d) => (target.kind === "friend" && d <= FRIEND_REACH + EPS ? 0 : Math.max(0, d));
+
+/** A binary min-heap ordered by `less`. */
+function heap(less) {
+  const a = [];
+  const up = (i) => { while (i > 0) { const p = (i - 1) >> 1; if (!less(a[i], a[p])) break; [a[i], a[p]] = [a[p], a[i]]; i = p; } };
+  const down = (i) => {
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1;
+      let m = i;
+      if (l < a.length && less(a[l], a[m])) m = l;
+      if (r < a.length && less(a[r], a[m])) m = r;
+      if (m === i) return;
+      [a[i], a[m]] = [a[m], a[i]]; i = m;
+    }
+  };
+  return {
+    get size() { return a.length; },
+    push(x) { a.push(x); up(a.length - 1); },
+    pop() { const top = a[0], last = a.pop(); if (a.length) { a[0] = last; down(0); } return top; },
+  };
+}
+
+/**
+ * Where unit `u` could stand: each square of the PATH_STEP grid inside any of `boxes` ([{ x0, y0, x1, y1 }], places the
+ * unit's centre may be) at each of `facings` (unit angles; default every 15° from its own), with the unit and the units
+ * attached with it in their current formation. Yields { x, y, angle, distance } nearest `target` first (targetDistance,
+ * from the nearest model of any member), then by the smallest turn from u's facing. Lazy: a square is measured only
+ * once nothing left unmeasured could come before what has been measured, so a caller that stops early pays little.
+ */
+export function* unitCandidates(state, u, target, { boxes = [], facings } = {}) {
+  const a0 = u.angle ?? 0;
+  const angles = [...new Set((facings ?? Array.from({ length: PATH_FACINGS }, (_, k) => a0 + (k * 360) / PATH_FACINGS)).map(Number))];
+  if (!angles.length) return;
+  const place = formationOf(state, u);
+  // Each live model's centre relative to the unit's centre at its own facing, and the radius its footprint reaches.
+  const models = place(0, 0, a0).flatMap((p) => {
+    const v = { ...p.unit, x: p.x, y: p.y, angle: p.angle };
+    return v.models.flatMap((m) => {
+      if (m.slain) return [];
+      const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0];
+      return [{ x: c.x, y: c.y, r: Math.max(...poly.map(([px, py]) => Math.hypot(px - c.x, py - c.y))) }];
+    });
+  });
+  if (!models.length) return;
+  const reach = Math.max(...models.map((m) => Math.hypot(m.x, m.y) + m.r));
+  const turns = angles.map((a) => turnOf(a, a0)), minTurn = Math.min(...turns);
+  const rotated = angles.map((a) => {
+    const t = ((a - a0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+    return models.map((m) => ({ x: m.x * c - m.y * s, y: m.x * s + m.y * c, r: m.r }));
+  });
+  // Entries: a square (k 0, its bound over every facing), a facing at a square (k 1, a bound from its models' centres),
+  // a measured candidate (k 2). Ordered by distance, then turn; a measured one first on a tie, as nothing can beat it.
+  const q = heap((p, r) => p.d < r.d || (p.d === r.d && (p.t < r.t || (p.t === r.t && p.k > r.k))));
+  const seen = new Set();
+  for (const b of boxes) {
+    for (let i = Math.ceil(b.x0 / PATH_STEP - 1e-9); i * PATH_STEP <= b.x1 + 1e-9; i++)
+      for (let j = Math.ceil(b.y0 / PATH_STEP - 1e-9); j * PATH_STEP <= b.y1 + 1e-9; j++) {
+        const key = i + "," + j;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const x = i * PATH_STEP, y = j * PATH_STEP;
+        q.push({ k: 0, x, y, d: reported(target, pointBound(target, x, y, reach)), t: minTurn });
+      }
+  }
+  while (q.size) {
+    const e = q.pop();
+    if (e.k === 0) {
+      angles.forEach((angle, f) => {
+        let d = Infinity;
+        for (const m of rotated[f]) d = Math.min(d, pointBound(target, e.x + m.x, e.y + m.y, m.r));
+        q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, reported(target, d)), t: turns[f] });
+      });
+    } else if (e.k === 1) {
+      let d = Infinity;
+      for (const p of place(e.x, e.y, angles[e.f])) d = Math.min(d, targetDistance({ ...p.unit, x: p.x, y: p.y, angle: p.angle }, target).distance);
+      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d, t: e.t });
+    } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.d };
+  }
+}
+
+/**
+ * Unit `u` (with the units attached to it) placed at candidate `cand` ({ x, y, angle }: its centre and facing) in its
+ * current formation, as `fixUnit` judges it with every model kept in place: used as it is when nothing needs fixing;
+ * taken with the fix when the fix is a full solution that shifts no model more than RULESET.tidyMax; otherwise
+ * arranged freely around the spot by `fixUnit`, taken when that is a full solution; otherwise null.
+ * Returns { state, positions }: a new state with the members where they end (`state` itself is not changed), and
+ * every model's centre in the form the `fix_unit` action takes. The members' routes and move costs are cleared: the
+ * move to the spot has not been routed yet.
+ */
+export function placeCandidate(state, u, cand, ctx, rulesOf = () => []) {
+  const placed = formationOf(state, u)(cand.x, cand.y, cand.angle);
+  const copies = new Map(placed.map((p) => {
+    const v = structuredClone(p.unit);
+    v.x = p.x; v.y = p.y; v.angle = p.angle;
+    delete v.routes; delete v.moveCost; delete v.moveCostAt;
+    return [String(p.unit.id), v];
+  }));
+  const moved = { ...state, units: state.units.map((v) => copies.get(String(v.id)) ?? v) };
+  const members = [...copies.values()];
+  const keep = new Set(members.flatMap((v) => v.models.map((m, i) => String(v.id) + ":" + midOf(v, i))));
+  const at = new Map(members.flatMap((v) => v.models.map((m, i) => [String(v.id) + ":" + midOf(v, i), modelCenter(v, m)])));
+  const shift = (p) => { const c = at.get(String(p.unit) + ":" + p.mid); return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0; };
+
+  let r = fixUnit(moved, u.id, ctx, { rulesOf, keep });
+  if (r.ok && !r.moved) return { state: moved, positions: r.positions };
+  if (!(r.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
+    r = fixUnit(moved, u.id, ctx, { rulesOf });
+    if (!r.ok) return null;
+  }
+  // Each model's place written into its copy, relative to its unit's centre and facing.
+  for (const p of r.positions) {
+    const v = members.find((w) => String(w.id) === String(p.unit)), i = v.models.findIndex((m, k) => midOf(v, k) === Number(p.mid));
+    const t = -((v.angle ?? 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), dx = p.x - v.x, dy = p.y - v.y;
+    v.models[i] = { ...v.models[i], x: dx * c - dy * s, y: dx * s + dy * c };
+  }
+  return { state: moved, positions: r.positions };
 }
