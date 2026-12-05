@@ -3287,13 +3287,20 @@ function openTargets(u, maxD) {
   });
 }
 
+/** The movement phase's Reserves button: the units of the side whose turn it is that can come onto the table, each
+    with the buttons that place it (arrivalButtons): reserves walk on, drop in or arrive quickly; units in a transport
+    disembark. Attached leaders come with their unit and aren't listed on their own. */
 function openReserves() {
-  const t = gs().turn;
-  const list = units.filter((v) => v.side === t.active && ["reserves", "embarked"].includes(v.locationState));
-  sheet("Reserves & transports", (b, _r, d) => {
-    if (!list.length) b.append(el("p", { class: "muted" }, "No units in reserves or embarked."));
-    for (const v of list) b.append(el("div", { class: "btns", style: "margin:3px 0" }, el("span", { style: "flex:1" }, v.name + " — " + v.locationState + (v.needsEmergencyDisembark ? " (transport destroyed!)" : "")),
-      btn("Select", () => { selected = v.id; d.close(); $("barMenu").click(); render(); toast("Use Deploy reserves / " + E.label("dropIn") + " / Disembark in the drawer, then tap the destination."); })));
+  sheet("Reserves & transports", (b, rebuild) => {
+    const st = gs(), side = st.turn?.active;
+    const lead = (u) => E.isLeading(st, u) && st.units.some((v) => v.id === u.attachedTo && v.side === u.side);
+    const mine = units.filter((u) => u.side === side && !lead(u));
+    const groups = [
+      { label: WHERE.reserves, units: mine.filter((u) => u.locationState === "reserves") },
+      { label: WHERE.embarked, units: mine.filter((u) => u.locationState === "embarked"), note: (u) => " · in " + (units.find((v) => v.id === u.transportId)?.name || "a transport") + (u.needsEmergencyDisembark ? " (transport destroyed!)" : "") },
+    ].map((g) => ({ ...g, actions: arrivalButtons }));
+    if (!groups.some((g) => g.units.length)) { b.append(el("p", { class: "muted" }, "No units in reserves or embarked.")); return; }
+    b.append(...unitPicker(groups, rebuild), el("p", { class: "muted" }, "Pick how the unit arrives, then tap the board where it sets up. Attached leaders come with their unit."));
   });
 }
 
