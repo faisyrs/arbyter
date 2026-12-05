@@ -657,7 +657,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
         if (!withinReach(map.cost[id], A)) continue;
         const q = Math.floor(id / F), x = map.x0 + (q % map.cols) * map.step, y = map.y0 + Math.floor(q / map.cols) * map.step;
         if (Math.hypot(x - s.start[0], y - s.start[1]) > A + Math.SQRT1_2 * PATH_STEP + EPS) continue; // out of reach in a straight line
-        best = Math.min(best, reported(target, pointBound(target, x, y, reach)) - slack);
+        best = Math.min(best, reported(target, pointBound(target, x, y, reach) - slack));
       }
     });
     standMemo.set(roll, best);
