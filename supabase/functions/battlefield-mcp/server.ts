@@ -240,11 +240,12 @@ Deno.serve(async (req) => {
   };
   const loadNotes = async (gid: string) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
   let briefWarnings: any[] = []; // set by the brief, read by the readme it is wrapped in
+  let proposedState: any = null; // the game as the AI's proposal leaves it: its readme is for the phase it ends in
   const finish = async (v: any) => {
     let readme: string[] = [];
     try {
       const gid = a.game_id || v?.game_id;
-      let state = ctxGame?.state || null;
+      let state = proposedState || ctxGame?.state || null;
       // Deployment guidance needs the units (who has placed what), not just the turn and setup.
       if (!state && gid) { const rows = await api("tabletop_games?id=eq." + encodeURIComponent(gid) + "&select=state"); if (rows[0]?.state) state = E.upgradeState(rows[0].state); }
       const notes = gid ? (name === "agent_notes" ? v.notes || [] : await loadNotes(gid)) : [];
@@ -351,6 +352,7 @@ Deno.serve(async (req) => {
     if (!a.keep_pending) await withdraw(game.id);
     // Log the AI's moves and placements, mark every entry it added as the AI's, and keep its note with them.
     E.recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" · ⚠")[0] });
+    proposedState = next;
     const p = await api("tabletop_proposals", { method: "POST", body: JSON.stringify({ game_id: game.id, based_on_revision: game.revision, proposed_state: next, note: String(note || "AI proposal").slice(0, 500) }) });
     return p[0];
   };

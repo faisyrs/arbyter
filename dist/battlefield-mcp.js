@@ -6961,11 +6961,12 @@ Deno.serve(async (req) => {
   };
   const loadNotes = async (gid) => api("tabletop_agent_notes?game_id=eq." + encodeURIComponent(gid) + "&select=id,side,text,phases,tools,units,turns,updated_at&order=created_at.asc").catch(() => []);
   let briefWarnings = [];
+  let proposedState = null;
   const finish = async (v) => {
     let readme = [];
     try {
       const gid = a.game_id || v?.game_id;
-      let state2 = ctxGame?.state || null;
+      let state2 = proposedState || ctxGame?.state || null;
       if (!state2 && gid) {
         const rows = await api("tabletop_games?id=eq." + encodeURIComponent(gid) + "&select=state");
         if (rows[0]?.state) state2 = upgradeState(rows[0].state);
@@ -7097,6 +7098,7 @@ Deno.serve(async (req) => {
     notInMuster(game);
     if (!a.keep_pending) await withdraw(game.id);
     recordSave(game.state, next, { by: "ai", note: String(note || "AI proposal").split(" \xB7 \u26A0")[0] });
+    proposedState = next;
     const p = await api("tabletop_proposals", { method: "POST", body: JSON.stringify({ game_id: game.id, based_on_revision: game.revision, proposed_state: next, note: String(note || "AI proposal").slice(0, 500) }) });
     return p[0];
   };

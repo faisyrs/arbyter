@@ -453,6 +453,7 @@ test("a proposal logs the AI's move, rolls, placement and stratagem, marked as t
     { op: "phase", to: "next" }, { op: "charge", unit: "Grunts", dice: [2, 5] },
   ] });
   assert.equal(r.error, undefined, r.error);
+  assert.match(lastReadme[0], /· Shooting ·/, "the readme is for the phase the proposal ends in: " + lastReadme[0]);
   const log = db.proposals.at(-1).proposed_state.log;
   const by = (k) => log.filter((e) => e.kind === k);
   assert.deepEqual(by("move").map((e) => [e.name, e.distance, e.phase]), [["Grunts", 8, "movement"]]);
