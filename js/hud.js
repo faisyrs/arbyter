@@ -1496,7 +1496,7 @@ function updateReadout() {
   const moving = drag?.type === "move" && drag.raw?.some((r) => r.paths.some((p) => p.length > 1));
   const dragged = moving ? unitById(drag.id) : null, u = dragged || selUnit();
   // A unit that has advanced shows its readout before it moves, so its roll (and the menu on it) is there at once.
-  const advanced = !dragged && !!advanceSplit(u) && moveRules.ready && E.isOnTable(u) && !replay;
+  const advanced = !dragged && advanceEditable(u, gs()) && moveRules.ready && E.isOnTable(u) && !replay;
   const chk = u ? movedCheck(u) || (advanced ? checkOf(u) : null) : null;
   if (!chk || (!dragged && !advanced && !(chk.cost >= 0.05))) { moveReadout.hidden = true; readoutKey = null; return; }
   const ticks = u.moveTicks || [];
@@ -1505,7 +1505,7 @@ function updateReadout() {
   if (key === readoutKey) return; // an open type chip or a focused tick box survives a redraw
   readoutKey = key;
   const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : ""),
-    title: advanceSplit(u) ? "Double-tap to re-roll, enter or cancel the Advance" : null }, readoutHead(u, chk, !!dragged))];
+    title: advanceEditable(u, gs()) ? "Double-tap to re-roll, enter or cancel the Advance" : null }, readoutHead(u, chk, !!dragged))];
   for (const text of E.issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
   const labelOf = (checks) => checks.map((c) => LIFT_LABEL[c] || c).join(" and ");
   const box = (rule, checks, on, when) => {
@@ -1532,6 +1532,11 @@ function advanceSplit(u) {
   const move = Number(u.move), roll = Number(u.bonus || 0);
   return { move, roll, total: move + roll };
 }
+/** Whether the unit's Advance can be looked at and changed now: it has advanced, and it is still the Movement phase (the
+    Advanced effect lasts the whole turn). */
+function advanceEditable(u, st) {
+  return st?.turn?.phase === "movement" && !!advanceSplit(u);
+}
 /** One change to a unit's Advance, as its own undo step, logged as the engine's entry says it. */
 function advanceAct(u, action) {
   snap();
@@ -1553,7 +1558,7 @@ function advanceMenuItems(u, rules) {
 }
 function advanceMenu(u) {
   const s = advanceSplit(u);
-  if (!s || document.querySelector("dialog.advanceMenu") || refuseMove()) return;
+  if (!s || !advanceEditable(u, gs()) || document.querySelector("dialog.advanceMenu") || refuseMove()) return;
   const items = advanceMenuItems(u, unitRules(u));
   const d = sheet("Advance · " + u.name, (b, _rb, dlg) => {
     b.append(el("p", {}, "Move " + s.move + "″ + Advance roll " + s.roll + "″ = " + s.total + "″"));
@@ -1572,7 +1577,7 @@ function advanceMenu(u) {
 // is rebuilt as the move changes, so the listeners sit on the readout itself and look at where the press landed.
 const readoutTaps = doubleTapper();
 let readoutPress = null;
-const readoutAdvanced = (e) => { const u = selUnit(); return e.target.closest?.(".head") && advanceSplit(u) ? u : null; };
+const readoutAdvanced = (e) => { const u = selUnit(); return e.target.closest?.(".head") && advanceEditable(u, gs()) ? u : null; };
 moveReadout.addEventListener("pointerdown", (e) => {
   readoutPress = null;
   const u = e.isPrimary ? readoutAdvanced(e) : null;

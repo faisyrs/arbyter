@@ -111,3 +111,15 @@ test("a double tap (or a double click) on the readout's head line opens the Adva
   assert.match(src, /moveReadout\.addEventListener\("pointerup"[\s\S]{0,300}readoutTaps\.up\(/);
   assert.match(src, /moveReadout\.addEventListener\("dblclick"[\s\S]{0,100}readoutAdvanced\(e\)[\s\S]{0,100}advanceMenu\(/);
 });
+
+test("the Advance readout and its menu belong to the Movement phase only", () => {
+  const { advanceEditable } = hudFns(["advanceSplit", "advanceEditable"], { E: { hasEffect } });
+  const at = (phase) => ({ turn: { phase } });
+  assert.equal(advanceEditable(advancedUnit(), at("movement")), true);
+  for (const phase of ["shooting", "charge", "fight", "command"]) assert.equal(advanceEditable(advancedUnit(), at(phase)), false, phase);
+  assert.equal(advanceEditable({ id: 1, name: "Idle", move: 6, bonus: 0, effects: [] }, at("movement")), false);
+  const src = hudText();
+  assert.match(sourceOf(src, "function updateReadout("), /const advanced = !dragged && advanceEditable\(u, gs\(\)\)/, "the readout before a move");
+  assert.match(sourceOf(src, "function advanceMenu("), /!advanceEditable\(u, gs\(\)\)/, "the menu");
+  assert.match(src, /const readoutAdvanced = [^\n]*advanceEditable\(u, gs\(\)\)/, "the double tap");
+});
