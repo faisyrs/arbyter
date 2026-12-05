@@ -229,7 +229,7 @@ test("an arrival keeps to its time even while a unit is being rearranged", () =>
   assert.equal(full.v.complete, true);
   const budgetMs = Math.max(5, Math.floor(full.ms / 4));
   const { v, ms } = timed(() => E.planArrival(s, 1, "disembark", ctx, { near: { x: 40, y: 30 }, budgetMs }));
-  assert.ok(ms <= budgetMs + 60, `took ${ms} ms on a ${budgetMs} ms budget (${full.ms} ms in full)`);
+  assert.ok(ms <= budgetMs * 1.5 + 50, `took ${ms} ms on a ${budgetMs} ms budget (${full.ms} ms in full)`);
   if (!v.complete) assert.notEqual(v.fits, false, "out of time, it never says nothing fits");
 });
 

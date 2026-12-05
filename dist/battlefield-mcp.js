@@ -6350,8 +6350,8 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     }));
     return { ok: { copies, positions: r.positions, moved } };
   }
-  function search2({ ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false, fixTries = FIX_TRIES } = {}) {
-    const fixes = { left: thorough ? Infinity : fixTries };
+  function search2({ ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false } = {}) {
+    const fixes = { left: thorough ? Infinity : FIX_TRIES };
     let skippedAt = Infinity;
     const admit = admitFor(thorough, (d) => {
       skippedAt = Math.min(skippedAt, d);
@@ -6369,19 +6369,17 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
   }
   const distanceOf = (found) => membersDistance(found.copies, target);
   const planAt = (opts = {}) => {
-    let best = search2(opts);
-    for (const pass of [{ thorough: true }]) {
-      if (!best.complete || !(best.skippedAt < Infinity)) return best;
-      let before = opts.before ?? Infinity;
-      if (best.found) {
-        const d = distanceOf(best.found);
-        before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
-        if (before <= 0 || best.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return best;
-      }
-      const t = search2({ ...opts, firsts: null, ...pass, before });
-      best = t.found ? t : { ...best, complete: t.complete, skippedAt: t.skippedAt };
+    const r = search2(opts);
+    if (!r.complete || !(r.skippedAt < Infinity)) return r;
+    let before = opts.before ?? Infinity;
+    if (r.found) {
+      const d = distanceOf(r.found);
+      before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
+      if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
     }
-    return best;
+    const t = search2({ ...opts, firsts: null, thorough: true, before });
+    if (t.found) return t;
+    return t.complete ? r : { ...r, complete: false };
   };
   let complete = true;
   const answer = {};

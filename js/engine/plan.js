@@ -320,7 +320,7 @@ const membersDistance = (units, target) => Math.min(...units.map((v) => targetDi
  * PATH_STEP is null too: the fix has taken the unit away from the spot.
  * Returns { state, positions }: a new state with the members where they end (`state` itself is not changed), and
  * every model's centre in the form the `fix_unit` action takes. The members' routes and move costs are cleared: the
- * move to the spot has not been routed yet.
+ * move to the spot has not been routed yet. { timedOut: true } when `deadline` (a Date.now() time) passed during a fix.
  */
 export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], deadline = null) {
   const placed = formationOf(state, u)(cand.x, cand.y, cand.angle);
@@ -984,10 +984,10 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
     const moved = copies.some((w, j) => w.models.some((m, i) => { const a = modelCenter(w, m), b = modelCenter(g.rigid[j], g.rigid[j].models[i]); return Math.hypot(a.x - b.x, a.y - b.y) > 1e-6; }));
     return { ok: { copies, positions: r.positions, moved } };
   }
-  /** The nearest candidate that passes. Formations that need fixing are tried only so far (`fixTries`, nearest first):
-      `skippedAt` is the nearest passed over that way. `thorough` tries them all. */
-  function search({ ignore = null, before = Infinity, firsts = null, thorough = false, fixTries = FIX_TRIES } = {}) {
-    const fixes = { left: thorough ? Infinity : fixTries };
+  /** The nearest candidate that passes. Formations that need fixing are tried only so far: `skippedAt` is the nearest
+      passed over that way. `thorough` tries them all. */
+  function search({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
+    const fixes = { left: thorough ? Infinity : FIX_TRIES };
     let skippedAt = Infinity;
     const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); }, firsts);
     for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
@@ -1004,22 +1004,19 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   const distanceOf = (found) => membersDistance(found.copies, target);
   /** As planMove's planAt: exact to within PATH_STEP. Spots passed over are tried when they are more than PATH_STEP
       nearer than the answer (or reach it when the answer doesn't) and `bound` allows a placement that near;
-      having found nothing, everything is tried, as only that proves nothing fits. Out of time, the best found so far
-      is the answer, with `complete` false. */
+      having found nothing, everything is tried, as only that proves nothing fits. */
   const planAt = (opts = {}) => {
-    let best = search(opts);
-    for (const pass of [{ thorough: true }]) {
-      if (!best.complete || !(best.skippedAt < Infinity)) return best;
-      let before = opts.before ?? Infinity;
-      if (best.found) {
-        const d = distanceOf(best.found);
-        before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
-        if (before <= 0 || best.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return best;
-      }
-      const t = search({ ...opts, firsts: null, ...pass, before });
-      best = t.found ? t : { ...best, complete: t.complete, skippedAt: t.skippedAt };
+    const r = search(opts);
+    if (!r.complete || !(r.skippedAt < Infinity)) return r;
+    let before = opts.before ?? Infinity;
+    if (r.found) {
+      const d = distanceOf(r.found);
+      before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
+      if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
     }
-    return best;
+    const t = search({ ...opts, firsts: null, thorough: true, before });
+    if (t.found) return t;
+    return t.complete ? r : { ...r, complete: false };
   };
   let complete = true;
   const answer = {};
