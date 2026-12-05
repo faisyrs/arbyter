@@ -515,3 +515,26 @@ test("a unit that has already moved this phase is planned with the allowance it 
   assert.match(plan.reason, /^Crew1 has already moved 6″ of its 6″ allowance this phase/);
   assert.ok(Math.abs(plan.advance[0].distance_left - (34 - 20 - 0.63 - 1)) <= 0.5, JSON.stringify(plan.advance));
 });
+
+test("a unit and its leader that went round a wall earlier this phase are planned with what is left after their routes", () => {
+  const wall = { feature_id: "w", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(18, 38.4, 20.6, 38.8)] } };
+  const ctx = E.terrainContext([wall]);
+  // Mounted models can't cross solid terrain.
+  const s0 = game([line(1, "p1", 20, 40, 1, { keywords: ["MOUNTED"] }), line(2, "p1", 18.6, 40, 1, { attachedTo: 1, keywords: ["MOUNTED"] })]);
+  // Each round its side of the wall, where the straight line from the start is blocked.
+  const s = E.applyAll(s0, [
+    { type: "move", unit: 1, x: 20, y: 37.4, alone: true, model_routes: [[[21.4, 39], [21.4, 38]]] },
+    { type: "move", unit: 2, x: 18.6, y: 37.4, alone: true, model_routes: [[[17.2, 39], [17.2, 38]]] },
+  ], { terrain: ctx });
+  assert.deepEqual(s.warnings, []);
+  const spent = s.applied[0].moved;
+  assert.ok(spent > 4, "the route is charged, not the 2.6″ straight line: " + spent);
+  const plan = E.planMove(s.state, 1, { x: 20, y: 20 }, ctx);
+  assert.equal(plan.fits, true, plan.reason);
+  assert.equal(plan.complete, true);
+  const r = E.applyAll(s.state, plan.placement.moves, { terrain: ctx });
+  assert.deepEqual(r.warnings, []);
+  // Each charged its route so far plus the planned one; the member with least left uses about all of it.
+  assert.ok(r.applied.every((a) => a.moved <= 6 + 1e-6), JSON.stringify(r.applied));
+  assert.ok(Math.max(...r.applied.map((a) => a.moved)) >= 5.5, JSON.stringify(r.applied));
+});
