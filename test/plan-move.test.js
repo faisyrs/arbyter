@@ -486,3 +486,32 @@ test("a unit that has Advanced is planned with its recorded roll, with no Advanc
   const r = E.applyAll(s, plan.placement.moves, { terrain: ctx });
   assert.deepEqual(r.warnings, []);
 });
+
+test("a unit that has already moved this phase is planned with the allowance it has left, and the plan applies cleanly", () => {
+  const ctx = E.terrainContext([]);
+  const s0 = game([line(1, "p1", 20, 40, 3)]);
+  const startY = E.modelCenter(s0.units[0], s0.units[0].models[0]).y;
+  const cases = [
+    ["moved 3″", E.applyAll(s0, [{ type: "move", unit: 1, x: 20, y: 37 }], { terrain: ctx }).state, {}, 6],
+    ["moved 3″, planned with an Advance of 4", E.applyAll(s0, [{ type: "move", unit: 1, x: 20, y: 37 }], { terrain: ctx }).state, { advanceRoll: 4 }, 10],
+    ["Advanced 4, moved 3″", E.applyAll(s0, [{ type: "advance", unit: 1, roll: 4 }, { type: "move", unit: 1, x: 20, y: 37 }], { terrain: ctx }).state, {}, 10],
+  ];
+  for (const [label, s, opts, whole] of cases) {
+    const t0 = Date.now(), plan = E.planMove(s, 1, { x: 20, y: 20 }, ctx, opts), ms = Date.now() - t0;
+    assert.equal(plan.fits, true, label + ": " + plan.reason);
+    assert.equal(plan.complete, true, label);
+    assert.ok(ms < 1500, label + ": " + ms + " ms");
+    const first = opts.advanceRoll ? [{ type: "advance", unit: 1, roll: opts.advanceRoll }] : [];
+    const r = E.applyAll(s, [...first, ...plan.placement.moves], { terrain: ctx });
+    assert.deepEqual(r.warnings, [], label);
+    const u = r.state.units[0], y = E.modelCenter(u, u.models[0]).y;
+    assert.ok(Math.abs(startY - y - whole) <= 0.5 + 1e-6, `${label}: ${E.round2(startY - y)}″ in all, not ${whole}″`);
+    assert.ok(r.applied.at(-1).moved <= whole + 1e-6, label + ": " + JSON.stringify(r.applied));
+  }
+  // With the whole move used, the plan says so; an Advance would still give it the roll's inches.
+  const used = E.applyAll(s0, [{ type: "move", unit: 1, x: 20.2, y: 34 }], { terrain: ctx }).state;
+  const plan = E.planMove(used, 1, { x: 20, y: 20 }, ctx);
+  assert.equal(plan.fits, false);
+  assert.match(plan.reason, /^Crew1 has already moved 6″ of its 6″ allowance this phase/);
+  assert.ok(Math.abs(plan.advance[0].distance_left - (34 - 20 - 0.63 - 1)) <= 0.5, JSON.stringify(plan.advance));
+});

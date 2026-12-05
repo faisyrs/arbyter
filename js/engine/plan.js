@@ -9,7 +9,7 @@ import { fixUnit } from "./fix.js";
 import { PATH_FACINGS, PATH_STEP, reachMap, withinReach } from "./pathgrid.js";
 import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, allowance, hasEffect, isOnTable } from "./state.js";
 import { engagedUnits, markArrival, objectivesFromFeatures, onObjective, placementError, walkedOnThisTurn } from "./board.js";
-import { END_ENGAGED_KINDS, legIssues, moveCheck, moveLifts, moveType } from "./routes.js";
+import { END_ENGAGED_KINDS, legIssues, moveCheck, moveLifts, moveType, routesOf } from "./routes.js";
 import { terrainLabels } from "./terrain.js";
 import { unitVisibility } from "./firing.js";
 import { canonicalArrival } from "./vocabulary.js";
@@ -433,6 +433,11 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   // The radius of the circle about a model's centre that its base covers.
   const innerOf = (v, m) => { const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0]; return Math.min(...poly.map((p, i) => pointSegment([c.x, c.y], p, poly[(i + 1) % poly.length]))); };
   for (const s of slots) { const c = modelCenter(s.v, s.m); s.start = [c.x, c.y, s.v.angle ?? 0]; s.inner = innerOf(s.v, s.m); }
+  // A unit that has moved this phase goes on from where it stands, with what is left of its allowance: each model's
+  // route so far is what it has spent (moveCheck charges no more, as the straight line from the start is no longer),
+  // and the planned route is added to it.
+  for (const s of slots) { const r = routesOf(s.v)[s.i], d = lengthOf(r); s.spent = d > 1e-9 ? d : 0; s.prior = s.spent ? r : null; }
+  const spentMost = Math.max(...slots.map((s) => s.spent));
   // What a kind of move is planned with: the checks each member's rules lift for it, whether it may end within
   // engagement range, and (built below) a reach map per model. An allowance with an Advance roll (the main answer
   // given advanceRoll, and every Advance-table entry) is planned as an Advance; the plain move as the unit's own kind.
@@ -459,7 +464,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       const t = ((a - a0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
       let x0 = 0, y0 = 0, x1 = W, y1 = H;
       for (const s of slots) {
-        const ox = s.start[0] - u.x, oy = s.start[1] - u.y, qx = s.start[0] - (ox * cs - oy * sn), qy = s.start[1] - (ox * sn + oy * cs), r = allow[s.j] + EPS;
+        const ox = s.start[0] - u.x, oy = s.start[1] - u.y, qx = s.start[0] - (ox * cs - oy * sn), qy = s.start[1] - (ox * sn + oy * cs), r = allow[s.j] - s.spent + EPS;
         x0 = Math.max(x0, qx - r); x1 = Math.min(x1, qx + r); y0 = Math.max(y0, qy - r); y1 = Math.min(y1, qy + r);
       }
       if (x0 <= x1 && y0 <= y1) { boxes.push({ x0, y0, x1, y1 }); turns.push(a); }
@@ -468,7 +473,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     // (toward an enemy) no model is sure to end within its engagement range: the circles inside two bases are that close.
     const turned = new Map(turns.map((a) => {
       const t = ((a - a0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
-      return [a, slots.map((s) => { const ox = s.start[0] - u.x, oy = s.start[1] - u.y; return [ox * cs - oy * sn, ox * sn + oy * cs, s.start[0], s.start[1], allow[s.j] + EPS, s.inner]; })];
+      return [a, slots.map((s) => { const ox = s.start[0] - u.x, oy = s.start[1] - u.y; return [ox * cs - oy * sn, ox * sn + oy * cs, s.start[0], s.start[1], allow[s.j] - s.spent + EPS, s.inner]; })];
     }));
     const admit = (x, y, a) => {
       const list = turned.get(a);
@@ -492,7 +497,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     const asked = [...(modeOf(advanceRoll) === M ? [advanceRoll] : []), ...rolls.filter((r) => modeOf(r) === M)];
     for (const s of slots) {
       if (late()) return timedOut();
-      const maxCost = Math.max(...asked.map((r) => allowFor(s.v, r)));
+      const maxCost = Math.max(0, Math.max(...asked.map((r) => allowFor(s.v, r))) - s.spent);
       const map = reachMap(state, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline });
       if (!map.complete) return timedOut();
       M.maps.push(map);
@@ -513,8 +518,8 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   // Model k at `pose`: out of its allowance in a straight line, out of its reach map's reach ("blocked"), or fine.
   const reachOf = (k, pose, P) => {
     const s = slots[k];
-    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > P.allow[s.j] + EPS) return "allowance";
-    return withinReach(P.mode.maps[k].costAt(pose[0], pose[1], pose[2]), P.allow[s.j]) ? null : "blocked";
+    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > P.allow[s.j] - s.spent + EPS) return "allowance";
+    return withinReach(P.mode.maps[k].costAt(pose[0], pose[1], pose[2]), P.allow[s.j] - s.spent) ? null : "blocked";
   };
   const firstOut = (poses, P, only = () => true) => {
     let blocked = null;
@@ -593,15 +598,18 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     for (let k = 0; k < slots.length; k++) {
       const route = P.mode.maps[k].routeTo(...poses[k]);
       if (!route) return { kind: "blocked", k, pose: poses[k] };
-      if (lengthOf(route) > P.allow[slots[k].j] + EPS) return { kind: "allowance", k, pose: poses[k] };
+      if (lengthOf(route) > P.allow[slots[k].j] - slots[k].spent + EPS) return { kind: "allowance", k, pose: poses[k] };
       routes.push(route);
     }
     copies.forEach((w, j) => {
+      const before = routesOf(members[j]);
       w.routes = w.models.map((m, i) => {
         const k = slots.findIndex((s) => s.j === j && s.i === i);
-        if (k >= 0) return routes[k];
-        const a = modelCenter(members[j], members[j].models[i]), b = modelCenter(w, m); // a slain model goes straight
-        return [[a.x, a.y, members[j].angle ?? 0], [b.x, b.y, w.angle ?? 0]];
+        let route;
+        if (k >= 0) route = routes[k];
+        else { const a = modelCenter(members[j], members[j].models[i]), b = modelCenter(w, m); route = [[a.x, a.y, members[j].angle ?? 0], [b.x, b.y, w.angle ?? 0]]; } // a slain model goes straight
+        // After a move earlier this phase, the route so far comes first (it ends where the new one starts).
+        return lengthOf(before[i]) > 1e-9 ? [...before[i].slice(0, -1), ...route] : route;
       });
     });
     for (const w of copies) {
@@ -673,7 +681,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     const P = prep(roll);
     let best = Infinity;
     slots.forEach((s, k) => {
-      const map = P.mode.maps[k], F = map.facings, A = P.allow[s.j];
+      const map = P.mode.maps[k], F = map.facings, A = P.allow[s.j] - s.spent;
       const poly0 = modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, 0, 0, 0), reach = Math.max(...poly0.map(([x, y]) => Math.hypot(x, y)));
       const slack = Math.SQRT1_2 * PATH_STEP + (F > 1 ? reach * 2 * Math.sin(Math.PI / (2 * F)) : 0);
       for (let id = 0; id < map.cost.length; id++) {
@@ -691,7 +699,9 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   let complete = true;
   const answer = {};
   const firsts = new Map();
-  const main = planAt(advanceRoll, { firsts });
+  // A unit with no movement left has nothing to plan, but an Advance may still give it some.
+  const spentAll = slots.every((s) => allowFor(s.v, advanceRoll) - s.spent <= EPS);
+  const main = spentAll ? { complete: true } : planAt(advanceRoll, { firsts });
   complete &&= main.complete;
   if (main.found) {
     const { copies, routes } = main.found, d = distanceOf(main.found);
@@ -722,7 +732,9 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     }
     if (target.kind === "enemy") answer.min_charge = minCharge(d);
   } else if (!main.complete) Object.assign(answer, timedOut());
-  else {
+  else if (spentAll) {
+    Object.assign(answer, { fits: false, reason: `${u.name} has already moved ${round2(spentMost)}″ of its ${round2(allowFor(u, advanceRoll))}″ allowance this phase: it has none left`, limited_by: [{ by: "allowance" }] });
+  } else {
     const limited = [];
     for (const n of condNames) {
       if (late()) { complete = false; break; }
@@ -734,7 +746,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     Object.assign(answer, {
       fits: false,
       reason: limited.length ? `no placement within reach meets ${limited.map((l) => l.by).join(" and ")}`
-        : `no placement within the ${round2(allowFor(u, advanceRoll))}″ allowance passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
+        : `no placement within the ${spentMost ? round2(allowFor(u, advanceRoll) - spentMost) + "″ left of the " : ""}${round2(allowFor(u, advanceRoll))}″ allowance passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
       limited_by: [...kinds.map((by) => ({ by })), ...limited],
     });
   }

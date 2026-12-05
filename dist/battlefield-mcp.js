@@ -5812,6 +5812,12 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     s.start = [c.x, c.y, s.v.angle ?? 0];
     s.inner = innerOf(s.v, s.m);
   }
+  for (const s of slots) {
+    const r = routesOf(s.v)[s.i], d = lengthOf2(r);
+    s.spent = d > 1e-9 ? d : 0;
+    s.prior = s.spent ? r : null;
+  }
+  const spentMost = Math.max(...slots.map((s) => s.spent));
   const kindOf = (v, roll) => roll != null ? "advance" : moveType(state2, v);
   const modeFor = (roll) => {
     const lifted = new Map(members.map((v) => [v, moveLifts(rulesOf(v) ?? [], kindOf(v, roll), v.moveTicks || []).lifted]));
@@ -5832,7 +5838,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
       const t = (a - a0) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t);
       let x0 = 0, y0 = 0, x1 = W, y1 = H;
       for (const s of slots) {
-        const ox = s.start[0] - u.x, oy = s.start[1] - u.y, qx = s.start[0] - (ox * cs - oy * sn), qy = s.start[1] - (ox * sn + oy * cs), r = allow[s.j] + EPS;
+        const ox = s.start[0] - u.x, oy = s.start[1] - u.y, qx = s.start[0] - (ox * cs - oy * sn), qy = s.start[1] - (ox * sn + oy * cs), r = allow[s.j] - s.spent + EPS;
         x0 = Math.max(x0, qx - r);
         x1 = Math.min(x1, qx + r);
         y0 = Math.max(y0, qy - r);
@@ -5847,7 +5853,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
       const t = (a - a0) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t);
       return [a, slots.map((s) => {
         const ox = s.start[0] - u.x, oy = s.start[1] - u.y;
-        return [ox * cs - oy * sn, ox * sn + oy * cs, s.start[0], s.start[1], allow[s.j] + EPS, s.inner];
+        return [ox * cs - oy * sn, ox * sn + oy * cs, s.start[0], s.start[1], allow[s.j] - s.spent + EPS, s.inner];
       })];
     }));
     const admit = (x, y, a) => {
@@ -5870,7 +5876,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     const asked = [...modeOf(advanceRoll) === M ? [advanceRoll] : [], ...rolls.filter((r) => modeOf(r) === M)];
     for (const s of slots) {
       if (late()) return timedOut();
-      const maxCost = Math.max(...asked.map((r) => allowFor(s.v, r)));
+      const maxCost = Math.max(0, Math.max(...asked.map((r) => allowFor(s.v, r))) - s.spent);
       const map = reachMap(state2, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline });
       if (!map.complete) return timedOut();
       M.maps.push(map);
@@ -5887,8 +5893,8 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
   const place2 = formationOf(state2, u);
   const reachOf = (k, pose, P) => {
     const s = slots[k];
-    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > P.allow[s.j] + EPS) return "allowance";
-    return withinReach(P.mode.maps[k].costAt(pose[0], pose[1], pose[2]), P.allow[s.j]) ? null : "blocked";
+    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > P.allow[s.j] - s.spent + EPS) return "allowance";
+    return withinReach(P.mode.maps[k].costAt(pose[0], pose[1], pose[2]), P.allow[s.j] - s.spent) ? null : "blocked";
   };
   const firstOut = (poses, P, only = () => true) => {
     let blocked = null;
@@ -5965,15 +5971,20 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     for (let k = 0; k < slots.length; k++) {
       const route = P.mode.maps[k].routeTo(...poses[k]);
       if (!route) return { kind: "blocked", k, pose: poses[k] };
-      if (lengthOf2(route) > P.allow[slots[k].j] + EPS) return { kind: "allowance", k, pose: poses[k] };
+      if (lengthOf2(route) > P.allow[slots[k].j] - slots[k].spent + EPS) return { kind: "allowance", k, pose: poses[k] };
       routes.push(route);
     }
     copies.forEach((w, j2) => {
+      const before = routesOf(members[j2]);
       w.routes = w.models.map((m, i) => {
         const k = slots.findIndex((s) => s.j === j2 && s.i === i);
-        if (k >= 0) return routes[k];
-        const a = modelCenter(members[j2], members[j2].models[i]), b = modelCenter(w, m);
-        return [[a.x, a.y, members[j2].angle ?? 0], [b.x, b.y, w.angle ?? 0]];
+        let route;
+        if (k >= 0) route = routes[k];
+        else {
+          const a = modelCenter(members[j2], members[j2].models[i]), b = modelCenter(w, m);
+          route = [[a.x, a.y, members[j2].angle ?? 0], [b.x, b.y, w.angle ?? 0]];
+        }
+        return lengthOf2(before[i]) > 1e-9 ? [...before[i].slice(0, -1), ...route] : route;
       });
     });
     for (const w of copies) {
@@ -6032,7 +6043,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     const P = prep(roll);
     let best = Infinity;
     slots.forEach((s, k) => {
-      const map = P.mode.maps[k], F = map.facings, A = P.allow[s.j];
+      const map = P.mode.maps[k], F = map.facings, A = P.allow[s.j] - s.spent;
       const poly0 = modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, 0, 0, 0), reach = Math.max(...poly0.map(([x, y]) => Math.hypot(x, y)));
       const slack = Math.SQRT1_2 * PATH_STEP + (F > 1 ? reach * 2 * Math.sin(Math.PI / (2 * F)) : 0);
       for (let id = 0; id < map.cost.length; id++) {
@@ -6052,7 +6063,8 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
   let complete = true;
   const answer = {};
   const firsts = /* @__PURE__ */ new Map();
-  const main = planAt(advanceRoll, { firsts });
+  const spentAll = slots.every((s) => allowFor(s.v, advanceRoll) - s.spent <= EPS);
+  const main = spentAll ? { complete: true } : planAt(advanceRoll, { firsts });
   complete &&= main.complete;
   if (main.found) {
     const { copies, routes } = main.found, d = distanceOf(main.found);
@@ -6088,7 +6100,9 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     }
     if (target.kind === "enemy") answer.min_charge = minCharge(d);
   } else if (!main.complete) Object.assign(answer, timedOut());
-  else {
+  else if (spentAll) {
+    Object.assign(answer, { fits: false, reason: `${u.name} has already moved ${round2(spentMost)}\u2033 of its ${round2(allowFor(u, advanceRoll))}\u2033 allowance this phase: it has none left`, limited_by: [{ by: "allowance" }] });
+  } else {
     const limited = [];
     for (const n of condNames) {
       if (late()) {
@@ -6102,7 +6116,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     const kinds = ["allowance", "terrain", "models"].filter((k) => firsts.has(k));
     Object.assign(answer, {
       fits: false,
-      reason: limited.length ? `no placement within reach meets ${limited.map((l) => l.by).join(" and ")}` : `no placement within the ${round2(allowFor(u, advanceRoll))}\u2033 allowance passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
+      reason: limited.length ? `no placement within reach meets ${limited.map((l) => l.by).join(" and ")}` : `no placement within the ${spentMost ? round2(allowFor(u, advanceRoll) - spentMost) + "\u2033 left of the " : ""}${round2(allowFor(u, advanceRoll))}\u2033 allowance passes every check${kinds.length ? " (stopped by " + kinds.join(", ") + ")" : ""}`,
       limited_by: [...kinds.map((by) => ({ by })), ...limited]
     });
   }
