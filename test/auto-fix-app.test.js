@@ -58,14 +58,14 @@ test("releasing a drag that moved something asks for the tidy, and Ctrl on relea
 });
 
 /** window.autoFix with stubs; `answer` is what the engine's tidyUnit returns. */
-function autoFixWith(answer, { canDrag = true, deploying = false, enabled = true, notice = null } = {}) {
+function autoFixWith(answer, { canDrag = true, deploying = false, enabled = true, notice = null, placing = false, actError = null } = {}) {
   const calls = [], toasts = [];
-  const lead = { id: 7, name: "Crew7", locationState: "deployed", models: [{ mid: 1 }, { mid: 2 }, {}] };
+  const lead = { id: 7, name: "Crew7", locationState: "deployed", placing, models: [{ mid: 1 }, { mid: 2 }, {}] };
   const leader = { id: 9, name: "Boss9", locationState: "deployed", models: [{ mid: 4 }] };
   const vars = {
     window: { canDrag: () => canDrag }, replay: null, warnZones: () => "zones", gs: () => ({}), terrain: () => ({ ctx: 1 }),
     unitRules: () => [], unitById: (id) => [lead, leader].find((v) => v.id === id), membersOf: () => [lead, leader],
-    snap: () => calls.push(["snap"]), act: (a) => calls.push(["act", a]), history: [], measureOrigin: (v) => calls.push(["measure", v.id]),
+    snap: () => calls.push(["snap"]), act: (a) => { calls.push(["act", a]); if (actError) throw actError; }, history: { pop: () => calls.push(["pop"]) }, measureOrigin: (v) => calls.push(["measure", v.id]),
     commit: (...a) => calls.push(["commit", ...a]), undoAction: () => calls.push(["undo"]),
     toast: (t, ms, action) => toasts.push({ t, action }), moveRules: { notice: () => notice }, tidyMovesOn: () => enabled, autoFixPlan,
     E: { deploymentStatus: () => ({ active: deploying }), tidyUnit: (st, id, ctx, opts) => { calls.push(["tidy", id, ctx, [...opts.keep].sort(), opts.zoneOf, typeof opts.rulesOf]); return answer; } },
@@ -106,4 +106,19 @@ test("auto-fix leaves the board alone with Ctrl, the setting off, no solution, r
   nothing({ notice: "Loading rules…" });
   nothing({ deploying: true });
   nothing({ canDrag: false });
+  nothing({ placing: true }); // a placement stays local until it is confirmed: no fix_unit in the journal to outlive a Cancel
+});
+
+test("a tidy the engine refuses is undone and reported, not swallowed", () => {
+  const { fix, calls, toasts } = autoFixWith({ nudged: 1, positions }, { actError: Error("#7 fix_unit Crew7: positions required") });
+  fix({ type: "move", id: 7, modelIndex: 0 });
+  assert.deepEqual(calls.slice(1), [["snap"], ["act", { type: "fix_unit", unit: 7, positions }], ["pop"]], "the snapshot comes off; nothing measured");
+  assert.deepEqual(toasts.map((t) => t.t), ["Couldn't tidy Crew7: positions required"]);
+});
+
+test("a tidy refused because the rules are loading leaves the notice to the rules gate", () => {
+  const { fix, calls, toasts } = autoFixWith({ nudged: 1, positions }, { actError: Object.assign(Error("Loading rules…"), { rulesLocked: true }) });
+  fix({ type: "move", id: 7, modelIndex: 0 });
+  assert.deepEqual(calls.slice(1).map((c) => c[0]), ["snap", "act"]);
+  assert.equal(toasts.length, 0);
 });

@@ -281,10 +281,12 @@ if ($("tidyMoves")) {
     where the player put what was dragged (the one model of a model drag; every model of the unit otherwise), when the
     engine finds a full solution. Ctrl (or Cmd) on release, or the setting off, skips it. The tidy is its own undo step
     after the drag's, and is saved with the drag, by the next save. Nothing happens, and nothing is said, during a
-    replay or deployment, while the rules load, or on a unit the player may not move now. */
+    replay or deployment, while the rules load, on a unit the player may not move now, or on a unit still being placed
+    (placement stays local until it is confirmed; Fix Unit in the unit menu checks a placed unit's set-up limits). A
+    tidy the engine refuses is undone and reported. */
 window.autoFix = (drag) => {
   const u = drag && unitById(drag.id);
-  if (!u || replay || drag.skipFix || !tidyMovesOn() || moveRules.notice() || window.canDrag?.(u) === false) return;
+  if (!u || u.placing || replay || drag.skipFix || !tidyMovesOn() || moveRules.notice() || window.canDrag?.(u) === false) return;
   const st = gs();
   if (E.deploymentStatus(st).active) return;
   const midOf = (v, m, i) => v.id + ":" + (m?.mid ?? i + 1);
@@ -295,7 +297,11 @@ window.autoFix = (drag) => {
   const plan = autoFixPlan({ result, ctrl: !!drag.skipFix, enabled: tidyMovesOn(), allowed: true });
   if (!plan.apply) return;
   snap();
-  try { act({ type: "fix_unit", unit: u.id, positions: result.positions }); } catch { history.pop(); return; }
+  try { act({ type: "fix_unit", unit: u.id, positions: result.positions }); } catch (e) {
+    if (e.rulesLocked) return;
+    history.pop(); console.warn("Tidy after a move failed", e);
+    toast("Couldn't tidy " + u.name + ": " + e.message.replace(/^#\d+ \S+ \S+: /, ""), 6000); return;
+  }
   for (const v of membersOf(unitById(u.id))) measureOrigin(v);
   toast(plan.message, 6000, { label: "Undo", run: () => undoAction() });
 };
