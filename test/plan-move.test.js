@@ -93,7 +93,7 @@ test("an attached leader moves with its unit and counts toward the distance", ()
   // The leader stands 2.8″ left of the unit's centre, nearer the enemy than any of the unit's own models.
   assert.ok(Math.abs(c.distance - (20 - 2.8 - 10 - 2 * 0.63)) < 0.02, String(c.distance));
   const before = JSON.stringify(s);
-  const r = E.placeCandidate(s, u, { x: 24, y: 32, angle: 90 }, E.terrainContext([]), () => []);
+  const r = E.placeCandidate(s, u, { x: 24, y: 32, angle: 90 }, target, E.terrainContext([]), () => []);
   assert.equal(JSON.stringify(s), before, "the input state is unchanged");
   const lead = r.state.units.find((v) => v.id === 2);
   assert.ok(Math.abs(lead.x - 24) < 1e-9 && Math.abs(lead.y - (32 - 2.8)) < 1e-9, "the leader keeps its place in the formation, turned with it");
@@ -103,7 +103,7 @@ test("an attached leader moves with its unit and counts toward the distance", ()
 
 test("a candidate with nothing to fix is used as it is", () => {
   const s = game([line(1, "p1", 20, 30)]), u = s.units[0], ctx = E.terrainContext([]);
-  const r = E.placeCandidate(s, u, { x: 22, y: 27, angle: 30 }, ctx, () => []);
+  const r = E.placeCandidate(s, u, { x: 22, y: 27, angle: 30 }, E.planTarget(s, { x: 22, y: 20 }), ctx, () => []);
   assert.ok(r);
   const v = r.state.units[0];
   assert.deepEqual([v.x, v.y, v.angle], [22, 27, 30]);
@@ -119,7 +119,7 @@ test("a candidate overlapping a ruin wall is fixed within tidyMax", () => {
   const moved = structuredClone(s);
   Object.assign(moved.units[0], cand);
   assert.ok(onTerrain(moved, ctx), "the formation as it stands touches the wall");
-  const r = E.placeCandidate(s, u, cand, ctx, () => []);
+  const r = E.placeCandidate(s, u, cand, E.planTarget(s, { x: 20, y: 20 }), ctx, () => []);
   assert.ok(r, "placed");
   const d = shifts(centres(moved, [1]), centres(r.state, [1]));
   assert.ok(d.every((x) => x <= E.RULESET.tidyMax + 1e-9), "no model shifts more than tidyMax: " + d);
@@ -135,7 +135,7 @@ test("a 10-model unit next to a narrow building gets a free arrangement when the
   const cand = { x: 20, y: 30, angle: 0 }; // the 12.6″ line crosses the 2″ wide building
   const moved = structuredClone(s);
   Object.assign(moved.units[0], cand);
-  const r = E.placeCandidate(s, u, cand, ctx, () => []);
+  const r = E.placeCandidate(s, u, cand, E.planTarget(s, { x: 20, y: 20 }), ctx, () => []);
   assert.ok(r, "placed");
   const d = shifts(centres(moved, [1]), centres(r.state, [1]));
   assert.ok(d.some((x) => x > E.RULESET.tidyMax + 1e-9), "some model went further than a tidy");
@@ -149,5 +149,30 @@ test("a candidate with no legal arrangement is rejected", () => {
   const building = { feature_id: "b", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(5, 5, 39, 55)] } };
   const ctx = E.terrainContext([building]), s = game([line(1, "p1", 20, 57)]), u = s.units[0];
   delete u.origin; // no move begun: the models may only be arranged around the spot itself
-  assert.equal(E.placeCandidate(s, u, { x: 22, y: 30, angle: 0 }, ctx, () => []), null);
+  assert.equal(E.placeCandidate(s, u, { x: 22, y: 30, angle: 0 }, E.planTarget(s, { x: 22, y: 30 }), ctx, () => []), null);
+});
+
+test("a fix that takes the unit back toward where its move began is rejected", () => {
+  // Inside the building there is nowhere to stand: fixUnit's free arrangement puts the models back by their origin,
+  // about 25″ from the candidate.
+  const building = { feature_id: "b", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(5, 5, 39, 55)] } };
+  const ctx = E.terrainContext([building]), s = game([line(1, "p1", 20, 57)]), u = s.units[0];
+  const target = E.planTarget(s, { x: 22, y: 30 });
+  const [cand] = take(E.unitCandidates(s, u, target, { boxes: [{ x0: 22, y0: 30, x1: 22, y1: 30 }], facings: [0] }), 1);
+  assert.equal(cand.distance, 0);
+  const free = E.fixUnit(Object.assign(structuredClone(s), { units: [{ ...structuredClone(u), x: 22, y: 30 }] }), 1, ctx);
+  assert.ok(free.ok && free.positions.every((p) => p.y > 50), "the free arrangement drifts back by the origin");
+  assert.equal(E.placeCandidate(s, u, cand, target, ctx, () => []), null);
+});
+
+test("a fix that ends within a grid step of the candidate's distance is kept", () => {
+  const wall = { feature_id: "w", feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(10, 24.4, 30, 24.8)] } };
+  const ctx = E.terrainContext([wall]), s = game([line(1, "p1", 20, 30)]), u = s.units[0];
+  const target = E.planTarget(s, { x: 20, y: 20 });
+  const cand = { x: 20, y: 25.2, angle: 0 };
+  const r = E.placeCandidate(s, u, cand, target, ctx, () => []);
+  assert.ok(r, "placed");
+  const after = Math.min(...r.state.units.map((v) => E.targetDistance(v, target).distance));
+  const before = E.targetDistance({ ...u, ...cand }, target).distance;
+  assert.ok(after > before && after <= before + E.PATH_STEP, `${before} -> ${after}`);
 });

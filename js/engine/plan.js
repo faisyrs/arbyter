@@ -279,23 +279,27 @@ export function* unitCandidates(state, u, target, { boxes = [], facings } = {}) 
         q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, level(reported(target, d))), t: turns[f] });
       });
     } else if (e.k === 1) {
-      let d = Infinity;
-      for (const p of place(e.x, e.y, angles[e.f])) d = Math.min(d, targetDistance({ ...p.unit, x: p.x, y: p.y, angle: p.angle }, target).distance);
+      const d = membersDistance(place(e.x, e.y, angles[e.f]).map((p) => ({ ...p.unit, x: p.x, y: p.y, angle: p.angle })), target);
       q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, t: e.t });
     } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.distance };
   }
 }
 
+/** How far placed members of a unit are from a target: targetDistance from the nearest of them. */
+const membersDistance = (units, target) => Math.min(...units.map((v) => targetDistance(v, target).distance));
+
 /**
  * Unit `u` (with the units attached to it) placed at candidate `cand` ({ x, y, angle }: its centre and facing) in its
  * current formation, as `fixUnit` judges it with every model kept in place: used as it is when nothing needs fixing;
  * taken with the fix when the fix is a full solution that shifts no model more than RULESET.tidyMax; otherwise
- * arranged freely around the spot by `fixUnit`, taken when that is a full solution; otherwise null.
+ * arranged freely around the spot by `fixUnit`, taken when that is a full solution; otherwise null. A result that
+ * ends further from `target` than the candidate's distance (`cand.distance`, as unitCandidates measures it) plus
+ * PATH_STEP is null too: the fix has taken the unit away from the spot.
  * Returns { state, positions }: a new state with the members where they end (`state` itself is not changed), and
  * every model's centre in the form the `fix_unit` action takes. The members' routes and move costs are cleared: the
  * move to the spot has not been routed yet.
  */
-export function placeCandidate(state, u, cand, ctx, rulesOf = () => []) {
+export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => []) {
   const placed = formationOf(state, u)(cand.x, cand.y, cand.angle);
   const copies = new Map(placed.map((p) => {
     const v = structuredClone(p.unit);
@@ -309,8 +313,9 @@ export function placeCandidate(state, u, cand, ctx, rulesOf = () => []) {
   const at = new Map(members.flatMap((v) => v.models.map((m, i) => [String(v.id) + ":" + midOf(v, i), modelCenter(v, m)])));
   const shift = (p) => { const c = at.get(String(p.unit) + ":" + p.mid); return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0; };
 
+  const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
   let r = fixUnit(moved, u.id, ctx, { rulesOf, keep });
-  if (r.ok && !r.moved) return { state: moved, positions: r.positions };
+  if (r.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
   if (!(r.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
     r = fixUnit(moved, u.id, ctx, { rulesOf });
     if (!r.ok) return null;
@@ -321,5 +326,5 @@ export function placeCandidate(state, u, cand, ctx, rulesOf = () => []) {
     const t = -((v.angle ?? 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), dx = p.x - v.x, dy = p.y - v.y;
     v.models[i] = { ...v.models[i], x: dx * c - dy * s, y: dx * s + dy * c };
   }
-  return { state: moved, positions: r.positions };
+  return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
 }
