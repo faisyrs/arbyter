@@ -1138,7 +1138,16 @@ function applyAll(input, actions, world = {}, opts = {}) {
           v.bonus = roll - Number(v.move || 0);
           if (!hasEffect(v, "Charged")) addEffect(state2, v, { label: "Charged", expires: "end_of_turn" });
         }
-        applied.push({ op: "charge", unit: u.name, roll: e.roll, allowance: allowance(u), target: e.target, distance: e.distance, reachable: e.reachable });
+        applied.push({
+          op: "charge",
+          unit: u.name,
+          roll: e.roll,
+          allowance: allowance(u),
+          target: e.target,
+          distance: e.distance,
+          reachable: e.reachable,
+          ...e.reachable ? { path: "not checked: the roll beats the straight-line distance, but a legal move must still end within " + ENGAGEMENT_RANGE + "\u2033 of the target around terrain and models" } : {}
+        });
         break;
       }
       case "location":
@@ -4583,7 +4592,7 @@ function entryText(e, state2) {
       case "advance_cancel":
         return e.name + " cancels its Advance";
       case "charge":
-        return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
+        return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", roll beats the distance (path not checked)" : ", short") : "");
       case "placement":
         return e.name + " " + (placeText(e.action) || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
       case "stratagem":

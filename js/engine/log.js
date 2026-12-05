@@ -268,7 +268,7 @@ export function entryText(e, state) {
       case "advance": return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")" + (ROLLED_BY[e.rolledBy] ?? "");
       case "advance_reroll": return e.name + " re-rolls its Advance (" + e.via + "): " + e.from + " → " + e.to + "″" + (ROLLED_BY[e.rolledBy] ?? "");
       case "advance_cancel": return e.name + " cancels its Advance";
-      case "charge": return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
+      case "charge": return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", roll beats the distance (path not checked)" : ", short") : "");
       case "placement": return e.name + " " + (placeText(e.action) || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
       case "stratagem": return side(e.side) + " use " + e.name + " (" + e.cp + "CP)" + (e.unitName ? " on " + e.unitName : "") + " · CP " + e.cpFrom + "→" + e.cpTo;
       case "attack": return attackText(e, nm);

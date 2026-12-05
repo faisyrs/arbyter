@@ -460,6 +460,9 @@ test("a proposal logs the AI's move, rolls, placement and stratagem, marked as t
   assert.deepEqual(by("placement").map((e) => [e.name, e.action]), [["Bosses", "drop in"]]);
   assert.deepEqual(by("stratagem").map((e) => [e.name, e.cpTo]), [["Careen", 1]]);
   assert.deepEqual(by("charge").map((e) => [e.roll, e.dice, e.target]), [[7, [2, 5], "Riflemen"]]);
+  const ch = r.applied.find((x) => x.op === "charge");
+  assert.match(ch.path, /not checked/, "the result says reachable ignores the path: " + JSON.stringify(ch));
+  assert.match(E.entryText(by("charge")[0], db.proposals.at(-1).proposed_state), /path not checked|short/);
   assert.ok(log.every((e) => e.by === "ai"), JSON.stringify(log.map((e) => [e.kind, e.by])));
   assert.equal(by("proposal")[0].note.startsWith("Grunts forward"), true);
   const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "stratagem", side: "p1", name: "Big", cp: 5 }] });
