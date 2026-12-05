@@ -60,17 +60,17 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    line when that is clear, else its route, and that cost is the one checked against the allowance and logged.
    Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules: a unit disembarking from a transport that walked on this turn must also be wholly within 6″ of a battlefield edge). Hard errors reject the batch; warnings are returned.
    A move over its allowance says by how much: `Unit moves over by 4″ (Move 6″, used 10″)`, an error unless `allow_overrun`.
-   After the changes apply, each unit a `move`, `pile_in`, `consolidate` or `location` arrival put on the table is tidied
-   as the board tidies a player's drag (`E.tidyUnit`): every model of the unit and its attached members is kept where
+   Each unit a `move`, `pile_in`, `consolidate` or `location` arrival put on the table is tidied, before the next `phase`
+   change in the list, as the board tidies a player's drag (`E.tidyUnit`): every model of the unit and its attached members is kept where
    the AI put it where that is legal, and models are nudged only off overlaps, terrain, the board edge, illegal
    engagement or out of coherency. Only a full solution is applied, as the AI's `fix_unit` in the proposal's journal;
    otherwise the positions stand as given, with their warnings. A move over its allowance (with `allow_overrun`) is not
    tidied. The result's `tidied` lists `{unit, nudged}` (`propose_move` and `propose_location` too), the proposal note
-   names them, and the warnings the tidy resolved are dropped. `tidy: false` on a change (or `propose_move`) proposes
-   the positions exactly as given.
+   names them, and its overlap and coherency warnings, which the tidy resolved, are dropped. `tidy: false` on a change
+   (or `propose_move`) proposes the positions exactly as given.
    `advance` takes `roll`, the D6; left out, the server rolls it before applying, so the change records the roll (give
-   it only for real dice). `reroll: true` re-rolls it once, or `reroll: n` only a roll below n. `advance_reroll`
-   (`unit`, optional `roll` and `via`) re-rolls an Advance already made. Either re-roll uses `via`: a rule's name (from
+   it only for real dice). The dice are rolled once per proposal; a new proposal rolls again. `reroll: true` re-rolls
+   it once, or `reroll: n` only a roll below n. `advance_reroll` (`unit`, optional `roll` and `via`) re-rolls an Advance already made. Either re-roll uses `via`: a rule's name (from
    `advance_rerolls`), or `stratagem`, which spends 1 CP; left out, the unit's first such rule, else the stratagem. A
    roll is re-rolled once, and the log shows both rolls.
    `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in

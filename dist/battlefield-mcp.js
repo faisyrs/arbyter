@@ -5289,13 +5289,8 @@ Deno.serve(async (req) => {
   let secondaryCards = null;
   const secondaryCatalog = async () => secondaryCards ??= await api("mission_secondary_catalog?edition=eq.11&select=mission_name,fixed_available");
   const tidiedNote = (t) => t.length ? " \xB7 tidied " + t.map((x) => x.unit + " (" + x.nudged + " nudged)").join(", ") : "";
-  const applyChanges = async (state2, input, opts = {}) => {
-    const { m, ctx } = await terrainFor(state2);
-    for (const [i, c] of input.entries()) {
-      const t = c?.type ?? c?.op;
-      if (!AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op");
-    }
-    const opOf = (c) => c?.type ?? c?.op;
+  const opOf = (c) => c?.type ?? c?.op;
+  const resolveRolls = async (state2, input) => {
     const d6 = () => 1 + Math.floor(Math.random() * 6);
     const rerollVia = async (c) => {
       if (c.via) return String(c.via);
@@ -5303,24 +5298,33 @@ Deno.serve(async (req) => {
       const rules = u ? await rulesForUnit2(state2, u).catch(() => []) : [];
       return advanceRerollRules(rules)[0]?.name ?? "stratagem";
     };
-    const changes = [];
+    const out = [];
     for (const c0 of input) {
       const op = opOf(c0);
       if (op !== "advance" && op !== "advance_reroll") {
-        changes.push(c0);
+        out.push(c0);
         continue;
       }
       const c = { ...c0 };
       if (c.roll == null) c.roll = d6();
       if (op === "advance_reroll") {
         c.via = await rerollVia(c);
-        changes.push(c);
+        out.push(c);
         continue;
       }
       const { reroll, via, ...adv } = c;
-      changes.push(adv);
-      if (reroll === true || typeof reroll === "number" && Number(c.roll) < reroll) changes.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
+      out.push(adv);
+      if (reroll === true || typeof reroll === "number" && Number(c.roll) < reroll) out.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
     }
+    return out;
+  };
+  const applyChanges = async (state2, input, opts = {}) => {
+    const { m, ctx } = await terrainFor(state2);
+    for (const [i, c] of input.entries()) {
+      const t = opOf(c);
+      if (!AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op");
+    }
+    const changes = await resolveRolls(state2, input);
     const needsCatalog = changes.some((c) => opOf(c) === "secondary");
     const TIDIED = ["move", "pile_in", "consolidate", "location"];
     const moving = /* @__PURE__ */ new Set();
@@ -5331,46 +5335,67 @@ Deno.serve(async (req) => {
     const ruleMap = /* @__PURE__ */ new Map();
     for (const id of moving) ruleMap.set(id, await rulesForUnit2(state2, findUnit(state2, id)));
     const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : void 0, rules: (u) => ruleMap.get(u.id) ?? [] };
-    const r = applyAll(startJournal(state2), changes, world, { by: "ai", ...opts });
-    let next = r.state, warnings = r.warnings;
-    const tidied = [], done = /* @__PURE__ */ new Set();
-    const deploying = deploymentStatus(next).active, placed = /* @__PURE__ */ new Set();
-    for (const c of changes) if (opOf(c) === "location" && c.unit != null) {
-      const u = findUnit(next, c.unit);
-      if (u) placed.add(String(unitMembers(next, u)[0].id));
-    }
+    let next = startJournal(state2), warnings = [];
+    const applied = [], tidied = [];
     const zoneOf = (u) => {
       const role = sideRole(next.setup, u.side);
       return role && m?.features ? deploymentZone(m.features, role) : null;
     };
-    for (const c of changes) {
-      if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
-      const u = findUnit(next, c.unit);
-      if (!u || u.locationState !== "deployed") continue;
-      const members = unitMembers(next, u), root = members[0];
-      if (done.has(String(root.id))) continue;
-      done.add(String(root.id));
-      if (members.some((v) => {
-        const al = allowance(v);
-        return al != null && Number(v.moveCost) > al + 1e-6;
-      })) continue;
-      const keep = new Set(members.flatMap((v) => (v.models || []).map((mm, i) => v.id + ":" + (mm?.mid ?? i + 1))));
-      const t = tidyUnit(next, root.id, ctx, { rulesOf: (v) => ruleMap.get(v.id) ?? [], zoneOf, keep });
-      if (!t) continue;
-      let f;
+    const applyFrom = (at2, list) => {
       try {
-        f = applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" });
-      } catch {
-        continue;
+        return applyAll(next, list, world, { by: "ai", ...opts });
+      } catch (e) {
+        const msg2 = String(e?.message ?? e);
+        throw Error(msg2.replace(/^#(\d+) /, (_, n) => "#" + (Number(n) + at2) + " "));
       }
-      next = f.state;
-      tidied.push({ unit: members.map((v) => v.name).join(" + "), nudged: t.nudged });
-      const names = members.map((v) => String(v.name)), moveLines = !deploying && !placed.has(String(root.id));
-      warnings = warnings.filter((w) => !names.some((n) => moveLines && w.startsWith(n + ": ") || w.startsWith(n + " overlaps ") || w.startsWith(n + " coherency") || w.endsWith(" overlaps " + n)));
+    };
+    for (let i = 0; i < changes.length; ) {
+      let j2 = i;
+      while (j2 < changes.length && opOf(changes[j2]) !== "phase") j2++;
+      const seg = changes.slice(i, j2);
+      const r = applyFrom(i, seg);
+      next = r.state;
+      warnings.push(...r.warnings);
+      applied.push(...r.applied);
+      const done = /* @__PURE__ */ new Set();
+      for (const c of seg) {
+        if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
+        const u = findUnit(next, c.unit);
+        if (!u || u.locationState !== "deployed") continue;
+        const members = unitMembers(next, u), root = members[0];
+        if (done.has(String(root.id))) continue;
+        done.add(String(root.id));
+        if (members.some((v) => {
+          const al = allowance(v);
+          return al != null && Number(v.moveCost) > al + 1e-6;
+        })) continue;
+        const keep = new Set(members.flatMap((v) => (v.models || []).map((mm, k) => v.id + ":" + (mm?.mid ?? k + 1))));
+        const t = tidyUnit(next, root.id, ctx, { rulesOf: (v) => ruleMap.get(v.id) ?? [], zoneOf, keep });
+        if (!t) continue;
+        let f;
+        try {
+          f = applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" });
+        } catch (e) {
+          console.warn("tidy", e);
+          continue;
+        }
+        next = f.state;
+        tidied.push({ unit: members.map((v) => v.name).join(" + "), nudged: t.nudged });
+        const named = (n) => next.units.filter((v) => v.name === n && isOnTable(v)).length === 1;
+        const names = members.map((v) => String(v.name)).filter(named);
+        warnings = warnings.filter((w) => !names.some((n) => w.startsWith(n + " overlaps ") || w.startsWith(n + " coherency") || w.endsWith(" overlaps " + n)));
+      }
+      if (j2 < changes.length) {
+        const r2 = applyFrom(j2, [changes[j2]]);
+        next = r2.state;
+        warnings.push(...r2.warnings);
+        applied.push(...r2.applied);
+      }
+      i = j2 + 1;
     }
     for (const k of Object.keys(state2)) delete state2[k];
     Object.assign(state2, next);
-    return { warnings, applied: r.applied, tidied };
+    return { warnings, applied, tidied };
   };
   const warningsFor = async (s, m, ctx) => {
     try {
@@ -5535,7 +5560,8 @@ Deno.serve(async (req) => {
         const game = notInMuster(await loadGame(a.game_id));
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
-        const r = await applyChanges(next, await withCommandCp(game.state, a.changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
+        const changes = await resolveRolls(game.state, a.changes);
+        const r = await applyChanges(next, await withCommandCp(game.state, changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
         const note = (a.note ? a.note + " \xB7 " : "") + r.applied.map((x) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));

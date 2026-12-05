@@ -1247,3 +1247,46 @@ test("a move over its allowance warns by how much", async () => {
     assert.equal(db.proposals.at(-1).proposed_state.units[0].x, 20, "an overrun the AI allowed is not pulled back by the tidy");
   });
 });
+
+test("a move whose tidy has no full solution is proposed exactly as given, with its warnings", async () => {
+  await inMovement(async () => {
+    const r = await call("propose_move", { game_id: "g1", unit: "Scout", x: 25.5, y: 50 });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.tidied, []);
+    const st = db.proposals.at(-1).proposed_state, u = st.units.find((v) => v.name === "Scout");
+    assert.deepEqual([u.x, u.y, u.models[0].x, u.models[0].y], [25.5, 50, 0, 0]);
+    assert.match(r.warning, /Scout overlaps Crate0/);
+    assert.ok(!st.journal.some((j) => j.action.type === "fix_unit"));
+  }, (st) => {
+    // A 1″ move inside a closed ring of crates: no way out within the allowance.
+    st.units.push(inf(7, "p1", 25, 50, 1, { name: "Scout", move: 1 }));
+    for (let k = 0; k < 12; k++) st.units.push(inf(20 + k, "p1", 25 + Math.cos(k * Math.PI / 6) * 1.1, 50 + Math.sin(k * Math.PI / 6) * 1.1, 1, { name: "Crate" + k }));
+  });
+});
+
+test("a move followed by a phase change is tidied in its own phase; the dice are rolled once for the command-phase probe", async () => {
+  await inMovement(async () => {
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 11, y: 30 }, { op: "phase", to: "next" }, { op: "phase", to: "next" }] });
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(r.tidied.length, 1, JSON.stringify(r.tidied));
+    const st = db.proposals.at(-1).proposed_state;
+    assert.equal(st.turn.phase, "charge");
+    assert.ok(!overlapping(st, "Grunts", "Crate"));
+    assert.deepEqual(st.log.filter((e) => e.kind === "move" && e.name === "Grunts").map((e) => e.phase), ["movement"], JSON.stringify(st.log.filter((e) => e.kind === "move")));
+    const fix = st.journal.findIndex((j) => j.action.type === "fix_unit"), phase = st.journal.findIndex((j) => j.action.type === "phase");
+    assert.ok(fix > 0 && fix < phase, "the tidy comes before the phase change");
+    const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "phase", to: "next" }, { op: "move", unit: "Nobody", x: 1, y: 1 }] });
+    assert.match(bad.error, /^#2 move Nobody/, "an error names its place in the whole list");
+  }, withCrate);
+  await withCpRules(async () => {
+    db.game.state.turn = { round: 1, active: "p2", first: "p1", phase: "end", started: true };
+    db.game.state.units.push(inf(8, "p2", 30, 45, 1, { name: "Runner" }));
+    for (const u of db.game.state.units) E_reset(u);
+    // Into p1's command phase: the probe that works out the CP sees the same advance roll as the proposal.
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "phase", to: "next" }, { op: "phase", to: "next" }, { op: "advance", unit: "Runner" }, { op: "move", unit: "Runner", x: 36.5, y: 45 }] });
+    assert.equal(r.error, undefined, r.error);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.equal(st.log.filter((e) => e.kind === "advance").length, 1);
+    assert.ok(r.applied.some((x) => x.op === "cp"), JSON.stringify(r.applied));
+  });
+});

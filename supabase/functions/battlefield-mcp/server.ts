@@ -292,35 +292,42 @@ Deno.serve(async (req) => {
   const secondaryCatalog = async () => (secondaryCards ??= await api("mission_secondary_catalog?edition=eq.11&select=mission_name,fixed_available"));
   /** The proposal note's part for the units the tidy nudged. */
   const tidiedNote = (t: any[]) => (t.length ? " · tidied " + t.map((x: any) => x.unit + " (" + x.nudged + " nudged)").join(", ") : "");
-  /** Apply changes (engine actions) to a game state in place, with the map, terrain and catalogs the engine needs.
-      An advance or advance_reroll without a roll is rolled here, before it is applied, so the change records it; an
-      advance with `reroll` (true, or a number to re-roll only a roll below it) is followed by its re-roll. Each unit
-      moved, piled in, consolidated or arriving is then tidied (E.tidyUnit, unless the change says tidy: false), keeping
-      every model where the AI put it where that is legal; only a full solution is applied, as the AI's fix_unit.
-      Returns { warnings, applied, tidied: [{ unit, nudged }] }. Throws on hard errors. */
-  const applyChanges = async (state: any, input: any[], opts: any = {}) => {
-    const { m, ctx } = await terrainFor(state);
-    for (const [i, c] of input.entries()) { const t = c?.type ?? c?.op; if (!E.AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op"); }
-    const opOf = (c: any) => c?.type ?? c?.op;
+  const opOf = (c: any) => c?.type ?? c?.op;
+  /** The changes with their Advance dice rolled: an advance or advance_reroll without a roll gets one, so the change
+      records it, and an advance with `reroll` (true, or a number to re-roll only a roll below it) is followed by its
+      re-roll. A re-roll without `via` uses the unit's first rule that allows it, else the 1 CP stratagem. Rolled once:
+      changes already resolved come back the same. */
+  const resolveRolls = async (state: any, input: any[]) => {
     const d6 = () => 1 + Math.floor(Math.random() * 6);
-    // The rule a unit re-rolls its Advance with: the one named, else its first rule that allows it, else the 1 CP stratagem.
     const rerollVia = async (c: any) => {
       if (c.via) return String(c.via);
       const u = E.findUnit(state, c.unit);
       const rules = u ? await rulesForUnit(state, u).catch(() => []) : [];
       return E.advanceRerollRules(rules)[0]?.name ?? "stratagem";
     };
-    const changes: any[] = [];
+    const out: any[] = [];
     for (const c0 of input) {
       const op = opOf(c0);
-      if (op !== "advance" && op !== "advance_reroll") { changes.push(c0); continue; }
+      if (op !== "advance" && op !== "advance_reroll") { out.push(c0); continue; }
       const c = { ...c0 };
       if (c.roll == null) c.roll = d6();
-      if (op === "advance_reroll") { c.via = await rerollVia(c); changes.push(c); continue; }
+      if (op === "advance_reroll") { c.via = await rerollVia(c); out.push(c); continue; }
       const { reroll, via, ...adv } = c;
-      changes.push(adv);
-      if (reroll === true || (typeof reroll === "number" && Number(c.roll) < reroll)) changes.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
+      out.push(adv);
+      if (reroll === true || (typeof reroll === "number" && Number(c.roll) < reroll)) out.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
     }
+    return out;
+  };
+
+  /** Apply changes (engine actions) to a game state in place, with the map, terrain and catalogs the engine needs.
+      Advance dice are rolled first (resolveRolls). Each unit moved, piled in, consolidated or arriving is then tidied
+      (E.tidyUnit, unless the change says tidy: false) before the next phase change, keeping every model where the AI
+      put it where that is legal; only a full solution is applied, as the AI's fix_unit.
+      Returns { warnings, applied, tidied: [{ unit, nudged }] }. Throws on hard errors. */
+  const applyChanges = async (state: any, input: any[], opts: any = {}) => {
+    const { m, ctx } = await terrainFor(state);
+    for (const [i, c] of input.entries()) { const t = opOf(c); if (!E.AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op"); }
+    const changes = await resolveRolls(state, input);
     const needsCatalog = changes.some((c: any) => opOf(c) === "secondary");
     const TIDIED = ["move", "pile_in", "consolidate", "location"];
     // The rules that lift a move's checks come from the same library find_targets and search_rules read, as the board's would.
@@ -329,38 +336,53 @@ Deno.serve(async (req) => {
     const ruleMap = new Map<any, any[]>();
     for (const id of moving) ruleMap.set(id, await rulesForUnit(state, E.findUnit(state, id)));
     const world = { map: m, terrain: ctx, secondaries: needsCatalog ? await secondaryCatalog() : undefined, rules: (u: any) => ruleMap.get(u.id) ?? [] };
-    // A proposal's journal is the AI's changes in it, on top of the saved state.
-    const r = E.applyAll(E.startJournal(state), changes, world, { by: "ai", ...opts });
-    let next = r.state, warnings = r.warnings;
-    const tidied: any[] = [], done = new Set<string>();
-    // Placement lines (an arrival's distances, a set-up's zone) are not what a tidy checks: they stay, as do a unit's.
-    const deploying = E.deploymentStatus(next).active, placed = new Set<string>();
-    for (const c of changes) if (opOf(c) === "location" && c.unit != null) { const u = E.findUnit(next, c.unit); if (u) placed.add(String(E.unitMembers(next, u)[0].id)); }
+    // A proposal's journal is the AI's changes in it, on top of the saved state. The changes apply in segments, each
+    // ending at a phase change, so a unit is tidied in the phase it moved in.
+    let next = E.startJournal(state), warnings: string[] = [];
+    const applied: any[] = [], tidied: any[] = [];
     const zoneOf = (u: any) => { const role = E.sideRole(next.setup, u.side); return role && m?.features ? E.deploymentZone(m.features, role) : null; };
-    for (const c of changes) {
-      if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
-      const u = E.findUnit(next, c.unit);
-      if (!u || u.locationState !== "deployed") continue;
-      const members = E.unitMembers(next, u), root = members[0];
-      if (done.has(String(root.id))) continue;
-      done.add(String(root.id));
-      // A move over its allowance stands only because the AI allowed the overrun: a tidy would pull it back.
-      if (members.some((v: any) => { const al = E.allowance(v); return al != null && Number(v.moveCost) > al + 1e-6; })) continue;
-      const keep = new Set<string>(members.flatMap((v: any) => (v.models || []).map((mm: any, i: number) => v.id + ":" + (mm?.mid ?? i + 1))));
-      const t = E.tidyUnit(next, root.id, ctx, { rulesOf: (v: any) => ruleMap.get(v.id) ?? [], zoneOf, keep });
-      if (!t) continue;
-      let f: any;
-      try { f = E.applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" }); } catch { continue; } // the move stands as given
-      next = f.state;
-      tidied.push({ unit: members.map((v: any) => v.name).join(" + "), nudged: t.nudged });
-      // A full solution leaves the unit with no overlaps, coherency or move-check problems: those warnings from before the
-      // tidy no longer hold.
-      const names = members.map((v: any) => String(v.name)), moveLines = !deploying && !placed.has(String(root.id));
-      warnings = warnings.filter((w: string) => !names.some((n) => (moveLines && w.startsWith(n + ": ")) || w.startsWith(n + " overlaps ") || w.startsWith(n + " coherency") || w.endsWith(" overlaps " + n)));
+    // An error names its change by its place in the whole list, not in its segment.
+    const applyFrom = (at: number, list: any[]) => {
+      try { return E.applyAll(next, list, world, { by: "ai", ...opts }); }
+      catch (e) { const msg = String((e as Error)?.message ?? e); throw Error(msg.replace(/^#(\d+) /, (_: string, n: string) => "#" + (Number(n) + at) + " ")); }
+    };
+    for (let i = 0; i < changes.length;) {
+      let j = i;
+      while (j < changes.length && opOf(changes[j]) !== "phase") j++;
+      const seg = changes.slice(i, j); // the changes up to the next phase change, which follows them
+      const r = applyFrom(i, seg);
+      next = r.state; warnings.push(...r.warnings); applied.push(...r.applied);
+      const done = new Set<string>();
+      for (const c of seg) {
+        if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
+        const u = E.findUnit(next, c.unit);
+        if (!u || u.locationState !== "deployed") continue;
+        const members = E.unitMembers(next, u), root = members[0];
+        if (done.has(String(root.id))) continue;
+        done.add(String(root.id));
+        // A move over its allowance stands only because the AI allowed the overrun: a tidy would pull it back.
+        if (members.some((v: any) => { const al = E.allowance(v); return al != null && Number(v.moveCost) > al + 1e-6; })) continue;
+        const keep = new Set<string>(members.flatMap((v: any) => (v.models || []).map((mm: any, k: number) => v.id + ":" + (mm?.mid ?? k + 1))));
+        const t = E.tidyUnit(next, root.id, ctx, { rulesOf: (v: any) => ruleMap.get(v.id) ?? [], zoneOf, keep });
+        if (!t) continue;
+        let f: any;
+        try { f = E.applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" }); }
+        catch (e) { console.warn("tidy", e); continue; } // the positions stand as given, with their warnings
+        next = f.state;
+        tidied.push({ unit: members.map((v: any) => v.name).join(" + "), nudged: t.nudged });
+        // A full solution leaves the unit with no overlaps and in coherency: those warnings from before the tidy no longer
+        // hold. Its other lines stay (a tidy leaves a leg it didn't make alone). A name another unit on the table shares
+        // can't tell whose line it is, so those stay too.
+        const named = (n: string) => next.units.filter((v: any) => v.name === n && E.isOnTable(v)).length === 1;
+        const names = members.map((v: any) => String(v.name)).filter(named);
+        warnings = warnings.filter((w: string) => !names.some((n) => w.startsWith(n + " overlaps ") || w.startsWith(n + " coherency") || w.endsWith(" overlaps " + n)));
+      }
+      if (j < changes.length) { const r2 = applyFrom(j, [changes[j]]); next = r2.state; warnings.push(...r2.warnings); applied.push(...r2.applied); }
+      i = j + 1;
     }
     for (const k of Object.keys(state)) delete state[k];
     Object.assign(state, next);
-    return { warnings, applied: r.applied, tidied };
+    return { warnings, applied, tidied };
   };
 
   // Every unit's warnings, both sides. The move rows need the map and the units' rules; when either fails to load the
@@ -491,7 +513,9 @@ Deno.serve(async (req) => {
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
         // An advance into a command phase also carries the CP the army rules surely grant, as the app would add it.
-        const r = await applyChanges(next, await withCommandCp(game.state, a.changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
+        // The dice are rolled once, so the command-phase probe and the proposal see the same rolls.
+        const changes = await resolveRolls(game.state, a.changes);
+        const r = await applyChanges(next, await withCommandCp(game.state, changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
         const note = (a.note ? a.note + " · " : "") + r.applied.map((x: any) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " · ⚠ " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));
