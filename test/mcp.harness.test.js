@@ -1425,7 +1425,7 @@ test("plan_arrival for a unit with a leader whose models had to be rearranged is
   }, (st) => {
     const b = st.units.find((v) => v.name === "Bosses");
     b.models = Array.from({ length: 10 }, (_, i) => ({ x: (i - 4.5) * 1.4, y: 0 }));
-    st.units.push(inf(7, "p1", 0, 0, 1, { name: "Warboss", locationState: "reserves", attachedTo: 4, models: [{ x: 0, y: 0 }] }), inf(8, "p2", 10, 15, 5, { name: "Pickets" }));
+    st.units.push(inf(7, "p1", 0, 0, 1, { name: "Chief", locationState: "reserves", attachedTo: 4, models: [{ x: 0, y: 0 }] }), inf(8, "p2", 10, 15, 5, { name: "Pickets" }));
   });
 });
 
