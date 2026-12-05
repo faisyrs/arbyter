@@ -257,6 +257,22 @@ test("the Advance table matches a plan made with each roll, near an objective in
   assert.ok(plan.min_advance > 1, "a small roll falls short: " + JSON.stringify(each));
 });
 
+test("every Advance table entry is the plan made with that roll, over ruin-wall variants", () => {
+  // Walls across and before the objective; the larger budget lets the two-wall case finish (it takes about 14 s).
+  const wallAt = (id, y) => ({ feature_id: id, feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(12, y, 32, y + 0.4)] } });
+  const variants = [[5, 23.4, 32, true], [3, 22.6, 33, false], [5, 22.6, 31, false], [3, 23.4, 31, false], [5, 24.2, 33, false]];
+  for (const [n, wy, sy, two] of variants) {
+    const features = [...objective(22, 20), wallAt("w", wy), ...(two ? [wallAt("v", wy + 1.6)] : [])], ctx = E.terrainContext(features);
+    const s = game([line(1, "p1", 22, sy, n)]), opts = { features, budgetMs: 60000 }, name = JSON.stringify([n, wy, sy, two]);
+    const plan = E.planMove(s, 1, { objective: 1 }, ctx, opts);
+    assert.equal(plan.complete, true, name);
+    const each = plan.advance.map((a) => E.planMove(s, 1, { objective: 1 }, ctx, { ...opts, advanceRoll: a.roll }).distance_left);
+    assert.deepEqual(plan.advance.map((a) => a.distance_left), each, name);
+    assert.equal(plan.min_advance, each.indexOf(0) + 1 || null, name + ": min_advance is the first roll that reaches");
+    if (plan.min_advance == null) assert.equal(plan.advance.length, 6, name);
+  }
+});
+
 test("must_see counts the models of the unit and its leader together", () => {
   const s = game([line(1, "p1", 20, 40, 3), line(2, "p1", 17.2, 40, 1, { attachedTo: 1 }), line(3, "p2", 20, 20, 1)]);
   const plan = E.planMove(s, 1, { x: 20, y: 30 }, E.terrainContext([]), { conditions: { must_see: { unit: 3, at_least: 4 } } });

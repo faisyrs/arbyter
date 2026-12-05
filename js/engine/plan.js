@@ -598,12 +598,13 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     }
     return { complete: true, skipped };
   }
-  /** A search is only sure of its answer when it passed nothing nearer over: else it is run again, trying everything
-      nearer than its answer. Cut short by the clock, the answer stands, incomplete. */
-  const searchSure = (roll, opts = {}) => {
+  /** The plan for one allowance (`roll`, null for the plain move), the one path the main answer and every Advance
+      table entry take. A search is only sure of its answer when it passed nothing over as near as that answer: else it
+      is run again trying everything up to it, ties included. Cut short by the clock, the answer stands, incomplete. */
+  const planAt = (roll, opts = {}) => {
     const r = search(roll, opts);
     if (!r.complete || !r.skipped) return r;
-    const t = search(roll, { ...opts, firsts: null, thorough: true, before: r.found ? r.cand.distance : opts.before ?? Infinity });
+    const t = search(roll, { ...opts, firsts: null, thorough: true, before: r.found ? r.cand.distance + 1e-6 : opts.before ?? Infinity });
     if (t.found) return t;
     return t.complete ? r : { ...r, complete: false };
   };
@@ -617,9 +618,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   let complete = true;
   const answer = {};
   const firsts = new Map();
-  // Found or not, the main answer stands on what was tried; it is made sure only when nothing was found.
-  const first = search(advanceRoll, { firsts });
-  const main = first.found || !first.complete || !first.skipped ? first : searchSure(advanceRoll, { firsts: null });
+  const main = planAt(advanceRoll, { firsts });
   complete &&= main.complete;
   if (main.found) {
     const { copies, routes } = main.found, d = distanceOf(main.found);
@@ -654,7 +653,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     const limited = [];
     for (const n of condNames) {
       if (late()) { complete = false; break; }
-      const r = searchSure(advanceRoll, { ignore: n });
+      const r = planAt(advanceRoll, { ignore: n });
       complete &&= r.complete;
       if (r.found) limited.push({ by: n });
     }
@@ -667,19 +666,16 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     });
   }
   if (advanceRoll == null) {
-    // Rolls in rising order, up to the first that reaches the target: that one is min_advance, and larger rolls are left
-    // out. A larger roll reaches every placement a smaller one does, so each roll looks only as far as the roll before's
-    // spot (ties included: another spot as near may end nearer once fixed), and keeps the nearer answer.
-    let prev = null;
+    // Rolls in rising order, each planned as a move with that roll would be, up to the first that reaches the target:
+    // that one is min_advance, and larger rolls are left out.
     answer.advance = [];
     for (const roll of rolls) {
       if (late()) { complete = false; answer.advance.push({ roll, distance_left: null }); continue; }
-      const r = searchSure(roll, { before: prev ? prev.cand.distance + 1e-6 : Infinity });
+      const r = planAt(roll);
       complete &&= r.complete;
-      const d = r.found ? round2(distanceOf(r.found)) : Infinity;
-      if (r.found && (!prev || d < prev.distance)) prev = { cand: r.cand, distance: d };
-      answer.advance.push({ roll, distance_left: prev ? prev.distance : null });
-      if (prev?.distance === 0) break;
+      const d = r.found ? round2(distanceOf(r.found)) : null;
+      answer.advance.push({ roll, distance_left: d });
+      if (d === 0) break;
     }
     answer.min_advance = answer.advance.find((a) => a.distance_left === 0)?.roll ?? null;
   }
