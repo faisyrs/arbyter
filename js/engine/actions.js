@@ -56,6 +56,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
   const warnings = [], applied = [];
   const m = world.map || null, ctx = world.terrain || E.terrainContext(m?.features || []);
   const touched = new Set();
+  const setUpWarnings = new Map(); // unit id → the warnings its set-up in this batch gave (a later fix_unit replaces them)
   const unitOf = (ref, fail) => E.findUnit(state, ref) || fail("Unit not found: " + ref);
   /** The corners each model takes, in board inches, from the action: `model_routes` are per model; `route` is the unit
       centre's corners, shifted by the model's offset from the unit's start. A corner is [x, y], facing as the unit did
@@ -134,6 +135,8 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         const e = E.placementError(state, { ...v, transportId: v.arrival?.from ?? v.transportId }, at, rule);
         if (e) warnings.push(v.name + ": " + e);
       } else fail(v.name + " is being set up, but not by a known arrival: it can't be rearranged");
+      // Terrain it may not end on, as the set-up checks it.
+      for (const t of E.terrainMoveIssues(ctx, { ...v, keywords: ["INFANTRY"] }, at.x, at.y, at.angle)) if (t.includes("end")) warnings.push(v.name + ": " + t);
       return;
     }
     if (deploying) {
@@ -255,7 +258,12 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         try { moved = E.placeModels(state, c.positions, ctx, { rulesOf: (v) => world.rules?.(v) ?? [] }); } catch (e) { fail(e.message); }
         // Nothing changes place: the action leaves no trace, not even in the journal (it was the last entry pushed).
         if (!moved.length) { state.journal.pop(); applied.push({ op, unit: u.name, models: 0, unchanged: true }); break; }
-        for (const v of moved) { checkPlaced(v, fail); touched.add(E.rootOf(state, v)); }
+        for (const v of moved) {
+          // A unit set up earlier in the batch and rearranged here is judged where it ends: its set-up warnings go.
+          for (const t of setUpWarnings.get(String(v.id)) ?? []) { const k = warnings.indexOf(t); if (k >= 0) warnings.splice(k, 1); }
+          setUpWarnings.delete(String(v.id));
+          checkPlaced(v, fail); touched.add(E.rootOf(state, v));
+        }
         applied.push({ op, unit: u.name, models: c.positions.length });
         break;
       }
@@ -332,6 +340,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
           // Attached leaders and support characters arrive with their unit, side by side to its left.
           const riders = E.attachedPositions(state, { ...u, models: u.models }, p, st);
           for (const [w, q] of [[u, p], ...riders.map((r) => [r.unit, r])]) {
+            const from = warnings.length;
             if (action === "deploy") {
               const role = E.sideRole(state.setup, w.side), zone = m && role ? E.deploymentZone(m.features, role) : null;
               const ww = E.whollyWithin(w, zone, q.x, q.y, q.angle);
@@ -344,6 +353,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
               if (e) warnings.push(w.name + ": " + e);
             }
             for (const t of E.terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
+            setUpWarnings.set(String(w.id), warnings.slice(from));
             w.x = q.x; w.y = q.y; w.angle = q.angle; w.locationState = "deployed"; E.markArrival(state, w, action, action === "disembark" ? w.transportId : null); delete w.transportId; delete w.needsEmergencyDisembark;
             if (w !== u) { E.resetOrigin(w); applied.push({ op, unit: w.name, action, status: "deployed", attachedTo: u.name, x: E.round2(q.x), y: E.round2(q.y) }); }
           }

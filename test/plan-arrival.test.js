@@ -224,3 +224,15 @@ test("an arrival needs near or sees", () => {
   const s = game([inf(1, "p1", 0, 0, row(3), { locationState: "reserves" })]);
   assert.throws(() => E.planArrival(s, 1, "drop in", E.terrainContext([]), {}), /plan_arrival needs near or sees/);
 });
+
+test("an arrival planned with a fix_unit applies without warnings: the set-up is checked where the fix leaves it", () => {
+  const ctx = E.terrainContext([]);
+  const boss = (extra) => inf(3, "p1", 0, 0, [[0, 0]], { name: "Boss", attachedTo: 1, ...extra });
+  const off = game([{ ...carrier(), x: 22 }, inf(1, "p1", 5, 5, row(10), { locationState: "embarked", transportId: 9 }), boss({ locationState: "embarked", transportId: 9 })]);
+  const drop = game([inf(1, "p1", 0, 0, row(10), { locationState: "reserves" }), boss({ locationState: "reserves" }), inf(2, "p2", 22, 30, row(5)), inf(5, "p2", 10, 15, row(5))]);
+  for (const [label, s, plan] of [["disembark", off, E.planArrival(off, 1, "disembark", ctx, { near: { x: 40, y: 30 } })], ["drop in", drop, E.planArrival(drop, 1, "drop in", ctx, { near: 2 })]]) {
+    assert.equal(plan.fits, true, label + ": " + plan.reason);
+    assert.deepEqual(plan.placement.changes.map((c) => c.type), ["location", "fix_unit"], label + ": the leader's unit is rearranged");
+    assert.deepEqual(arrive(s, plan, ctx).warnings, [], label);
+  }
+});

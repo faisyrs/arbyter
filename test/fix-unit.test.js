@@ -411,3 +411,12 @@ test("a fix_unit can't carry a unit deployed mid-game, or one being placed, acro
   const placing = started([inf(1, "p1", 20, 50, 2, { placing: true }), inf(9, "p2", 20, 10, 1)]);
   assert.throws(() => E.apply(placing, { type: "fix_unit", unit: 1, positions: far }, world), /being set up, but not by a known arrival/);
 });
+
+test("a fix_unit of a unit just arriving warns when it sets a model on terrain it may not end on, as the arrival does", () => {
+  const ctx = E.terrainContext([{ feature_id: "s", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(21, 34, 25, 38)] } }]);
+  const s = started([inf(1, "p1", 0, 0, 2, { locationState: "reserves" }), inf(9, "p2", 20, 10, 1)]);
+  const t = E.apply(s, { type: "location", unit: 1, action: "drop in", x: 20, y: 30 }, { terrain: ctx });
+  assert.deepEqual(t.warnings, [], "the drop-in itself is clear");
+  const r = E.apply(t.state, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 20, y: 30 }, { unit: 1, mid: 2, x: 23, y: 36 }] }, { terrain: ctx });
+  assert.ok(r.warnings.some((w) => /^Crew1: .*end.* solid terrain/.test(w)), JSON.stringify(r.warnings));
+});

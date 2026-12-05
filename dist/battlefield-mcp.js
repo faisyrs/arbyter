@@ -806,6 +806,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
   const warnings = [], applied = [];
   const m = world.map || null, ctx = world.terrain || terrainContext(m?.features || []);
   const touched = /* @__PURE__ */ new Set();
+  const setUpWarnings = /* @__PURE__ */ new Map();
   const unitOf = (ref, fail) => findUnit(state2, ref) || fail("Unit not found: " + ref);
   const modelCorners = (u, c, fail) => {
     const per = Array.isArray(c.model_routes), unit = Array.isArray(c.route);
@@ -891,6 +892,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         const e = placementError(state2, { ...v, transportId: v.arrival?.from ?? v.transportId }, at3, rule);
         if (e) warnings.push(v.name + ": " + e);
       } else fail(v.name + " is being set up, but not by a known arrival: it can't be rearranged");
+      for (const t of terrainMoveIssues(ctx, { ...v, keywords: ["INFANTRY"] }, at3.x, at3.y, at3.angle)) if (t.includes("end")) warnings.push(v.name + ": " + t);
       return;
     }
     if (deploying) {
@@ -1032,6 +1034,11 @@ function applyAll(input, actions, world = {}, opts = {}) {
           break;
         }
         for (const v of moved) {
+          for (const t of setUpWarnings.get(String(v.id)) ?? []) {
+            const k = warnings.indexOf(t);
+            if (k >= 0) warnings.splice(k, 1);
+          }
+          setUpWarnings.delete(String(v.id));
           checkPlaced(v, fail);
           touched.add(rootOf(state2, v));
         }
@@ -1136,6 +1143,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
           const p = { x: c.x, y: c.y, angle: c.rotation ?? u.angle ?? 0 };
           const riders = attachedPositions(state2, { ...u, models: u.models }, p, st);
           for (const [w, q] of [[u, p], ...riders.map((r) => [r.unit, r])]) {
+            const from = warnings.length;
             if (action === "deploy") {
               const role = sideRole(state2.setup, w.side), zone = m && role ? deploymentZone(m.features, role) : null;
               const ww = whollyWithin(w, zone, q.x, q.y, q.angle);
@@ -1148,6 +1156,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
               if (e) warnings.push(w.name + ": " + e);
             }
             for (const t of terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
+            setUpWarnings.set(String(w.id), warnings.slice(from));
             w.x = q.x;
             w.y = q.y;
             w.angle = q.angle;

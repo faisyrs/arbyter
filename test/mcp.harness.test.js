@@ -1400,6 +1400,21 @@ test("plan_arrival for a drop-in gives a placement more than 8″ from enemies t
   });
 });
 
+test("plan_arrival for a unit with a leader whose models had to be rearranged is proposed with no warnings", async () => {
+  await inMovement(async () => {
+    const plan = await call("plan_arrival", { game_id: "g1", unit: "Bosses", method: "drop in", near: "Riflemen" });
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    assert.deepEqual(plan.placement.changes.map((c) => c.op), ["location", "fix_unit"], "the unit and its leader are rearranged");
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.changes });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+  }, (st) => {
+    const b = st.units.find((v) => v.name === "Bosses");
+    b.models = Array.from({ length: 10 }, (_, i) => ({ x: (i - 4.5) * 1.4, y: 0 }));
+    st.units.push(inf(7, "p1", 0, 0, 1, { name: "Warboss", locationState: "reserves", attachedTo: 4, models: [{ x: 0, y: 0 }] }), inf(8, "p2", 10, 15, 5, { name: "Pickets" }));
+  });
+});
+
 test("plan_move refuses a target that is the unit itself, an unknown unit or one off the table, and a unit off the table", async () => {
   await inMovement(async () => {
     assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: "Grunts" })).error, /toward itself/);
