@@ -4,7 +4,7 @@ import { stateChange } from "./history.js";
 import { catalog, findUnit, maxWounds, upgradeUnit } from "./datasheets.js";
 import { EPS, modelCenter, round2, unitDistance } from "./geometry.js";
 import { currentMoveCost, moveType } from "./routes.js";
-import { PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, isOnTable, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
+import { PHASE_LABEL, PILE_IN, SIDES, addEffect, allowance, hasEffect, isOnTable, removeEffect, log, logEntry, resetOrigin, sideName, upgradeState } from "./state.js";
 import { cpChange } from "./scoring.js";
 import { ARRIVAL, canonicalArrival, label } from "./vocabulary.js";
 
@@ -99,6 +99,28 @@ export function rollAdvance(state, u, roll) {
   u.bonus = Number(roll);
   addEffect(state, u, { label: "Advanced", expires: "end_of_turn" });
   return log(state, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u) });
+}
+
+/** Re-roll the Advance (`via` is a rule's name, or "stratagem", which spends RULESET.rerollCp CP): the new roll replaces the
+    old one in the bonus and a second re-roll of the same Advance is refused. The caller applies it to attached units too. */
+export function rerollAdvance(state, u, roll, via) {
+  if (!hasEffect(u, "Advanced")) throw Error("unit has not advanced");
+  if (u.advanceRerolled) throw Error("an Advance roll can be re-rolled only once");
+  const from = Number(u.bonus || 0);
+  if (via === "stratagem") {
+    const side = u.side, have = Number(state.score?.[side]?.cp || 0);
+    if (have < RULESET.rerollCp) throw Error("Not enough CP: " + label("rerollStratagem") + " costs " + RULESET.rerollCp + ", " + sideName(state, side) + " has " + have);
+    cpChange(state, side, -RULESET.rerollCp, { reason: label("rerollStratagem"), source: "stratagem" });
+  }
+  u.bonus = Number(roll); u.advanceRerolled = true;
+  return log(state, { kind: "advance_reroll", unit: u.id, name: u.name, from, to: Number(roll), via: String(via ?? ""), allowance: allowance(u) });
+}
+
+/** Cancel the Advance: back to a normal move. The caller applies it to attached units too. */
+export function cancelAdvance(state, u) {
+  if (!hasEffect(u, "Advanced")) throw Error("unit has not advanced");
+  removeEffect(state, u, "Advanced"); u.bonus = 0; delete u.advanceRerolled;
+  return log(state, { kind: "advance_cancel", unit: u.id, name: u.name });
 }
 
 /** Charge roll: moves so far are logged, the charge is measured from here, and the roll, target and reach are logged.
@@ -239,6 +261,8 @@ export function entryText(e, state) {
       case "visit": return "Back to " + (PHASE_LABEL[e.to?.phase] || e.to?.phase) + " to correct the board";
       case "visit_end": return "Returned to Round " + e.to?.round + " · " + side(e.to?.active) + " · " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance": return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";
+      case "advance_reroll": return e.name + " re-rolls its Advance (" + e.via + "): " + e.from + " → " + e.to + "″";
+      case "advance_cancel": return e.name + " cancels its Advance";
       case "charge": return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
       case "placement": return e.name + " " + (placeText(e.action) || e.action) + (e.action === "embark" && e.transport ? " in " + e.transport : "");
       case "stratagem": return side(e.side) + " use " + e.name + " (" + e.cp + "CP)" + (e.unitName ? " on " + e.unitName : "") + " · CP " + e.cpFrom + "→" + e.cpTo;

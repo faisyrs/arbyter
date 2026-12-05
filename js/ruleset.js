@@ -15,6 +15,7 @@ export const RULESET = Object.freeze({
   coherency: Object.freeze({ range: 2, maxSpread: 8 }), // every model within range of another model of its unit; no two models more than maxSpread apart
   reserves: Object.freeze({ fromRound: 2, enemyDistance: 8, edgeBand: 6 }),   // arrival round, keep-out from enemies, and the band a walk-on stays wholly within (inches)
   disembark: 3,                    // a disembarking unit is set up wholly within this of its transport (inches)
+  rerollCp: 1,                     // Command points a re-roll stratagem costs
   cpPerRoundCap: 3,                // Command points a side may gain in one battle round (the command phases' CP included)
   cpPerCommandPhase: 1,            // Command points each side gains at the start of every command phase (both players')
   chargeRange: 12,                 // targets a charge can be declared against (inches)
@@ -33,6 +34,7 @@ export const LABELS = Object.freeze({
   quickArrival: "Quick arrival",    // arriving from reserves at the end of the opponent's movement phase
   hardToHit: "Hard to hit",         // -1 to be hit by ranged attacks
   ignoreWounds: "Ignore wounds",    // a roll per wound lost; on the value or better it isn't lost
+  rerollStratagem: "Re-roll stratagem", // spends command points to re-roll one roll
   cover: "Cover",                   // the target is in cover from the attacker: one worse to hit
 });
 

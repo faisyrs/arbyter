@@ -21,6 +21,8 @@ var RULESET = Object.freeze({
   // arrival round, keep-out from enemies, and the band a walk-on stays wholly within (inches)
   disembark: 3,
   // a disembarking unit is set up wholly within this of its transport (inches)
+  rerollCp: 1,
+  // Command points a re-roll stratagem costs
   cpPerRoundCap: 3,
   // Command points a side may gain in one battle round (the command phases' CP included)
   cpPerCommandPhase: 1,
@@ -52,6 +54,8 @@ var LABELS = Object.freeze({
   // -1 to be hit by ranged attacks
   ignoreWounds: "Ignore wounds",
   // a roll per wound lost; on the value or better it isn't lost
+  rerollStratagem: "Re-roll stratagem",
+  // spends command points to re-roll one roll
   cover: "Cover"
   // the target is in cover from the attacker: one worse to hit
 });
@@ -721,6 +725,7 @@ var AGENT_ACTIONS = [
   "pile_in",
   "consolidate",
   "advance",
+  "advance_reroll",
   "charge",
   "location",
   "deploy",
@@ -743,6 +748,8 @@ var ACTION_TYPES = [
   "pile_in",
   "consolidate",
   "advance",
+  "advance_reroll",
+  "advance_cancel",
   "charge",
   "location",
   "deploy",
@@ -1009,6 +1016,29 @@ function applyAll(input, actions, world = {}, opts = {}) {
         }
         applied.push({ op: "advance", unit: u.name, allowance: allowance(u) });
         break;
+      case "advance_reroll": {
+        if (!u) fail("unit required");
+        if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required");
+        if (!c.via) fail("via required: a rule's name, or stratagem");
+        rerollAdvance(state2, u, c.roll, String(c.via));
+        for (const v of mates(u)) {
+          v.bonus = Number(c.roll);
+          v.advanceRerolled = true;
+        }
+        applied.push({ op, unit: u.name, via: String(c.via), allowance: allowance(u) });
+        break;
+      }
+      case "advance_cancel": {
+        if (!u) fail("unit required");
+        cancelAdvance(state2, u);
+        for (const v of mates(u)) {
+          removeEffect(state2, v, "Advanced");
+          v.bonus = 0;
+          delete v.advanceRerolled;
+        }
+        applied.push({ op, unit: u.name, allowance: allowance(u) });
+        break;
+      }
       case "charge": {
         if (!u) fail("unit required");
         const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null, roll = dice ? dice[0] + dice[1] : Number(c.roll);
@@ -1643,7 +1673,10 @@ function expireEffects(state2, moment2) {
       else if (x === "end_of_round") gone = moment2.type === "round_end";
       else if (x === "start_of_your_command") gone = moment2.type === "command_start" && moment2.side === u.side;
       else if (x && typeof x === "object") gone = moment2.round > x.round || moment2.round === x.round && x.phase && PHASES.indexOf(moment2.phase) > PHASES.indexOf(x.phase) && (!x.side || x.side === moment2.side);
-      if (gone) expired.push({ unit: u.name, label: e.label });
+      if (gone) {
+        expired.push({ unit: u.name, label: e.label });
+        if (e.label === "Advanced") delete u.advanceRerolled;
+      }
       return !gone;
     });
   }
@@ -3784,6 +3817,26 @@ function rollAdvance(state2, u, roll) {
   addEffect(state2, u, { label: "Advanced", expires: "end_of_turn" });
   return log(state2, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u) });
 }
+function rerollAdvance(state2, u, roll, via) {
+  if (!hasEffect(u, "Advanced")) throw Error("unit has not advanced");
+  if (u.advanceRerolled) throw Error("an Advance roll can be re-rolled only once");
+  const from = Number(u.bonus || 0);
+  if (via === "stratagem") {
+    const side = u.side, have = Number(state2.score?.[side]?.cp || 0);
+    if (have < RULESET.rerollCp) throw Error("Not enough CP: " + label("rerollStratagem") + " costs " + RULESET.rerollCp + ", " + sideName(state2, side) + " has " + have);
+    cpChange(state2, side, -RULESET.rerollCp, { reason: label("rerollStratagem"), source: "stratagem" });
+  }
+  u.bonus = Number(roll);
+  u.advanceRerolled = true;
+  return log(state2, { kind: "advance_reroll", unit: u.id, name: u.name, from, to: Number(roll), via: String(via ?? ""), allowance: allowance(u) });
+}
+function cancelAdvance(state2, u) {
+  if (!hasEffect(u, "Advanced")) throw Error("unit has not advanced");
+  removeEffect(state2, u, "Advanced");
+  u.bonus = 0;
+  delete u.advanceRerolled;
+  return log(state2, { kind: "advance_cancel", unit: u.id, name: u.name });
+}
 function rollCharge(state2, u, dice, opts = {}) {
   recordMoves(state2);
   const roll = Math.min(RULESET.limits.charge.max, dice.reduce((a, b) => a + Number(b), 0) + (Number(opts.mod) || 0));
@@ -3894,6 +3947,10 @@ function entryText(e, state2) {
         return "Returned to Round " + e.to?.round + " \xB7 " + side(e.to?.active) + " \xB7 " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance":
         return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";
+      case "advance_reroll":
+        return e.name + " re-rolls its Advance (" + e.via + "): " + e.from + " \u2192 " + e.to + "\u2033";
+      case "advance_cancel":
+        return e.name + " cancels its Advance";
       case "charge":
         return e.name + " charge roll " + e.roll + " (" + (e.dice || []).join("+") + ")" + (e.target ? " at " + e.target + " " + inch(e.distance) + (e.reachable ? ", reachable" : ", short") : "");
       case "placement":

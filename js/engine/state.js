@@ -247,7 +247,7 @@ export function expireEffects(state, moment) {
       else if (x === "end_of_round") gone = moment.type === "round_end";
       else if (x === "start_of_your_command") gone = moment.type === "command_start" && moment.side === u.side;
       else if (x && typeof x === "object") gone = (moment.round > x.round) || (moment.round === x.round && x.phase && PHASES.indexOf(moment.phase) > PHASES.indexOf(x.phase) && (!x.side || x.side === moment.side));
-      if (gone) expired.push({ unit: u.name, label: e.label });
+      if (gone) { expired.push({ unit: u.name, label: e.label }); if (e.label === "Advanced") delete u.advanceRerolled; }
       return !gone;
     });
   }

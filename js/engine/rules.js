@@ -433,6 +433,13 @@ export function tagRule(rule) {
   return rule;
 }
 
+/** The rules that let their unit re-roll an Advance roll: text that re-rolls Advance rolls (not one that only names both),
+    or an explicit advance_reroll tag in the data. */
+export function advanceRerollRules(rules) {
+  const re = /re-?roll[^.]*advance roll|advance roll[^.]*re-?roll/i;
+  return (rules || []).filter((r) => (r.tags || []).includes("advance_reroll") || re.test([r.summary, r.text, r.when_text, r.target_text].filter(Boolean).join(" ")));
+}
+
 /** Weapon-ability glossary entries for the keywords on a unit's weapons (e.g. VOLLEY 2 → Volley). */
 export function weaponAbilityNames(sheet, kind) {
   const out = new Set();

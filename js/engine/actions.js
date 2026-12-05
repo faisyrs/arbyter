@@ -10,11 +10,11 @@ import { catalog } from "./datasheets.js";
 export const isPhaseAdvance = (c) => (c?.type ?? c?.op) === "phase" && !c.visit && !c.return && (c.to === "next" || (!c.to && !c.phase && c.round == null));
 
 /** The changes an AI player can propose (propose_changes); the rest of the vocabulary is the app's. */
-export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage", "attack",
+export const AGENT_ACTIONS = ["move", "pile_in", "consolidate", "advance", "advance_reroll", "charge", "location", "deploy", "damage", "attack",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set"];
 
 /** The action vocabulary (canonical names). `op` is accepted for `type`. */
-export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "charge", "location", "deploy", "damage",
+export const ACTION_TYPES = ["move", "pile_in", "consolidate", "advance", "advance_reroll", "advance_cancel", "charge", "location", "deploy", "damage",
   "remove_slain", "remove_models", "destroy", "restore", "effect", "score", "cp", "phase", "stratagem", "secondary", "set",
   "revive_model", "unit_edit", "nerve_test", "player_setup", "attack", "dice", "declare", "start_deployment",
   "finish_deployment", "roster_import", "terrain", "layout", "datasheet_fix", "move_start", "move_type", "move_reset", "fix_unit", "muster_map", "muster_done", "muster_clear_army"];
@@ -235,6 +235,20 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         break;
       }
       case "advance": if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); E.rollAdvance(state, u, c.roll); for (const v of mates(u)) { v.bonus = Number(c.roll); if (!E.hasEffect(v, "Advanced")) E.addEffect(state, v, { label: "Advanced", expires: "end_of_turn" }); } applied.push({ op: "advance", unit: u.name, allowance: E.allowance(u) }); break;
+      case "advance_reroll": {
+        if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); if (!c.via) fail("via required: a rule's name, or stratagem");
+        E.rerollAdvance(state, u, c.roll, String(c.via));
+        for (const v of mates(u)) { v.bonus = Number(c.roll); v.advanceRerolled = true; }
+        applied.push({ op, unit: u.name, via: String(c.via), allowance: E.allowance(u) });
+        break;
+      }
+      case "advance_cancel": {
+        if (!u) fail("unit required");
+        E.cancelAdvance(state, u);
+        for (const v of mates(u)) { E.removeEffect(state, v, "Advanced"); v.bonus = 0; delete v.advanceRerolled; }
+        applied.push({ op, unit: u.name, allowance: E.allowance(u) });
+        break;
+      }
       case "charge": {
         if (!u) fail("unit required");
         const dice = Array.isArray(c.dice) && c.dice.length === 2 ? c.dice.map(Number) : null, roll = dice ? dice[0] + dice[1] : Number(c.roll);

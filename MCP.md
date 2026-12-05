@@ -261,10 +261,10 @@ and synchronous; `applyAll` is all-or-nothing and throws `"#<n> <type> <unit>: <
 in the game state: `{ map, terrain, secondaries }`. An action is plain JSON with a `type` (`op` is accepted) from
 `E.ACTION_TYPES`:
 
-- the changes `propose_changes` takes: `move`, `pile_in`, `consolidate`, `advance`, `charge`, `location`, `deploy`,
+- the changes `propose_changes` takes: `move`, `pile_in`, `consolidate`, `advance`, `advance_reroll` (once per Advance, `via` a rule's name or `stratagem` for 1 CP), `charge`, `location`, `deploy`,
   `damage`, `remove_slain`, `remove_models`, `destroy`, `restore`, `effect`, `score`, `phase`, `stratagem`, `secondary`,
   `set`;
-- the app's: `revive_model`, `unit_edit` (wounds override, footprint, datasheet link, gear), `nerve_test`,
+- the app's: `advance_cancel`, `revive_model`, `unit_edit` (wounds override, footprint, datasheet link, gear), `nerve_test`,
   `player_setup` (detachment, role, disposition, army name), `attack` (a resolved attack's damage allocations and log
   entry), `dice`, `declare` (reserves or embarked before placing), `start_deployment`, `finish_deployment`,
   `roster_import`, `terrain`, `layout`, `move_type` (`kind` from `E.MOVE_KINDS`: the type of the unit's current move, which
