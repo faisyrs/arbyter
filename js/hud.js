@@ -1485,21 +1485,27 @@ function setKind(id, kind) {
 /** The readout's first line: the move's type and allowance, its cost and what is left. While dragging, the path drawn so
     far is not yet tidied, so the cost is "about"; released and tidied, it is exact. */
 function readoutHead(u, chk, dragging) {
-  const al = chk.allowance, about = dragging ? "about " : "";
-  return u.name + " · " + KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″") + " · used " + about + format(chk.cost) + "″ ("
+  const al = chk.allowance, about = dragging ? "about " : "", split = chk.kind === "advance" ? advanceSplit(u) : null;
+  const inch = (n) => Math.round(n * 10) / 10 + "″";
+  const what = split ? "Advance " + inch(split.move) + " + " + inch(split.roll) + " = " + inch(split.total)
+    : KIND_LABEL[chk.kind] + (al == null ? " (no limit)" : " " + format(al) + "″");
+  return u.name + " · " + what + " · used " + about + format(chk.cost) + "″ ("
     + (chk.used === "route" ? "route, " + chk.legs + " leg" + (chk.legs === 1 ? "" : "s") : "straight") + ")" + (chk.left == null ? "" : " · " + about + format(Math.max(0, chk.left)) + "″ left");
 }
 function updateReadout() {
   const moving = drag?.type === "move" && drag.raw?.some((r) => r.paths.some((p) => p.length > 1));
   const dragged = moving ? unitById(drag.id) : null, u = dragged || selUnit();
-  const chk = u ? movedCheck(u) : null;
-  if (!chk || (!dragged && !(chk.cost >= 0.05))) { moveReadout.hidden = true; readoutKey = null; return; }
+  // A unit that has advanced shows its readout before it moves, so its roll (and the menu on it) is there at once.
+  const advanced = !dragged && !!advanceSplit(u) && moveRules.ready && E.isOnTable(u) && !replay;
+  const chk = u ? movedCheck(u) || (advanced ? checkOf(u) : null) : null;
+  if (!chk || (!dragged && !advanced && !(chk.cost >= 0.05))) { moveReadout.hidden = true; readoutKey = null; return; }
   const ticks = u.moveTicks || [];
   const key = JSON.stringify([u.id, !!dragged, chk, ticks, modelMode, lastPressedModel]); // Back to start follows the mode and the model pressed
   moveReadout.hidden = false;
   if (key === readoutKey) return; // an open type chip or a focused tick box survives a redraw
   readoutKey = key;
-  const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : "") }, readoutHead(u, chk, !!dragged))];
+  const lines = [el("div", { class: "head" + (chk.left != null && chk.left < -0.005 ? " bad" : ""),
+    title: advanceSplit(u) ? "Double-tap to re-roll, enter or cancel the Advance" : null }, readoutHead(u, chk, !!dragged))];
   for (const text of E.issueLines(chk)) lines.push(el("div", { class: "bad" }, "! " + text));
   const labelOf = (checks) => checks.map((c) => LIFT_LABEL[c] || c).join(" and ");
   const box = (rule, checks, on, when) => {
@@ -1520,6 +1526,67 @@ function updateReadout() {
     backToStart(u, dragged), kind));
   moveReadout.replaceChildren(...lines);
 }
+/** The Move, the Advance roll and the total of a unit that has advanced this turn; null when it hasn't. */
+function advanceSplit(u) {
+  if (!u || !E.hasEffect(u, "Advanced") || !Number.isFinite(Number(u.move))) return null;
+  const move = Number(u.move), roll = Number(u.bonus || 0);
+  return { move, roll, total: move + roll };
+}
+/** One change to a unit's Advance, as its own undo step, logged as the engine's entry says it. */
+function advanceAct(u, action) {
+  snap();
+  let r;
+  try { r = act(action); } catch (e) { if (e.rulesLocked) return; history.pop(); toast(e.message.replace(/^#\d+ \S+ \S+: /, "")); return; }
+  commit("move", E.entryText(r.state.log.at(-1), r.state));
+}
+/** The Advance menu as data: a re-roll per rule that grants one and the CP re-roll (both closed once the roll has been
+    re-rolled), entering the roll from a real die (a new roll, not a re-roll), and cancelling the Advance. */
+function advanceMenuItems(u, rules) {
+  const done = !!u.advanceRerolled, reason = done ? "already re-rolled" : null;
+  const reroll = (label, via) => ({ label, disabled: done, reason, act: () => advanceAct(u, { type: "advance_reroll", unit: u.id, roll: d6(), via }) });
+  return [
+    ...E.advanceRerollRules(rules).map((r) => reroll("Re-roll (" + r.name + ")", r.name)),
+    reroll("Re-roll (" + E.RULESET.rerollCp + " CP stratagem)", "stratagem"),
+    { label: "Enter the roll", disabled: false, reason: null, choices: [1, 2, 3, 4, 5, 6], act: (n) => advanceAct(u, { type: "advance", unit: u.id, roll: Number(n) }) },
+    { label: "Cancel the Advance", disabled: false, reason: null, act: () => advanceAct(u, { type: "advance_cancel", unit: u.id }) },
+  ];
+}
+function advanceMenu(u) {
+  const s = advanceSplit(u);
+  if (!s || document.querySelector("dialog.advanceMenu") || refuseMove()) return;
+  const items = advanceMenuItems(u, unitRules(u));
+  const d = sheet("Advance · " + u.name, (b, _rb, dlg) => {
+    b.append(el("p", {}, "Move " + s.move + "″ + Advance roll " + s.roll + "″ = " + s.total + "″"));
+    for (const it of items) {
+      const run = (...a) => { dlg.close(); it.act(...a); };
+      if (it.choices) {
+        const pick = el("select", { "aria-label": "The roll" }, it.choices.map((n) => el("option", { value: n }, String(n))));
+        pick.value = String(s.roll);
+        b.append(el("div", { class: "row" }, pick, btn(it.label, () => run(Number(pick.value)))));
+      } else b.append(el("div", { class: "row" }, btn(it.label, () => run(), { disabled: it.disabled, title: it.reason || "" }), it.reason ? " " + it.reason : null));
+    }
+  });
+  d.classList.add("advanceMenu");
+}
+// A double tap (or a double click) on the readout's head line opens the Advance menu of the unit it shows. The readout
+// is rebuilt as the move changes, so the listeners sit on the readout itself and look at where the press landed.
+const readoutTaps = doubleTapper();
+let readoutPress = null;
+const readoutAdvanced = (e) => { const u = selUnit(); return e.target.closest?.(".head") && advanceSplit(u) ? u : null; };
+moveReadout.addEventListener("pointerdown", (e) => {
+  readoutPress = null;
+  const u = e.isPrimary ? readoutAdvanced(e) : null;
+  if (!u) return;
+  const at = { t: e.timeStamp, x: e.clientX, y: e.clientY, key: u.id };
+  if (readoutTaps.down(at)) { e.preventDefault(); advanceMenu(u); return; }
+  readoutPress = at;
+});
+moveReadout.addEventListener("pointerup", (e) => {
+  if (!e.isPrimary || !readoutPress) return;
+  readoutTaps.up({ t: e.timeStamp, x: e.clientX, y: e.clientY, key: readoutPress.key, start: readoutPress });
+  readoutPress = null;
+});
+moveReadout.addEventListener("dblclick", (e) => { const u = readoutAdvanced(e); if (u) advanceMenu(u); });
 
 let labelBoxes = [];
 const baseRender = window.render;
