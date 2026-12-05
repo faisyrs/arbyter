@@ -43,6 +43,17 @@ const knownUnit = (state, ref) => {
   if (!u) throw new Error("Unknown unit " + ref);
   return u;
 };
+/** The unit a condition names, which must stand on the table. */
+const tableUnit = (state, ref) => {
+  const u = knownUnit(state, ref);
+  if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
+  return u;
+};
+/** Refuses conditions naming a unit that is unknown or off the table (must_see, cover_from), before anything is tried. */
+const checkConditionUnits = (state, conds) => {
+  if (conds.must_see) tableUnit(state, conds.must_see.unit);
+  if (conds.cover_from != null) tableUnit(state, conds.cover_from);
+};
 
 const shaped = (polys) => ({ polys, boxes: polys.map(boxOf) });
 
@@ -125,7 +136,7 @@ const unitsNamed = (state, refs, placed) => {
 /** Do at least `must.at_least` (default 1) of the footprints `mine` see a model of `must.unit`, within `must.range` when
     given? Stops once the count is reached, or can no longer be. */
 function seesEnough(state, ctx, mine, must) {
-  const theirs = livePolys(knownUnit(state, must.unit)), need = must.at_least ?? 1;
+  const theirs = livePolys(tableUnit(state, must.unit)), need = must.at_least ?? 1;
   let n = 0;
   for (let i = 0; i < mine.length && n < need; i++) {
     if (mine.length - i + n < need) break;
@@ -148,6 +159,7 @@ function anySees(ctx, seers, seen) {
  *   must_see: { unit, at_least = 1, range } at least N models see a model of that unit (within range when given)
  *   cover_from: unit                        every model of that unit that sees the placement sees it in cover
  * Returns the failing names ("on_objective", "must_see", "hide_from", "cover_from"); `opts.stop` ends at the first.
+ * Throws "<name> is not on the table" when must_see or cover_from names a unit off the table.
  */
 export function conditionFailures(state, ctx, placed, conds = {}, features = [], opts = {}) {
   const out = [];
@@ -165,7 +177,7 @@ export function conditionFailures(state, ctx, placed, conds = {}, features = [],
     if (seen.some((u) => anySees(ctx, livePolys(u), polys())) && fail("hide_from")) return out;
   }
   if (conds.cover_from != null) {
-    const shooter = knownUnit(state, conds.cover_from);
+    const shooter = tableUnit(state, conds.cover_from);
     if (!unitVisibility(ctx, alive(shooter), alive(placed)).models.every((m) => m.sees === 0 || m.cover) && fail("cover_from")) return out;
   }
   return out;
@@ -403,6 +415,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   if (still) return { fits: false, complete: true, reason: `${still.name} has no Move characteristic to plan a move with` };
   const rolls = advanceRoll == null ? Array.from({ length: 6 + Math.max(0, Number(advanceBonus) || 0) }, (_, k) => k + 1) : [];
   const conds = Object.fromEntries(CONDITIONS.filter((n) => (n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null)).map((n) => [n, conditions[n]]));
+  checkConditionUnits(state, conds);
   const condNames = Object.keys(conds);
   const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
 
@@ -775,7 +788,8 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   const target = planTarget(state, near ?? sees, features, u.side);
   if (target.unit && !isOnTable(target.unit)) throw new Error(target.unit.name + " is not on the table");
   const conds = Object.fromEntries(CONDITIONS.filter((n) => (n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null)).map((n) => [n, conditions[n]]));
-  if (sees != null) { knownUnit(state, sees); conds.must_see = { unit: sees }; }
+  if (sees != null) conds.must_see = { unit: sees };
+  checkConditionUnits(state, conds);
   const condNames = Object.keys(conds);
   const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
 

@@ -199,3 +199,16 @@ test("an unknown unit in a condition throws", () => {
   assert.throws(() => E.conditionFailures(s, ctx, s.units[0], { must_see: { unit: "typo" } }), /Unknown unit typo/);
   assert.throws(() => E.conditionFailures(s, ctx, s.units[0], { cover_from: "typo" }), /Unknown unit typo/);
 });
+
+test("must_see and cover_from naming a unit off the table are refused with a reason", () => {
+  const ctx = E.terrainContext([]);
+  const s = game([unit(1, "p1", 10, 10), unit(2, "p2", 30, 30), unit(3, "p2", 0, 0, { locationState: "reserves" }), unit(4, "p1", 0, 0, { locationState: "reserves" })]);
+  const placed = s.units[0];
+  assert.throws(() => E.conditionFailures(s, ctx, placed, { must_see: { unit: 3 } }), /^Error: Crew3 is not on the table$/);
+  assert.throws(() => E.conditionFailures(s, ctx, placed, { cover_from: 3 }), /^Error: Crew3 is not on the table$/);
+  // Refused before any placement is tried, whether or not one would be.
+  assert.throws(() => E.planMove(s, 1, { x: 12, y: 10 }, ctx, { conditions: { must_see: { unit: 3 } } }), /Crew3 is not on the table/);
+  assert.throws(() => E.planMove(s, 1, { x: 12, y: 10 }, ctx, { conditions: { cover_from: 3 } }), /Crew3 is not on the table/);
+  assert.throws(() => E.planArrival(s, 4, "drop in", ctx, { near: 2, conditions: { cover_from: 3 } }), /Crew3 is not on the table/);
+  assert.throws(() => E.planArrival(s, 4, "drop in", ctx, { near: 2, sees: 3 }), /Crew3 is not on the table/);
+});

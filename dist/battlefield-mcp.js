@@ -5505,6 +5505,15 @@ var knownUnit = (state2, ref) => {
   if (!u) throw new Error("Unknown unit " + ref);
   return u;
 };
+var tableUnit = (state2, ref) => {
+  const u = knownUnit(state2, ref);
+  if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
+  return u;
+};
+var checkConditionUnits = (state2, conds) => {
+  if (conds.must_see) tableUnit(state2, conds.must_see.unit);
+  if (conds.cover_from != null) tableUnit(state2, conds.cover_from);
+};
 var shaped = (polys) => ({ polys, boxes: polys.map(boxOf3) });
 function planTarget(state2, ref, features = [], side = state2.turn?.active) {
   if (ref && typeof ref === "object") {
@@ -5566,7 +5575,7 @@ var unitsNamed = (state2, refs, placed) => {
   return (Array.isArray(refs) ? refs : [refs]).map((r) => knownUnit(state2, r)).filter((u) => u !== placed && u.id !== placed.id && isOnTable(u));
 };
 function seesEnough(state2, ctx, mine, must) {
-  const theirs = livePolys(knownUnit(state2, must.unit)), need = must.at_least ?? 1;
+  const theirs = livePolys(tableUnit(state2, must.unit)), need = must.at_least ?? 1;
   let n = 0;
   for (let i = 0; i < mine.length && n < need; i++) {
     if (mine.length - i + n < need) break;
@@ -5597,7 +5606,7 @@ function conditionFailures(state2, ctx, placed, conds = {}, features = [], opts 
     if (seen.some((u) => anySees(ctx, livePolys(u), polys())) && fail("hide_from")) return out;
   }
   if (conds.cover_from != null) {
-    const shooter = knownUnit(state2, conds.cover_from);
+    const shooter = tableUnit(state2, conds.cover_from);
     if (!unitVisibility(ctx, alive(shooter), alive(placed)).models.every((m) => m.sees === 0 || m.cover) && fail("cover_from")) return out;
   }
   return out;
@@ -5784,6 +5793,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
   if (still) return { fits: false, complete: true, reason: `${still.name} has no Move characteristic to plan a move with` };
   const rolls = advanceRoll == null ? Array.from({ length: 6 + Math.max(0, Number(advanceBonus) || 0) }, (_, k) => k + 1) : [];
   const conds = Object.fromEntries(CONDITIONS.filter((n) => n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null).map((n) => [n, conditions[n]]));
+  checkConditionUnits(state2, conds);
   const condNames = Object.keys(conds);
   const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
   const slots = members.flatMap((v, j2) => v.models.map((m, i) => ({ v, j: j2, i, m })).filter((s) => !s.m.slain));
@@ -6126,10 +6136,8 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
   const target = planTarget(state2, near2 ?? sees, features, u.side);
   if (target.unit && !isOnTable(target.unit)) throw new Error(target.unit.name + " is not on the table");
   const conds = Object.fromEntries(CONDITIONS.filter((n) => n === "on_objective" ? typeof conditions.on_objective === "boolean" : conditions[n] != null).map((n) => [n, conditions[n]]));
-  if (sees != null) {
-    knownUnit(state2, sees);
-    conds.must_see = { unit: sees };
-  }
+  if (sees != null) conds.must_see = { unit: sees };
+  checkConditionUnits(state2, conds);
   const condNames = Object.keys(conds);
   const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
   const p0 = { x: W / 2, y: H / 2, angle: u.angle ?? 0 };
