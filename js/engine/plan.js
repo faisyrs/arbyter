@@ -6,7 +6,7 @@ import { RULESET } from "../ruleset.js";
 import { EPS, attachedPositions, endTerrainIssues, insidePoly, modelCenter, modelDims, modelPolygon, modelPolygons, modelSight, pointPoly, pointSegment, polyDistance, recentreUnit, rings, round2 } from "./geometry.js";
 import { findUnit, unitMembers } from "./datasheets.js";
 import { fixUnit } from "./fix.js";
-import { PATH_FACINGS, PATH_STEP, reachMap, withinReach } from "./pathgrid.js";
+import { PATH_FACINGS, PATH_STEP, reachMap, restoreReachMap, withinReach } from "./pathgrid.js";
 import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, allowance, hasEffect, isOnTable } from "./state.js";
 import { engagedUnits, markArrival, objectivesFromFeatures, onObjective, placementError, walkedOnThisTurn } from "./board.js";
 import { END_ENGAGED_KINDS, legIssues, moveCheck, moveLifts, moveType, routesOf } from "./routes.js";
@@ -94,7 +94,10 @@ export function planTarget(state, ref, features = [], side = state.turn?.active)
  * when a footprint covers it. Nothing is changed.
  */
 export function targetDistance(placed, target) {
-  const mine = livePolys(placed);
+  return polysDistance(livePolys(placed), target);
+}
+/** targetDistance for footprints `mine`. */
+function polysDistance(mine, target) {
   if (target.kind === "point") {
     let best = Infinity;
     for (const poly of mine) best = Math.min(best, pointPoly([target.x, target.y], poly));
@@ -405,7 +408,7 @@ function groupFailures(state, ctx, placed, conds, features) {
  * the lower bound a re-run is skipped by, and the distance of every placement a search trying every spot accepts
  * among candidates nearer than `before`.
  */
-export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2000, inspect = null } = {}) {
+export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2000, inspect = null, resume = null } = {}) {
   const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
   const u = knownUnit(state, unitId);
   if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
@@ -496,14 +499,25 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     return noEnd.some(({ r, b }) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1 && insidePoly([px, py], r));
   });
 
-  // One reach map per model and kind of move, as far as the largest allowance planned with it.
+  // One reach map per model and kind of move, as far as the largest allowance planned with it. Maps made by an earlier
+  // call (resume.grids, in the order they were made) are rebuilt from their data; those made now are handed back in
+  // progress.grids, to keep for the next call.
+  // A map cut short is handed back too, unfinished: the next call carries its search on. `gridsFrom` is the place in the
+  // order of the first map handed back (the ones before it are kept as they were).
+  const madeBefore = resume?.grids ?? [], made = [];
+  const keptWhole = madeBefore.findIndex((sn) => !sn.complete), gridsFrom = keptWhole < 0 ? madeBefore.length : keptWhole;
+  const cutShort = () => ({ ...timedOut(), progress: { log: [], at: { step: 0, from: null }, unchecked: 0, grids: made, gridsFrom } });
+  let gridNo = 0;
   for (const M of new Set([mainMode, advMode])) {
     const asked = [...(modeOf(advanceRoll) === M ? [advanceRoll] : []), ...rolls.filter((r) => modeOf(r) === M)];
     for (const s of slots) {
-      if (late()) return timedOut();
+      const n = gridNo++;
+      if (n < gridsFrom) { M.maps.push(restoreReachMap(state, s.v, s.i, ctx, { lifted: M.lifted.get(s.v) }, madeBefore[n])); continue; }
+      if (late()) return cutShort();
       const maxCost = Math.max(0, Math.max(...asked.map((r) => allowFor(s.v, r))) - s.spent);
-      const map = reachMap(state, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline });
-      if (!map.complete) return timedOut();
+      const map = reachMap(state, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline, resume: n === gridsFrom ? madeBefore[n] ?? null : null });
+      made.push(map.snapshot());
+      if (!map.complete) return cutShort();
       M.maps.push(map);
     }
   }
@@ -554,7 +568,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
 
   // Each candidate's checks, kept per allowance: the plans for each roll and without each condition share them.
   const shapes = new Map(), memo = new Map(), distances = new Map();
-  function evaluate(c, roll, ignore, fixes, thorough) {
+  function evaluate(c, roll, ignore, fixes, thorough, fixFrom = null) {
     const P = prep(roll), spot = P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle;
     // What holds for the formation at the spot whatever the allowance (g), and what depends on the allowance (e).
     // An enemy target is never reached: a formation within its engagement range can't end there.
@@ -578,8 +592,11 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
     }
     if (e.placed === undefined) {
+      // A fix cut short is not kept: the next call carries it on from where it got to, and counts it then.
+      const placed = settle(c, P, g, fixFrom);
+      if (placed.timedOut) return placed;
       if (g.fix) fixes.left--;
-      e.placed = settle(c, P, g);
+      e.placed = placed;
     }
     if (!e.placed.ok) return e.placed;
     if (condNames.length) {
@@ -589,9 +606,9 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     return e.placed;
   }
   // The candidate placed, every model routed within its allowance, and every member's move checked.
-  function settle(c, P, g) {
-    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf, deadline);
-    if (r?.timedOut) return { kind: null, timedOut: true };
+  function settle(c, P, g, fixFrom) {
+    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf, deadline, fixFrom);
+    if (r?.timedOut) return { kind: null, timedOut: true, fix: r.fix };
     if (!r) return { kind: g.fix?.kind ?? null };
     const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
     copies.forEach(recentreUnit);
@@ -626,10 +643,44 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   // The nearest candidate that passes, for an allowance; `firsts` records the nearest distance each kind of obstacle
   // stopped a candidate at. Formations that need fixing are tried only so far (FIX_TRIES, the conditions checked before
   // the fix): `skipped` says a candidate nearer than the answer was passed over that way. `thorough` tries them all.
-  function search(roll, { ignore = null, before = Infinity, firsts = null, thorough = false, each = null } = {}) {
+  // As planArrival's: what the plan has done is a log of its searches and a bookmark in the one cut short; `resume`
+  // replays the log and carries that search on.
+  const log = resume?.log ?? [], at = resume?.at ?? null;
+  let steps = 0, stopped = null, unchecked = resume?.unchecked ?? 0;
+  function search(roll, opts = {}) {
+    if (opts.each) return searchFrom(roll, opts, {});
+    const n = steps++;
+    if (n < log.length) return replay(roll, log[n], opts);
+    if (stopped || late()) { stopped ??= { step: n, from: null }; return { complete: false, skipped: false }; }
+    const go = at && at.step === n && at.from != null ? at : null;
+    if (go?.firsts && opts.firsts) for (const [k, d] of go.firsts) opts.firsts.set(k, d);
+    const stuck = (go?.tries ?? 0) >= 1;
+    if (stuck) unchecked++;
+    const r = searchFrom(roll, opts, !go ? {} : stuck ? { ...go, done: go.done + 1, fix: null } : go);
+    if (r.complete) log.push({ cand: r.cand ? spotOf(r.cand) : null, skipped: r.skipped, firsts: opts.firsts ? [...opts.firsts] : null });
+    else {
+      const same = !stuck && go && r.at === go.from && r.done === go.done && JSON.stringify(r.fix ?? null) === JSON.stringify(go.fix ?? null);
+      stopped = { step: n, from: r.at, done: r.done, fix: r.fix ?? null, fixesLeft: r.fixesLeft, probes: r.probes, skipped: r.skipped, tries: same ? (go.tries ?? 0) + 1 : 0, firsts: opts.firsts ? [...opts.firsts] : null };
+    }
+    return r;
+  }
+  /** A finished search, from the log: the spot it found placed again. */
+  function replay(roll, e, opts) {
+    if (opts.firsts && e.firsts) for (const [k, d] of e.firsts) opts.firsts.set(k, d);
+    if (e.cand) {
+      const r = evaluate(e.cand, roll, opts.ignore ?? null, { left: Infinity }, true);
+      if (r.ok) return { complete: true, found: r.ok, cand: e.cand, skipped: e.skipped, shape: shapes.get(prep(roll).mode.key + "|" + e.cand.x + "|" + e.cand.y + "|" + e.cand.angle) };
+    }
+    return { complete: true, skipped: e.skipped };
+  }
+  // The nearest candidate that passes, for an allowance; `firsts` records the nearest distance each kind of obstacle
+  // stopped a candidate at. Formations that need fixing are tried only so far (FIX_TRIES, the conditions checked before
+  // the fix): `skipped` says a candidate nearer than the answer was passed over that way. `thorough` tries them all.
+  // It starts at the bookmark { from, done, fix, ... } an earlier call stopped at; cut short, it says where it got to.
+  function searchFrom(roll, { ignore = null, before = Infinity, firsts = null, thorough = false, each = null } = {}, { from = -Infinity, done = 0, fix = null, fixesLeft = null, probes: probes0 = 0, skipped: skipped0 = false } = {}) {
     const P = prep(roll), area = reachArea(P.allow, P.mode.foes);
-    let probes = 0, skipped = false;
-    const fixes = { left: thorough ? Infinity : FIX_TRIES };
+    let probes = probes0, skipped = skipped0, atD = -Infinity, atN = 0, passed = 0, fixFrom = fix;
+    const fixes = { left: fixesLeft ?? (thorough ? Infinity : FIX_TRIES) };
     // Once the fixes are spent, a formation with a model standing on terrain is not even measured.
     const admit = (x, y, a) => {
       if (!area.admit(x, y, a)) return false;
@@ -637,11 +688,17 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       skipped = true;
       return false;
     };
+    const cut = (f) => ({ complete: false, skipped, at: atD, done: atN, fix: f, fixesLeft: Number.isFinite(fixes.left) ? fixes.left : null, probes });
     for (const c of unitCandidates(state, u, target, { boxes: area.boxes, facings: area.facings, admit, known: distances })) {
-      if (late()) return { complete: false, skipped };
+      if (c.distance < from - 1e-9) continue;
+      if (Math.abs(c.distance - from) <= 1e-9 && passed < done) { passed++; continue; }
+      if (Math.abs(c.distance - atD) > 1e-9) { atD = c.distance; atN = Math.abs(atD - from) <= 1e-9 ? passed : 0; }
+      if (late()) return cut(fixFrom);
       if (c.distance >= before - 1e-9) break;
-      const r = evaluate(c, roll, ignore, fixes, thorough);
-      if (r.timedOut) return { complete: false, skipped };
+      const r = evaluate(c, roll, ignore, fixes, thorough, fixFrom);
+      fixFrom = null; // only the spot the last call stopped at carries a fix on
+      if (r.timedOut) return cut(r.fix);
+      atN++;
       if (r.ok && each) { each(distanceOf(r.ok)); continue; }
       if (r.ok) return { complete: true, found: r.ok, cand: c, skipped, shape: shapes.get(P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle) };
       if (r.skipped) skipped = true;
@@ -772,9 +829,11 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     }
     answer.min_advance = answer.advance.find((a) => a.distance_left === 0)?.roll ?? null;
   }
-  answer.complete = complete;
+  answer.complete = complete && !stopped && !unchecked;
+  if (unchecked) answer.unchecked = unchecked;
+  if (!(complete && !stopped)) answer.progress = { log, at: stopped ?? { step: steps, from: null }, unchecked, grids: made, gridsFrom };
   // An answer that ran out of time never says it doesn't fit, even when only the Advance table or a re-plan was cut short.
-  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  if (!answer.complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
   return answer;
 }
 
@@ -808,7 +867,7 @@ const AREA_KINDS = ["terrain", "models", "edge_band", "transport"]; // what can 
  * "terrain", "models" (other units' bases, or enemies other than the target), "edge_band", "transport", or a condition
  * with the `gain` from dropping it. `min_charge` is given when `near` is an enemy unit.
  */
-export function planArrival(state, unitId, method, ctx, { features = [], rulesOf = () => [], near = null, sees = null, conditions = {}, budgetMs = 2000, resume = null } = {}) {
+export function planArrival(state, unitId, method, ctx, { features = [], rulesOf = () => [], near = null, sees = null, conditions = {}, budgetMs = 2000, resume = null, inspect = null } = {}) {
   if (near == null && sees == null) throw new Error("plan_arrival needs near or sees");
   const how = canonicalArrival(method), from = ARRIVALS[how];
   if (!from) throw new Error("Unknown arrival method " + method);
@@ -943,28 +1002,27 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   let tight = resume?.bound ?? null, tightAt = resume?.tightAt ?? { next: 0, best: null };
   const tightBound = () => {
     if (tight != null) return tight;
-    const S = PATH_STEP / 2, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
-    const foeShapes = state.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf(poly) }));
+    const S = PATH_STEP / 2, slack = S * Math.SQRT1_2;
+    const memberIds = new Set(members.map((v) => String(v.id)));
+    const shape = (v) => livePolys(v).map((poly) => ({ poly, b: boxOf(poly) }));
+    const foeShapes = state.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap(shape);
+    const others = state.units.filter((v) => !memberIds.has(String(v.id)) && v.locationState === "deployed").flatMap(shape);
     const near = (gap) => (how === "disembark" ? gap < enemyGap - slack - EPS : gap <= enemyGap - slack);
+    // Each kind of model: its base at each facing, about its centre, and the radii of the circles inside and round it.
     const kinds = new Map();
     for (const p of place(0, 0, p0.angle)) for (const m of p.unit.models) if (!m.slain) {
       const key = JSON.stringify(modelDims(p.unit, m));
-      if (!kinds.has(key)) kinds.set(key, { v: p.unit, m: { ...m, x: 0, y: 0 } });
+      if (kinds.has(key)) continue;
+      const at = (a) => modelPolygon({ ...p.unit, x: 0, y: 0, angle: a, models: [{ ...m, x: 0, y: 0 }] }, { ...m, x: 0, y: 0 });
+      const local = facings.map((a) => at(a)), ring = local[0];
+      kinds.set(key, { local, inner: Math.min(...ring.map((q, n) => pointSegment([0, 0], q, ring[(n + 1) % ring.length]))), outer: Math.max(...ring.map(([x, y]) => Math.hypot(x, y))) });
     }
-    const fits = (poly) => {
-      if (poly.some(([x, y]) => x < -slack || y < -slack || x > W + slack || y > H + slack)) return false;
-      if (band != null && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((edge) => poly.every((q) => edge(q) <= band + slack + EPS))) return false;
-      if (hull && !poly.every((q) => Math.min(...hull.map((h) => pointPoly(q, h))) <= rule.disembark + slack + EPS)) return false;
-      const pb = boxOf(poly);
-      return !foeShapes.some((f) => boxGap(pb, f.b) <= enemyGap && near(polyDistance(poly, f.poly)));
-    };
-    // Any other unit's base: a model's base covers the circle of its inner radius, so its centre is at least that far
-    // outside every other base (inside one, as deep as the base reaches).
-    const memberIds = new Set(members.map((v) => String(v.id)));
-    const others = state.units.filter((v) => !memberIds.has(String(v.id)) && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf(poly) }));
+    const innerMin = Math.min(...[...kinds.values()].map((k) => k.inner)), outerMax = Math.max(...[...kinds.values()].map((k) => k.outer));
+    const edgeGaps = (x, y) => [x, W - x, y, H - y];
+    // A model's base covers the circle of its inner radius, so its centre is at least that far outside every other base.
     const taken = (x, y) => others.some((o) => {
       if (boxGap({ x0: x, y0: y, x1: x, y1: y }, o.b) >= innerMin - slack) return false;
-      const edge = Math.min(...o.poly.map((q, i) => pointSegment([x, y], q, o.poly[(i + 1) % o.poly.length])));
+      const edge = Math.min(...o.poly.map((q, n) => pointSegment([x, y], q, o.poly[(n + 1) % o.poly.length])));
       return insidePoly([x, y], o.poly) ? edge > slack : edge < innerMin - slack - EPS;
     });
     const points = [];
@@ -973,18 +1031,36 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
     // Out of time, where it got to is kept for the next call (null: not known yet).
     let best = tightAt.best ?? Infinity;
     for (let n = tightAt.next; n < points.length; n++) {
-      const pt = points[n];
-      if (pt.lb >= best || pt.lb >= Math.max(bound, 0) + 50) break;
+      const pt = points[n], { x, y } = pt;
+      if (pt.lb >= best) break;
       if (n % 64 === 0 && late()) { tightAt = { next: n, best: Number.isFinite(best) ? best : null }; return null; }
-      if (taken(pt.x, pt.y)) continue;
-      for (const { v, m } of kinds.values()) for (const a of facings) {
-        const one = { ...v, x: pt.x, y: pt.y, angle: a, models: [m] }, poly = modelPolygon(one, m);
-        if (!fits(poly)) continue;
-        best = Math.min(best, reported(target, targetDistance(one, target).distance - slack));
+      if (taken(x, y)) continue;
+      for (const k of kinds.values()) {
+        // From the centre alone: each limit is surely met at every facing, surely broken at every facing, or to be
+        // tried facing by facing.
+        const lo = k.inner - slack, hi = k.outer + slack;
+        const foes = foeShapes.filter((f) => boxGap({ x0: x, y0: y, x1: x, y1: y }, f.b) <= enemyGap + hi).map((f) => ({ ...f, d: pointPoly([x, y], f.poly) }));
+        // The base reaches at least its inner radius toward an enemy, at most its outer radius (each give or take the slack).
+        if (foes.some((f) => (how === "disembark" ? f.d - lo < enemyGap - EPS : f.d - lo <= enemyGap))) continue;
+        const foesOpen = foes.filter((f) => near(f.d - hi));
+        const eg = edgeGaps(x, y), edgeOk = band == null || eg.some((e) => e <= band - hi + EPS);
+        if (band != null && !eg.some((e) => e <= band - lo + EPS)) continue;
+        const hd = hull ? Math.min(...hull.map((h) => pointPoly([x, y], h))) : 0, hullOk = !hull || hd <= rule.disembark - hi + EPS;
+        if (hull && hd > rule.disembark - lo + EPS) continue;
+        const boardOk = x >= hi && y >= hi && x <= W - hi && y <= H - hi;
+        for (const local of k.local) {
+          const poly = local.map(([px, py]) => [px + x, py + y]);
+          if (!boardOk && poly.some(([px, py]) => px < -slack || py < -slack || px > W + slack || py > H + slack)) continue;
+          if (!edgeOk && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((edge) => poly.every((q) => edge(q) <= band + slack + EPS))) continue;
+          if (!hullOk && !poly.every((q) => Math.min(...hull.map((h) => pointPoly(q, h))) <= rule.disembark + slack + EPS)) continue;
+          if (foesOpen.length) { const pb = boxOf(poly); if (foesOpen.some((f) => boxGap(pb, f.b) <= enemyGap && near(polyDistance(poly, f.poly)))) continue; }
+          best = Math.min(best, reported(target, polysDistance([poly], target).distance - slack));
+        }
       }
     }
     return (tight = Math.max(bound, best));
   };
+  if (inspect) inspect({ tightBound });
   // A spot is not measured when its circles put it surely nearer than any placement can end, even after a fix taking it
   // PATH_STEP further (toward an enemy target: within that distance of it). A spot whose formation is surely too near an
   // enemy is a formation that needs fixing: a search that doesn't try them all passes it over unmeasured too, and `skip`

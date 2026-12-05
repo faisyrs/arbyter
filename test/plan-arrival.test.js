@@ -253,6 +253,26 @@ test("an arrival planned a slice at a time, resuming from its progress, gives th
   assert.deepEqual(plan.placement, whole.v.placement);
 });
 
+test("the bound that skips an arrival's thorough search is never nearer the goal than a placement the plan finds", () => {
+  // Walk-ons and disembarks beside enemy lines and friendly bases, oval and round bases, at goals all round them.
+  const ctx = E.terrainContext([]);
+  const oval = { footprint: { kind: "base", w: 75, l: 42 } };
+  const cases = [];
+  for (const [gx, gy] of [[7, 30], [3, 20], [4, 44], [20, 4], [40, 50]]) {
+    cases.push(["deploy reserves", game([inf(1, "p1", 0, 0, [[-1.54, -0.89], [1.54, -0.89], [-1.54, 0.89]], { ...oval, locationState: "reserves" }),
+      inf(2, "p2", 9, 30, [[0, -6], [0, -3], [0, 0], [0, 3], [0, 6]]), inf(3, "p1", 3, 50, [[0, 0], [1.4, 0]])]), { x: gx, y: gy }]);
+  }
+  cases.push(["disembark", game([{ ...carrier(), x: 22, y: 45 }, inf(1, "p1", 5, 5, row(4), { locationState: "embarked", transportId: 9 }), inf(2, "p2", 22, 50, row(3))]), { x: 22, y: 52 }]);
+  for (const [how, s, near] of cases) {
+    let bound = null;
+    // Worked out at the start, with the whole budget ahead; any placement found, complete or not, is legal.
+    const plan = E.planArrival(s, 1, how, ctx, { near, budgetMs: 3000, inspect: ({ tightBound }) => { bound = tightBound(); } });
+    assert.equal(plan.fits, true, JSON.stringify([how, near, plan.reason]));
+    assert.equal(typeof bound, "number");
+    assert.ok(bound <= plan.distance_left + 1e-9, `${how} toward ${JSON.stringify(near)}: bound ${bound} over the answer ${plan.distance_left}`);
+  }
+});
+
 test("an arrival needs near or sees", () => {
   const s = game([inf(1, "p1", 0, 0, row(3), { locationState: "reserves" })]);
   assert.throws(() => E.planArrival(s, 1, "drop in", E.terrainContext([]), {}), /plan_arrival needs near or sees/);

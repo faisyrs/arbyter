@@ -5189,6 +5189,17 @@ function queue() {
       keys[i] = key;
       ids[i] = id;
       return top;
+    },
+    /** The heap as it stands, and the same heap again: a search carried on pops in the same order. */
+    dump() {
+      return { keys: keys.slice(0, n), ids: ids.slice(0, n) };
+    },
+    load(k, d) {
+      n = k.length;
+      keys = new Float64Array(Math.max(1024, n * 2));
+      ids = new Int32Array(keys.length);
+      keys.set(k);
+      ids.set(d);
     }
   };
 }
@@ -5353,7 +5364,7 @@ var boxOf2 = (poly) => {
   return { x0, y0, x1, y1 };
 };
 var boardSize = (state2) => [Number(state2.board?.width) || 44, Number(state2.board?.height) || 60];
-function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCost = Infinity, bounds = null, deadline = Infinity } = {}) {
+function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCost = Infinity, bounds = null, deadline = Infinity, resume = null } = {}) {
   const m = u.models[mi], { w: bw, h: bh, shape } = modelDims(u, m), diag = Math.hypot(bw, bh);
   const F = shape === "circle" || shape === "hexagon" ? 1 : PATH_FACINGS, turn = 360 / F;
   const c = modelCenter(u, m), sx = c.x, sy = c.y, a0 = norm(u.angle ?? 0);
@@ -5432,9 +5443,20 @@ function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCos
   };
   const N = cols * rows * F, g = new Float64Array(N).fill(Infinity), pri = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1), done = new Uint8Array(N);
   const start = (rLo * cols + cLo) * F, Q = queue();
-  g[start] = 0;
-  pri[start] = 0;
-  Q.push(0, start);
+  if (resume?.partial && resume.cols === cols && resume.rows === rows && resume.facings === F && resume.x0 === x0 && resume.y0 === y0) {
+    const P = resume.partial;
+    P.ids.forEach((id, n) => {
+      g[id] = P.g[n];
+      pri[id] = P.pri[n];
+      prev[id] = P.prev[n];
+      done[id] = P.done[n];
+    });
+    Q.load(P.qkeys, P.qids);
+  } else {
+    g[start] = 0;
+    pri[start] = 0;
+    Q.push(0, start);
+  }
   let complete = true, pops = 0;
   const relax = (from, to, cost, tie) => {
     const ng = g[from] + cost, np = pri[from] + cost + tie;
@@ -5445,13 +5467,13 @@ function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCos
     Q.push(np, to);
   };
   while (Q.size) {
-    const id = Q.pop();
-    if (done[id]) continue;
-    done[id] = 1;
     if (++pops % DEADLINE_EVERY === 0 && Date.now() > deadline) {
       complete = false;
       break;
     }
+    const id = Q.pop();
+    if (done[id]) continue;
+    done[id] = 1;
     const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols, [rc, rr] = [k + 2 * col, k + 2 * row];
     for (let d = 0; d < 8; d++) {
       const nc = col + DIRS2[d][0], nr = row + DIRS2[d][1];
@@ -5466,11 +5488,17 @@ function search(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set(), maxCos
       if (!done[down] && clear(rc, rr, turns[(f + F - 1) % F], id, down)) relax(id, down, 0, TURN_TIE);
     }
   }
-  const map = gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete });
+  const partial = complete ? null : () => {
+    const ids = [];
+    for (let id = 0; id < N; id++) if (pri[id] < Infinity) ids.push(id);
+    const q = Q.dump();
+    return { ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), pri: Float64Array.from(ids, (id) => pri[id]), prev: Int32Array.from(ids, (id) => prev[id]), done: Uint8Array.from(ids, (id) => done[id]), qkeys: q.keys, qids: q.ids };
+  };
+  const map = gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete, partial });
   const { facing, node } = map;
   return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
 }
-function gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete }) {
+function gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete, partial = null }) {
   const turn = 360 / F, angleOf = (f) => norm(a0 + f * turn);
   const pose = (id) => {
     const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols;
@@ -5536,9 +5564,17 @@ function gridQueries(state2, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g,
   const snapshot = () => {
     const ids = [];
     for (let id = 0; id < g.length; id++) if (Number.isFinite(g[id])) ids.push(id);
-    return { x0, y0, cols, rows, facings: F, angle0: a0, complete, ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), prev: Int32Array.from(ids, (id) => prev[id]) };
+    return { x0, y0, cols, rows, facings: F, angle0: a0, complete, ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), prev: Int32Array.from(ids, (id) => prev[id]), ...partial ? { partial: partial() } : {} };
   };
   return { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo, snapshot, facing, node };
+}
+function restoreReachMap(state2, u, mi, ctx, { lifted = /* @__PURE__ */ new Set() } = {}, snap) {
+  const n = snap.cols * snap.rows * snap.facings, g = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
+  snap.ids.forEach((id, k) => {
+    g[id] = snap.g[k];
+    prev[id] = snap.prev[k];
+  });
+  return gridQueries(state2, u, mi, ctx, lifted, { x0: snap.x0, y0: snap.y0, cols: snap.cols, rows: snap.rows, F: snap.facings, a0: snap.angle0, g, prev, complete: snap.complete });
 }
 function reachMap(state2, u, mi, ctx, opts = {}) {
   return search(state2, u, mi, ctx, opts).map;
@@ -5606,7 +5642,9 @@ function planTarget(state2, ref, features = [], side = state2.turn?.active) {
   return { kind: u.side === side ? "friend" : "enemy", name: u.name, unit: u, ...shaped(livePolys(u)) };
 }
 function targetDistance(placed, target) {
-  const mine = livePolys(placed);
+  return polysDistance(livePolys(placed), target);
+}
+function polysDistance(mine, target) {
   if (target.kind === "point") {
     let best2 = Infinity;
     for (const poly of mine) best2 = Math.min(best2, pointPoly([target.x, target.y], poly));
@@ -5846,14 +5884,14 @@ function groupFailures(state2, ctx, placed, conds, features) {
   if (must_see && !seesEnough(state2, ctx, placed.flatMap((v) => livePolys(v)), must_see)) out.push("must_see");
   return out;
 }
-function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2e3, inspect = null } = {}) {
+function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2e3, inspect = null, resume = null } = {}) {
   const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
   const u = knownUnit(state2, unitId);
   if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
   if (state2.turn?.phase === "movement" && hasEffect(u, "Advanced")) {
-    const made = Number(u.bonus || 0);
-    if (advanceRoll != null && Number(advanceRoll) !== made) throw new Error(`${u.name} has Advanced with a roll of ${made}, not ${advanceRoll}`);
-    advanceRoll = made;
+    const made2 = Number(u.bonus || 0);
+    if (advanceRoll != null && Number(advanceRoll) !== made2) throw new Error(`${u.name} has Advanced with a roll of ${made2}, not ${advanceRoll}`);
+    advanceRoll = made2;
   }
   const target = planTarget(state2, toward, features, u.side);
   const members = formationOf(state2, u)(u.x, u.y, u.angle ?? 0).map((p) => p.unit);
@@ -5941,13 +5979,23 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     const px = x + ox, py = y + oy;
     return noEnd.some(({ r, b }) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1 && insidePoly([px, py], r));
   });
+  const madeBefore = resume?.grids ?? [], made = [];
+  const keptWhole = madeBefore.findIndex((sn) => !sn.complete), gridsFrom = keptWhole < 0 ? madeBefore.length : keptWhole;
+  const cutShort = () => ({ ...timedOut(), progress: { log: [], at: { step: 0, from: null }, unchecked: 0, grids: made, gridsFrom } });
+  let gridNo = 0;
   for (const M of /* @__PURE__ */ new Set([mainMode, advMode])) {
     const asked = [...modeOf(advanceRoll) === M ? [advanceRoll] : [], ...rolls.filter((r) => modeOf(r) === M)];
     for (const s of slots) {
-      if (late()) return timedOut();
+      const n = gridNo++;
+      if (n < gridsFrom) {
+        M.maps.push(restoreReachMap(state2, s.v, s.i, ctx, { lifted: M.lifted.get(s.v) }, madeBefore[n]));
+        continue;
+      }
+      if (late()) return cutShort();
       const maxCost = Math.max(0, Math.max(...asked.map((r) => allowFor(s.v, r))) - s.spent);
-      const map = reachMap(state2, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline });
-      if (!map.complete) return timedOut();
+      const map = reachMap(state2, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline, resume: n === gridsFrom ? madeBefore[n] ?? null : null });
+      made.push(map.snapshot());
+      if (!map.complete) return cutShort();
       M.maps.push(map);
     }
   }
@@ -5992,7 +6040,7 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     return rigid.some((w, j2) => !M.lifted.get(members[j2]).has("end_terrain") && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null;
   };
   const shapes = /* @__PURE__ */ new Map(), memo = /* @__PURE__ */ new Map(), distances = /* @__PURE__ */ new Map();
-  function evaluate(c, roll, ignore, fixes, thorough) {
+  function evaluate(c, roll, ignore, fixes, thorough, fixFrom = null) {
     const P = prep(roll), spot = P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle;
     if (target.kind === "enemy" && P.mode.endEngaged && c.distance <= ENGAGEMENT_RANGE + EPS) return { kind: null };
     let g = shapes.get(spot), e = memo.get(roll + "|" + spot);
@@ -6014,8 +6062,10 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
       if (failing(g.conds) && !(thorough && g.fix)) return { kind: null, skipped: !!g.fix };
     }
     if (e.placed === void 0) {
+      const placed = settle(c, P, g, fixFrom);
+      if (placed.timedOut) return placed;
       if (g.fix) fixes.left--;
-      e.placed = settle(c, P, g);
+      e.placed = placed;
     }
     if (!e.placed.ok) return e.placed;
     if (condNames.length) {
@@ -6024,9 +6074,9 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     }
     return e.placed;
   }
-  function settle(c, P, g) {
-    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf, deadline);
-    if (r?.timedOut) return { kind: null, timedOut: true };
+  function settle(c, P, g, fixFrom) {
+    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf, deadline, fixFrom);
+    if (r?.timedOut) return { kind: null, timedOut: true, fix: r.fix };
     if (!r) return { kind: g.fix?.kind ?? null };
     const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
     copies.forEach(recentreUnit);
@@ -6063,21 +6113,63 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     }
     return { ok: { copies, routes, moved } };
   }
-  function search2(roll, { ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false, each = null } = {}) {
+  const log2 = resume?.log ?? [], at2 = resume?.at ?? null;
+  let steps = 0, stopped = null, unchecked = resume?.unchecked ?? 0;
+  function search2(roll, opts = {}) {
+    if (opts.each) return searchFrom(roll, opts, {});
+    const n = steps++;
+    if (n < log2.length) return replay(roll, log2[n], opts);
+    if (stopped || late()) {
+      stopped ??= { step: n, from: null };
+      return { complete: false, skipped: false };
+    }
+    const go = at2 && at2.step === n && at2.from != null ? at2 : null;
+    if (go?.firsts && opts.firsts) for (const [k, d] of go.firsts) opts.firsts.set(k, d);
+    const stuck = (go?.tries ?? 0) >= 1;
+    if (stuck) unchecked++;
+    const r = searchFrom(roll, opts, !go ? {} : stuck ? { ...go, done: go.done + 1, fix: null } : go);
+    if (r.complete) log2.push({ cand: r.cand ? spotOf(r.cand) : null, skipped: r.skipped, firsts: opts.firsts ? [...opts.firsts] : null });
+    else {
+      const same = !stuck && go && r.at === go.from && r.done === go.done && JSON.stringify(r.fix ?? null) === JSON.stringify(go.fix ?? null);
+      stopped = { step: n, from: r.at, done: r.done, fix: r.fix ?? null, fixesLeft: r.fixesLeft, probes: r.probes, skipped: r.skipped, tries: same ? (go.tries ?? 0) + 1 : 0, firsts: opts.firsts ? [...opts.firsts] : null };
+    }
+    return r;
+  }
+  function replay(roll, e, opts) {
+    if (opts.firsts && e.firsts) for (const [k, d] of e.firsts) opts.firsts.set(k, d);
+    if (e.cand) {
+      const r = evaluate(e.cand, roll, opts.ignore ?? null, { left: Infinity }, true);
+      if (r.ok) return { complete: true, found: r.ok, cand: e.cand, skipped: e.skipped, shape: shapes.get(prep(roll).mode.key + "|" + e.cand.x + "|" + e.cand.y + "|" + e.cand.angle) };
+    }
+    return { complete: true, skipped: e.skipped };
+  }
+  function searchFrom(roll, { ignore = null, before = Infinity, firsts: firsts2 = null, thorough = false, each = null } = {}, { from = -Infinity, done = 0, fix = null, fixesLeft = null, probes: probes0 = 0, skipped: skipped0 = false } = {}) {
     const P = prep(roll), area = reachArea(P.allow, P.mode.foes);
-    let probes = 0, skipped = false;
-    const fixes = { left: thorough ? Infinity : FIX_TRIES };
+    let probes = probes0, skipped = skipped0, atD = -Infinity, atN = 0, passed = 0, fixFrom = fix;
+    const fixes = { left: fixesLeft ?? (thorough ? Infinity : FIX_TRIES) };
     const admit = (x, y, a) => {
       if (!area.admit(x, y, a)) return false;
       if (fixes.left > 0 || !onTerrain(P.mode, area.turned, x, y, a)) return true;
       skipped = true;
       return false;
     };
+    const cut = (f) => ({ complete: false, skipped, at: atD, done: atN, fix: f, fixesLeft: Number.isFinite(fixes.left) ? fixes.left : null, probes });
     for (const c of unitCandidates(state2, u, target, { boxes: area.boxes, facings: area.facings, admit, known: distances })) {
-      if (late()) return { complete: false, skipped };
+      if (c.distance < from - 1e-9) continue;
+      if (Math.abs(c.distance - from) <= 1e-9 && passed < done) {
+        passed++;
+        continue;
+      }
+      if (Math.abs(c.distance - atD) > 1e-9) {
+        atD = c.distance;
+        atN = Math.abs(atD - from) <= 1e-9 ? passed : 0;
+      }
+      if (late()) return cut(fixFrom);
       if (c.distance >= before - 1e-9) break;
-      const r = evaluate(c, roll, ignore, fixes, thorough);
-      if (r.timedOut) return { complete: false, skipped };
+      const r = evaluate(c, roll, ignore, fixes, thorough, fixFrom);
+      fixFrom = null;
+      if (r.timedOut) return cut(r.fix);
+      atN++;
       if (r.ok && each) {
         each(distanceOf(r.ok));
         continue;
@@ -6208,8 +6300,10 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
     }
     answer.min_advance = answer.advance.find((a) => a.distance_left === 0)?.roll ?? null;
   }
-  answer.complete = complete;
-  if (!complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
+  answer.complete = complete && !stopped && !unchecked;
+  if (unchecked) answer.unchecked = unchecked;
+  if (!(complete && !stopped)) answer.progress = { log: log2, at: stopped ?? { step: steps, from: null }, unchecked, grids: made, gridsFrom };
+  if (!answer.complete && answer.fits === false) Object.assign(answer, { fits: null, reason: answer.reason + "; the search ran out of time before it finished" });
   return answer;
 }
 var spotOf = (c) => ({ x: c.x, y: c.y, angle: c.angle, distance: c.distance });
@@ -6217,7 +6311,7 @@ var toLogEntry = (e) => ({ ...e, skippedAt: Number.isFinite(e.skippedAt) ? e.ski
 var fromLogEntry = (e) => ({ ...e, skippedAt: e.skippedAt ?? Infinity });
 var ARRIVALS = { "drop in": "reserves", "deploy reserves": "reserves", "disembark": "embarked" };
 var AREA_KINDS = ["terrain", "models", "edge_band", "transport"];
-function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () => [], near: near2 = null, sees = null, conditions = {}, budgetMs = 2e3, resume = null } = {}) {
+function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () => [], near: near2 = null, sees = null, conditions = {}, budgetMs = 2e3, resume = null, inspect = null } = {}) {
   if (near2 == null && sees == null) throw new Error("plan_arrival needs near or sees");
   const how = canonicalArrival(method), from = ARRIVALS[how];
   if (!from) throw new Error("Unknown arrival method " + method);
@@ -6322,26 +6416,25 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
   let tight = resume?.bound ?? null, tightAt = resume?.tightAt ?? { next: 0, best: null };
   const tightBound = () => {
     if (tight != null) return tight;
-    const S = PATH_STEP / 4, slack = S * Math.SQRT1_2, innerMin = Math.min(...base.map((m) => m.inner)), outerMax = Math.max(...base.map((m) => m.outer));
-    const foeShapes = state2.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf3(poly) }));
+    const S = PATH_STEP / 2, slack = S * Math.SQRT1_2;
+    const memberIds = new Set(members.map((v) => String(v.id)));
+    const shape = (v) => livePolys(v).map((poly) => ({ poly, b: boxOf3(poly) }));
+    const foeShapes = state2.units.filter((v) => v.side !== u.side && v.locationState === "deployed").flatMap(shape);
+    const others = state2.units.filter((v) => !memberIds.has(String(v.id)) && v.locationState === "deployed").flatMap(shape);
     const near3 = (gap) => how === "disembark" ? gap < enemyGap - slack - EPS : gap <= enemyGap - slack;
     const kinds = /* @__PURE__ */ new Map();
     for (const p of place2(0, 0, p0.angle)) for (const m of p.unit.models) if (!m.slain) {
       const key = JSON.stringify(modelDims(p.unit, m));
-      if (!kinds.has(key)) kinds.set(key, { v: p.unit, m: { ...m, x: 0, y: 0 } });
+      if (kinds.has(key)) continue;
+      const at3 = (a) => modelPolygon({ ...p.unit, x: 0, y: 0, angle: a, models: [{ ...m, x: 0, y: 0 }] }, { ...m, x: 0, y: 0 });
+      const local = facings.map((a) => at3(a)), ring = local[0];
+      kinds.set(key, { local, inner: Math.min(...ring.map((q, n) => pointSegment([0, 0], q, ring[(n + 1) % ring.length]))), outer: Math.max(...ring.map(([x, y]) => Math.hypot(x, y))) });
     }
-    const fits = (poly) => {
-      if (poly.some(([x, y]) => x < -slack || y < -slack || x > W + slack || y > H + slack)) return false;
-      if (band != null && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((edge) => poly.every((q) => edge(q) <= band + slack + EPS))) return false;
-      if (hull && !poly.every((q) => Math.min(...hull.map((h) => pointPoly(q, h))) <= rule.disembark + slack + EPS)) return false;
-      const pb = boxOf3(poly);
-      return !foeShapes.some((f) => boxGap3(pb, f.b) <= enemyGap && near3(polyDistance(poly, f.poly)));
-    };
-    const memberIds = new Set(members.map((v) => String(v.id)));
-    const others = state2.units.filter((v) => !memberIds.has(String(v.id)) && v.locationState === "deployed").flatMap((v) => livePolys(v)).map((poly) => ({ poly, b: boxOf3(poly) }));
+    const innerMin = Math.min(...[...kinds.values()].map((k) => k.inner)), outerMax = Math.max(...[...kinds.values()].map((k) => k.outer));
+    const edgeGaps = (x, y) => [x, W - x, y, H - y];
     const taken = (x, y) => others.some((o) => {
       if (boxGap3({ x0: x, y0: y, x1: x, y1: y }, o.b) >= innerMin - slack) return false;
-      const edge = Math.min(...o.poly.map((q, i) => pointSegment([x, y], q, o.poly[(i + 1) % o.poly.length])));
+      const edge = Math.min(...o.poly.map((q, n) => pointSegment([x, y], q, o.poly[(n + 1) % o.poly.length])));
       return insidePoly([x, y], o.poly) ? edge > slack : edge < innerMin - slack - EPS;
     });
     const points = [];
@@ -6349,21 +6442,39 @@ function planArrival(state2, unitId, method, ctx, { features = [], rulesOf = () 
     points.sort((a, b) => a.lb - b.lb);
     let best = tightAt.best ?? Infinity;
     for (let n = tightAt.next; n < points.length; n++) {
-      const pt2 = points[n];
-      if (pt2.lb >= best || pt2.lb >= Math.max(bound, 0) + 50) break;
+      const pt2 = points[n], { x, y } = pt2;
+      if (pt2.lb >= best) break;
       if (n % 64 === 0 && late()) {
         tightAt = { next: n, best: Number.isFinite(best) ? best : null };
         return null;
       }
-      if (taken(pt2.x, pt2.y)) continue;
-      for (const { v, m } of kinds.values()) for (const a of facings) {
-        const one = { ...v, x: pt2.x, y: pt2.y, angle: a, models: [m] }, poly = modelPolygon(one, m);
-        if (!fits(poly)) continue;
-        best = Math.min(best, reported(target, targetDistance(one, target).distance - slack));
+      if (taken(x, y)) continue;
+      for (const k of kinds.values()) {
+        const lo = k.inner - slack, hi = k.outer + slack;
+        const foes2 = foeShapes.filter((f) => boxGap3({ x0: x, y0: y, x1: x, y1: y }, f.b) <= enemyGap + hi).map((f) => ({ ...f, d: pointPoly([x, y], f.poly) }));
+        if (foes2.some((f) => how === "disembark" ? f.d - lo < enemyGap - EPS : f.d - lo <= enemyGap)) continue;
+        const foesOpen = foes2.filter((f) => near3(f.d - hi));
+        const eg = edgeGaps(x, y), edgeOk = band == null || eg.some((e) => e <= band - hi + EPS);
+        if (band != null && !eg.some((e) => e <= band - lo + EPS)) continue;
+        const hd = hull ? Math.min(...hull.map((h) => pointPoly([x, y], h))) : 0, hullOk = !hull || hd <= rule.disembark - hi + EPS;
+        if (hull && hd > rule.disembark - lo + EPS) continue;
+        const boardOk = x >= hi && y >= hi && x <= W - hi && y <= H - hi;
+        for (const local of k.local) {
+          const poly = local.map(([px, py]) => [px + x, py + y]);
+          if (!boardOk && poly.some(([px, py]) => px < -slack || py < -slack || px > W + slack || py > H + slack)) continue;
+          if (!edgeOk && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((edge) => poly.every((q) => edge(q) <= band + slack + EPS))) continue;
+          if (!hullOk && !poly.every((q) => Math.min(...hull.map((h) => pointPoly(q, h))) <= rule.disembark + slack + EPS)) continue;
+          if (foesOpen.length) {
+            const pb = boxOf3(poly);
+            if (foesOpen.some((f) => boxGap3(pb, f.b) <= enemyGap && near3(polyDistance(poly, f.poly)))) continue;
+          }
+          best = Math.min(best, reported(target, polysDistance([poly], target).distance - slack));
+        }
       }
     }
     return tight = Math.max(bound, best);
   };
+  if (inspect) inspect({ tightBound });
   const admitFor = (thorough, skip, firsts2) => !foes.length ? null : (x, y, a) => {
     let gapT = Infinity, near3 = false, other2 = false;
     for (const m of turned.get(a)) for (const f of foes) {
@@ -6653,7 +6764,7 @@ var tools = [
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
   { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: fix_unit (unit, positions: rearrange the models of a unit and its attached units, checked as a move, or as a set-up for a unit that arrived this phase; plan_arrival gives one), cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
-  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5\u2033), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}], rising rolls up to the first that reaches) and min_advance (that lowest roll; 0 when the move reaches without one, with no table). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first and wait until the player approves it (get_events_since), then plan_move with its roll and propose the moves. A unit that has Advanced is planned with the roll it made (another advance_roll is refused); one that has already moved this phase goes on from where it stands with what is left of its allowance. Plans read the saved game, not pending proposals. complete false with continue: call again with {game_id, continue} to carry the search on (up to 3 times; the game must not have changed), or take the placement as it is. unchecked: spots too slow to check, passed over.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id"] } },
+  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5\u2033), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}], rising rolls up to the first that reaches) and min_advance (that lowest roll; 0 when the move reaches without one, with no table). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first and wait until the player approves it (get_events_since), then plan_move with its roll and propose the moves. A unit that has Advanced is planned with the roll it made (another advance_roll is refused); one that has already moved this phase goes on from where it stands with what is left of its allowance. Plans read the saved game, not pending proposals. complete false with continue: call again with {game_id, continue} to carry the search on (up to 3 times; the game must not have changed), or take the placement as it is. unchecked: spots too slow to check, passed over. The reach grids a plan made are kept for its next call for an hour.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id"] } },
   { name: "plan_arrival", description: "Read-only: where a unit (with its attached units) can be set up by an arrival nearest a target (near), or nearest a unit it must see (sees), meeting optional conditions (give near, sees or both); nothing is proposed and no dice are rolled. method: drop in (more than 8\u2033 from enemies), deploy reserves (walking on, wholly within 6\u2033 of a battlefield edge) or disembark (within 3\u2033 of its transport). Answer: fits, complete, distance_left, reached, limited_by (terrain, models, edge_band, transport, or a condition with its gain), min_charge, as plan_move. placement.changes are the location change (and a fix_unit for a unit whose models had to be rearranged): pass them to propose_changes unchanged. complete false with continue: call again with {game_id, continue}, as plan_move.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, method: { type: "string", enum: ["drop in", "deploy reserves", "disembark"] }, near: TARGET, sees: { ...UNIT, description: "A unit at least one of yours must see from there" }, hide_from: HIDE_FROM, on_objective: ON_OBJECTIVE }, required: ["game_id"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
@@ -6692,6 +6803,47 @@ var PLAN_MIN_MS = 200;
 var PLAN_MAX_MS = 1e3;
 var PLAN_CONTINUATIONS = 3;
 var planToken = (t) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(t)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+var b64 = (bytes) => {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 32768) out += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(out);
+};
+var unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+var pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+var TYPED = { Float64Array, Int32Array, Uint8Array };
+var gridToText = async (grid) => {
+  const arrays = [], meta = {};
+  const walk = (o, path) => {
+    for (const [k, v] of Object.entries(o)) {
+      if (ArrayBuffer.isView(v)) arrays.push([path + k, v]);
+      else if (v && typeof v === "object") walk(v, path + k + ".");
+      else if (!path) meta[k] = v;
+    }
+  };
+  walk(grid, "");
+  arrays.sort((a, b) => b[1].BYTES_PER_ELEMENT - a[1].BYTES_PER_ELEMENT);
+  const bytes = new Uint8Array(arrays.reduce((t, [, v]) => t + v.byteLength, 0));
+  let at2 = 0;
+  meta.arrays = arrays.map(([name, v]) => {
+    bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), at2);
+    at2 += v.byteLength;
+    return [name, v.constructor.name, v.length];
+  });
+  return JSON.stringify(meta) + "\n" + b64(await pipe(bytes, new CompressionStream("gzip")));
+};
+var gridFromText = async (text) => {
+  const cut = text.indexOf("\n"), { arrays, ...grid } = JSON.parse(text.slice(0, cut));
+  const bytes = await pipe(unb64(text.slice(cut + 1)), new DecompressionStream("gzip")), buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  let at2 = 0;
+  for (const [name, type, n] of arrays) {
+    const T2 = TYPED[type], v = new T2(buf, at2, n), keys = name.split(".");
+    at2 += n * T2.BYTES_PER_ELEMENT;
+    let o = grid;
+    for (const k of keys.slice(0, -1)) o = o[k] ??= {};
+    o[keys.at(-1)] = v;
+  }
+  return grid;
+};
 var readPlanToken = (token, tool, game) => {
   let t;
   try {
@@ -7270,19 +7422,31 @@ Deno.serve(async (req) => {
         const group = attachedGroup(s, u);
         const ruleMap = /* @__PURE__ */ new Map();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit2(s, v));
+        let resume = t ? t.p : null;
+        if (t?.grids) {
+          const rows = await api("tabletop_plan_grids?plan_id=eq." + encodeURIComponent(t.plan) + "&select=idx,data&order=idx");
+          if (rows.length !== t.grids) throw Error("This plan's saved grids are gone (kept for an hour): plan again without continue");
+          resume = { ...resume, grids: await Promise.all(rows.map((r) => gridFromText(r.data))) };
+        }
         const most = globalThis.__PLAN_MAX_MS ?? PLAN_MAX_MS;
         const before = cpuSoFar(), budgetMs = Math.round(Math.min(most, Math.max(Math.min(PLAN_MIN_MS, most), CPU_LIMIT_MS - PLAN_MARGIN_MS - before)));
         const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs };
-        const plan = name === "plan_move" ? planMove(s, u.id, target(args.toward), ctx, { ...opts, advanceRoll: args.advance_roll ?? null }) : planArrival(s, u.id, args.method, ctx, { ...opts, resume: t?.p ?? null, near: target(args.near), sees: args.sees == null ? null : idOf(args.sees) });
+        const plan = name === "plan_move" ? planMove(s, u.id, target(args.toward), ctx, { ...opts, advanceRoll: args.advance_roll ?? null, resume }) : planArrival(s, u.id, args.method, ctx, { ...opts, resume, near: target(args.near), sees: args.sees == null ? null : idOf(args.sees) });
         console.log(`${name}: ${Math.round(before)} ms CPU before planning, ${budgetMs} ms to plan, ${Math.round(cpuSoFar())} ms after`);
         const asOp = (list) => list.map(({ type, ...c }) => ({ op: type, ...c }));
         if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);
         if (plan.placement?.changes) plan.placement.changes = asOp(plan.placement.changes);
-        if (plan.progress) {
-          const n = t?.n ?? 0, { game_id: _g, continue: _c, ...rest } = args;
-          if (n < PLAN_CONTINUATIONS) plan.continue = planToken({ v: 1, tool: name, game: args.game_id, rev: g.revision, args: rest, n: n + 1, p: plan.progress });
-          delete plan.progress;
+        const n = t?.n ?? 0, more = plan.progress && n < PLAN_CONTINUATIONS, planId = t?.plan ?? crypto.randomUUID();
+        const made = more && plan.progress.grids || [], kept = more ? plan.progress.gridsFrom ?? 0 : 0;
+        if (made.length && t?.grids > kept) await api("tabletop_plan_grids?plan_id=eq." + encodeURIComponent(planId) + "&idx=gte." + kept, { method: "DELETE", headers: { prefer: "return=minimal" } });
+        if (made.length) await api("tabletop_plan_grids", { method: "POST", headers: { prefer: "return=minimal" }, body: JSON.stringify(await Promise.all(made.map(async (gr, k) => ({ plan_id: planId, idx: kept + k, data: await gridToText(gr) })))) });
+        if (!more && t?.plan) await api("tabletop_plan_grids?plan_id=eq." + encodeURIComponent(t.plan), { method: "DELETE", headers: { prefer: "return=minimal" } }).catch((e) => console.warn("plan grids not deleted (they expire):", e.message));
+        if (made.length) await api("tabletop_plan_grids?created_at=lt." + encodeURIComponent(new Date(Date.now() - 36e5).toISOString()), { method: "DELETE", headers: { prefer: "return=minimal" } }).catch((e) => console.warn("plan grids not deleted (they expire):", e.message));
+        if (more) {
+          const { game_id: _g, continue: _c, ...rest } = args, { grids: _gr, gridsFrom: _f, ...p } = plan.progress;
+          plan.continue = planToken({ v: 1, tool: name, game: args.game_id, rev: g.revision, args: rest, n: n + 1, p, plan: planId, grids: made.length ? kept + made.length : t?.grids ?? 0 });
         }
+        delete plan.progress;
         return reply(result({ unit: u.name, ...plan }));
       }
       case "measure": {

@@ -21,8 +21,9 @@ twice as slowly as a warm machine, so a plan has about 1 second per call.
 - **Moves.** Most of a move plan's time is the reach grid of each model (the cheapest way to every pose within reach).
   Grids finished in one call are kept in a table, `tabletop_plan_cache`, owned by the player (row-level security as
   every app table), keyed by a random id that the token names, and deleted when the plan completes or after an hour.
-- **Order of work in a move plan.** The plain move first, with grids only as far as the plain allowance, so the main
-  answer comes as early as possible; then the Advance table, with grids as far as the largest roll.
+- **Order of work in a move plan.** As it was: every grid as far as the largest allowance planned, then the searches.
+  (Building small grids first for an earlier main answer would change answers near the edge of the plain allowance,
+  and with continuations the answer comes at the end either way.)
 
 ## How the engine resumes
 

@@ -538,3 +538,29 @@ test("a unit and its leader that went round a wall earlier this phase are planne
   assert.ok(r.applied.every((a) => a.moved <= 6 + 1e-6), JSON.stringify(r.applied));
   assert.ok(Math.max(...r.applied.map((a) => a.moved)) >= 5.5, JSON.stringify(r.applied));
 });
+
+test("a move planned a slice at a time, its reach grids kept between slices, gives the answer it gives in one go", () => {
+  // A hull (every facing searched) and a squad behind a wall, toward a point beyond it, with the Advance table.
+  const ctx = E.terrainContext([{ feature_id: "w", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(18, 20, 26, 21)] } }]);
+  const s = game([line(1, "p1", 22, 26, 5), line(2, "p1", 30, 28, 1, { name: "Hull", vehicle: true, footprint: { kind: "hull", w: 85, l: 65 } })]);
+  for (const [unit, toward] of [[1, { x: 22, y: 12 }], [2, { x: 30, y: 16 }]]) {
+    const t0 = Date.now(), whole = E.planMove(s, unit, toward, ctx), ms = Date.now() - t0;
+    assert.equal(whole.complete, true);
+    assert.equal(whole.progress, undefined);
+    let resume = null, plan, calls = 0, grids = [];
+    do {
+      plan = E.planMove(structuredClone(s), unit, toward, ctx, { budgetMs: Math.max(15, Math.ceil(ms * 0.4)), resume });
+      calls++;
+      if (!plan.progress) break;
+      // As the server keeps it: the grids aside, the rest as JSON.
+      grids = [...grids.slice(0, plan.progress.gridsFrom), ...plan.progress.grids]; // an unfinished grid is replaced
+      const { grids: _, gridsFrom: _f, ...rest } = plan.progress;
+      resume = { ...JSON.parse(JSON.stringify(rest)), grids };
+    } while (calls < 30);
+    assert.ok(calls >= 2, `unit ${unit}: cut short at least once`);
+    assert.equal(plan.complete, true, `unit ${unit}: ${JSON.stringify(plan).slice(0, 300)}`);
+    assert.deepEqual(plan.placement, whole.placement);
+    assert.deepEqual(plan.advance, whole.advance);
+    assert.equal(plan.distance_left, whole.distance_left);
+  }
+});

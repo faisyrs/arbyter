@@ -112,6 +112,14 @@ globalThis.fetch = async (url, init = {}) => {
   if (p === "content_documents") { const k = (q.get("key") || "").replace("eq.", ""); return ok(db.contentDocuments.filter((d) => d.key === k)); }
   if (p === "mission_matrix") return ok([["Take and Hold", "Purge the Foe"], ["Purge the Foe", "Take and Hold"]].map(([d, o]) => ({ disposition: d, opponent_disposition: o, mission_name: "Hold " + d, scoring: [{ timing: "end of turn", vp: 5, text: "Hold more" }, { timing: "your command phase", vp: 3, text: "Hold one" }] })));
   if (p === "mission_secondary_catalog") return ok([{ mission_name: "Overwhelming Force", fixed_available: false }, { mission_name: "Centre Ground", fixed_available: true }]);
+  // The reach grids a plan_move keeps between calls, one row each.
+  if (p === "tabletop_plan_grids") {
+    db.planGrids ??= [];
+    const id = q.get("plan_id")?.replace(/^eq\./, ""), before = q.get("created_at")?.replace(/^lt\./, ""), from = Number(q.get("idx")?.replace(/^gte\./, "") ?? 0);
+    if (init.method === "POST") { for (const r of [].concat(body)) db.planGrids.push({ ...r, created_at: new Date().toISOString() }); return ok([], 201); }
+    if (init.method === "DELETE") { db.planGrids = db.planGrids.filter((r) => !((id && r.plan_id === id && r.idx >= from) || (before && r.created_at < before))); return ok([]); }
+    return ok(db.planGrids.filter((r) => r.plan_id === id).sort((a, b) => a.idx - b.idx).map(({ idx, data }) => ({ idx, data })));
+  }
   if (p === "tabletop_agent_notes") {
     const idq = (q.get("id") || "").replace("eq.", "");
     if (init.method === "POST") { const r = { id: "n" + (db.notes.length + 1), side: null, phases: [], tools: [], units: [], turns: [], ...body }; db.notes.push(r); return ok([r], 201); }
@@ -1460,6 +1468,40 @@ test("a plan_arrival cut short carries on with its continue token, at most 3 tim
       assert.match((await call("plan_arrival", { game_id: "g1", continue: first.continue })).error, /changed since this plan began/);
     }, setup);
   } finally { globalThis.__PLAN_MAX_MS = savedMax; }
+});
+
+test("a plan_move cut short carries on with its continue token, its reach grids kept between calls and deleted when done", async () => {
+  const args = { game_id: "g1", unit: "Grunts", toward: { x: 30, y: 12 } };
+  const savedMax = globalThis.__PLAN_MAX_MS;
+  try {
+    await inMovement(async () => {
+      globalThis.__PLAN_MAX_MS = 60000;
+      const t = Date.now(), whole = await call("plan_move", args), ms = Date.now() - t;
+      assert.equal(whole.complete, true, JSON.stringify(whole));
+      // A slice small enough to cut the first call short (the call's own time includes reading the game).
+      let plan;
+      for (const f of [0.6, 0.45, 0.3, 0.2]) {
+        globalThis.__PLAN_MAX_MS = Math.ceil(ms * f);
+        db.planGrids = [];
+        plan = await call("plan_move", args);
+        if (plan.continue) break;
+      }
+      let calls = 1, keptMost = 0;
+      assert.equal(typeof plan.continue, "string", JSON.stringify(plan));
+      while (plan.continue && calls < 10) {
+        keptMost = Math.max(keptMost, db.planGrids?.length ?? 0);
+        plan = await call("plan_move", { game_id: "g1", continue: plan.continue });
+        calls++;
+      }
+      assert.ok(calls >= 2 && calls <= 4, `${calls} calls`);
+      assert.ok(keptMost > 0, "grids were kept between calls");
+      assert.equal(plan.complete, true, JSON.stringify(plan));
+      assert.equal(plan.distance_left, whole.distance_left);
+      assert.deepEqual(plan.placement.moves, whole.placement.moves, "the same moves as in one go");
+      assert.deepEqual(plan.advance, whole.advance);
+      assert.equal(db.planGrids.length, 0, "the plan's grids are deleted once it is done");
+    });
+  } finally { globalThis.__PLAN_MAX_MS = savedMax; db.planGrids = []; }
 });
 
 test("plan_move and plan_arrival plan with the CPU the call has left inside the edge function's 2-second limit, and the docs say so", async () => {

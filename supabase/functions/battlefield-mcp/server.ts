@@ -77,7 +77,7 @@ const tools: any[] = [
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
   { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: fix_unit (unit, positions: rearrange the models of a unit and its attached units, checked as a move, or as a set-up for a unit that arrived this phase; plan_arrival gives one), cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
-  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5″), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}], rising rolls up to the first that reaches) and min_advance (that lowest roll; 0 when the move reaches without one, with no table). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first and wait until the player approves it (get_events_since), then plan_move with its roll and propose the moves. A unit that has Advanced is planned with the roll it made (another advance_roll is refused); one that has already moved this phase goes on from where it stands with what is left of its allowance. Plans read the saved game, not pending proposals. complete false with continue: call again with {game_id, continue} to carry the search on (up to 3 times; the game must not have changed), or take the placement as it is. unchecked: spots too slow to check, passed over.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id"] } },
+  { name: "plan_move", description: "Read-only: the move that takes a unit (with its attached units) nearest a target with the whole of its allowance, meeting optional conditions; nothing is proposed and no dice are rolled. Answer: fits (true; false only when the whole search proved nothing fits, with the reason; null when nothing was found in time), complete (false: out of time, the answer is the best found), distance_left (inches, exact to within 0.5″), reached, limited_by ([{by, gain?}]: allowance, terrain, models, or a condition with the inches dropping it would gain), placement, min_charge (toward an enemy unit: the lowest charge roll from there), and without advance_roll advance ([{roll, distance_left}], rising rolls up to the first that reaches) and min_advance (that lowest roll; 0 when the move reaches without one, with no table). placement.moves are move changes, one per member: pass them to propose_changes unchanged. advance_roll plans the move after an Advance of that roll: propose the Advance alone first and wait until the player approves it (get_events_since), then plan_move with its roll and propose the moves. A unit that has Advanced is planned with the roll it made (another advance_roll is refused); one that has already moved this phase goes on from where it stands with what is left of its allowance. Plans read the saved game, not pending proposals. complete false with continue: call again with {game_id, continue} to carry the search on (up to 3 times; the game must not have changed), or take the placement as it is. unchecked: spots too slow to check, passed over. The reach grids a plan made are kept for its next call for an hour.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, toward: TARGET, advance_roll: { type: "integer", minimum: 1, maximum: 6 }, hide_from: HIDE_FROM, must_see: { type: "object", properties: { unit: UNIT, at_least: { type: "integer", minimum: 1 }, range: { type: "number" } }, required: ["unit"], description: "At least at_least (default 1) of your models see a model of that unit (within range when given)" }, on_objective: ON_OBJECTIVE, cover_from: { ...UNIT, description: "Every model of that unit that sees yours there sees them in cover" } }, required: ["game_id"] } },
   { name: "plan_arrival", description: "Read-only: where a unit (with its attached units) can be set up by an arrival nearest a target (near), or nearest a unit it must see (sees), meeting optional conditions (give near, sees or both); nothing is proposed and no dice are rolled. method: drop in (more than 8″ from enemies), deploy reserves (walking on, wholly within 6″ of a battlefield edge) or disembark (within 3″ of its transport). Answer: fits, complete, distance_left, reached, limited_by (terrain, models, edge_band, transport, or a condition with its gain), min_charge, as plan_move. placement.changes are the location change (and a fix_unit for a unit whose models had to be rearranged): pass them to propose_changes unchanged. complete false with continue: call again with {game_id, continue}, as plan_move.", inputSchema: { type: "object", properties: { game_id: GAME, continue: { type: "string", description: "The continue token of an answer cut short: carries that plan on (the other arguments are the plan's own and are left out)" }, unit: UNIT, method: { type: "string", enum: ["drop in", "deploy reserves", "disembark"] }, near: TARGET, sees: { ...UNIT, description: "A unit at least one of yours must see from there" }, hide_from: HIDE_FROM, on_objective: ON_OBJECTIVE }, required: ["game_id"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
@@ -119,6 +119,40 @@ const CPU_LIMIT_MS = 2000, PLAN_MARGIN_MS = 300, PLAN_MIN_MS = 200, PLAN_MAX_MS 
 // A plan that runs out of time can be carried on this many times, with a token that names where it got to.
 const PLAN_CONTINUATIONS = 3;
 const planToken = (t: unknown) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(t)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+// A reach grid as text: its numbers as JSON, then its typed arrays (and, for a search cut short, the search's own),
+// widest first so each stays aligned, gzipped, as base64.
+const b64 = (bytes: Uint8Array) => { let out = ""; for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(out); };
+const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const pipe = async (bytes: Uint8Array, stream: any) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+const TYPED: Record<string, any> = { Float64Array, Int32Array, Uint8Array };
+const gridToText = async (grid: any) => {
+  const arrays: [string, any][] = [], meta: any = {};
+  const walk = (o: any, path: string) => {
+    for (const [k, v] of Object.entries(o)) {
+      if (ArrayBuffer.isView(v)) arrays.push([path + k, v]); else if (v && typeof v === "object") walk(v, path + k + ".");
+      else if (!path) meta[k] = v;
+    }
+  };
+  walk(grid, "");
+  arrays.sort((a, b) => b[1].BYTES_PER_ELEMENT - a[1].BYTES_PER_ELEMENT);
+  const bytes = new Uint8Array(arrays.reduce((t, [, v]) => t + v.byteLength, 0));
+  let at = 0;
+  meta.arrays = arrays.map(([name, v]) => { bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), at); at += v.byteLength; return [name, v.constructor.name, v.length]; });
+  return JSON.stringify(meta) + "\n" + b64(await pipe(bytes, new CompressionStream("gzip")));
+};
+const gridFromText = async (text: string) => {
+  const cut = text.indexOf("\n"), { arrays, ...grid } = JSON.parse(text.slice(0, cut));
+  const bytes = await pipe(unb64(text.slice(cut + 1)), new DecompressionStream("gzip")), buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  let at = 0;
+  for (const [name, type, n] of arrays) {
+    const T = TYPED[type], v = new T(buf, at, n), keys = name.split(".");
+    at += n * T.BYTES_PER_ELEMENT;
+    let o = grid;
+    for (const k of keys.slice(0, -1)) o = o[k] ??= {};
+    o[keys.at(-1)] = v;
+  }
+  return grid;
+};
 const readPlanToken = (token: string, tool: string, game: string) => {
   let t: any;
   try { t = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(String(token).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)))); } catch { t = null; }
@@ -614,24 +648,40 @@ Deno.serve(async (req) => {
         const group = E.attachedGroup(s, u);
         const ruleMap = new Map<any, any[]>();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit(s, v));
+        // A continued move plan rebuilds the reach grids its earlier calls kept.
+        let resume: any = t ? t.p : null;
+        if (t?.grids) {
+          const rows = await api("tabletop_plan_grids?plan_id=eq." + encodeURIComponent(t.plan) + "&select=idx,data&order=idx");
+          if (rows.length !== t.grids) throw Error("This plan's saved grids are gone (kept for an hour): plan again without continue");
+          resume = { ...resume, grids: await Promise.all(rows.map((r: any) => gridFromText(r.data))) };
+        }
         // The plan gets the CPU the call has left, short of the limit by PLAN_MARGIN_MS for the answer.
         // (The MCP harness sets __PLAN_MAX_MS to plan in thin slices, to try continuing.)
         const most = (globalThis as any).__PLAN_MAX_MS ?? PLAN_MAX_MS;
         const before = cpuSoFar(), budgetMs = Math.round(Math.min(most, Math.max(Math.min(PLAN_MIN_MS, most), CPU_LIMIT_MS - PLAN_MARGIN_MS - before)));
         const opts = { features: m?.features || [], rulesOf: (v: any) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs };
         const plan: any = name === "plan_move"
-          ? E.planMove(s, u.id, target(args.toward), ctx, { ...opts, advanceRoll: args.advance_roll ?? null })
-          : E.planArrival(s, u.id, args.method, ctx, { ...opts, resume: t?.p ?? null, near: target(args.near), sees: args.sees == null ? null : idOf(args.sees) });
+          ? E.planMove(s, u.id, target(args.toward), ctx, { ...opts, advanceRoll: args.advance_roll ?? null, resume })
+          : E.planArrival(s, u.id, args.method, ctx, { ...opts, resume, near: target(args.near), sees: args.sees == null ? null : idOf(args.sees) });
         console.log(`${name}: ${Math.round(before)} ms CPU before planning, ${budgetMs} ms to plan, ${Math.round(cpuSoFar())} ms after`);
         // Changes as propose_changes takes them: op for the engine's type.
         const asOp = (list: any[]) => list.map(({ type, ...c }: any) => ({ op: type, ...c }));
         if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);
         if (plan.placement?.changes) plan.placement.changes = asOp(plan.placement.changes);
-        if (plan.progress) {
-          const n = t?.n ?? 0, { game_id: _g, continue: _c, ...rest } = args;
-          if (n < PLAN_CONTINUATIONS) plan.continue = planToken({ v: 1, tool: name, game: args.game_id, rev: g.revision, args: rest, n: n + 1, p: plan.progress });
-          delete plan.progress;
+        // Cut short: a token to carry it on, and any reach grids it made kept for that call. Grids no plan can use are
+        // deleted: this plan's once it is done, and anyone's older than an hour.
+        const n = t?.n ?? 0, more = plan.progress && n < PLAN_CONTINUATIONS, planId = t?.plan ?? crypto.randomUUID();
+        const made = (more && plan.progress.grids) || [], kept = more ? plan.progress.gridsFrom ?? 0 : 0;
+        // A grid left unfinished last time is replaced by the one carried on from it.
+        if (made.length && t?.grids > kept) await api("tabletop_plan_grids?plan_id=eq." + encodeURIComponent(planId) + "&idx=gte." + kept, { method: "DELETE", headers: { prefer: "return=minimal" } });
+        if (made.length) await api("tabletop_plan_grids", { method: "POST", headers: { prefer: "return=minimal" }, body: JSON.stringify(await Promise.all(made.map(async (gr: any, k: number) => ({ plan_id: planId, idx: kept + k, data: await gridToText(gr) })))) });
+        if (!more && t?.plan) await api("tabletop_plan_grids?plan_id=eq." + encodeURIComponent(t.plan), { method: "DELETE", headers: { prefer: "return=minimal" } }).catch((e: Error) => console.warn("plan grids not deleted (they expire):", e.message));
+        if (made.length) await api("tabletop_plan_grids?created_at=lt." + encodeURIComponent(new Date(Date.now() - 3600e3).toISOString()), { method: "DELETE", headers: { prefer: "return=minimal" } }).catch((e: Error) => console.warn("plan grids not deleted (they expire):", e.message));
+        if (more) {
+          const { game_id: _g, continue: _c, ...rest } = args, { grids: _gr, gridsFrom: _f, ...p } = plan.progress;
+          plan.continue = planToken({ v: 1, tool: name, game: args.game_id, rev: g.revision, args: rest, n: n + 1, p, plan: planId, grids: made.length ? kept + made.length : t?.grids ?? 0 });
         }
+        delete plan.progress;
         return reply(result({ unit: u.name, ...plan }));
       }
       case "measure": {

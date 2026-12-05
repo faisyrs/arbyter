@@ -130,3 +130,21 @@ test("a full-length move off an axis is within reach though its grid cost is ove
   const r = E.findRoute(s, u, 0, [gx, gy, 0], ctx, { maxCost: 6 });
   assert.ok(r.route && r.cost <= 6, JSON.stringify(r));
 });
+
+test("a reach map cut short and carried on from its snapshot is the map made in one go", () => {
+  const s = game([hull(22, 30)]), ctx = solid([18, 24, 26, 25], [27, 26, 28, 34]);
+  const whole = E.reachMap(s, s.units[0], 0, ctx, { maxCost: 8 });
+  let snap = null, map, pieces = 0;
+  do {
+    // A deadline already past stops the search at its first look at the clock.
+    map = E.reachMap(s, s.units[0], 0, ctx, { maxCost: 8, deadline: Date.now() - 1, resume: snap });
+    snap = map.snapshot();
+    pieces++;
+  } while (!map.complete && pieces < 500);
+  assert.ok(pieces > 2, `${pieces} pieces`);
+  assert.equal(map.complete, true);
+  assert.deepEqual([...map.cost], [...whole.cost]);
+  assert.deepEqual(map.routeTo(25, 22, 90), whole.routeTo(25, 22, 90));
+  const rebuilt = E.restoreReachMap(s, s.units[0], 0, ctx, {}, snap);
+  assert.deepEqual([...rebuilt.cost], [...whole.cost]);
+});

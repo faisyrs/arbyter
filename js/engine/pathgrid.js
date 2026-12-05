@@ -57,6 +57,9 @@ function queue() {
       keys[i] = key; ids[i] = id;
       return top;
     },
+    /** The heap as it stands, and the same heap again: a search carried on pops in the same order. */
+    dump() { return { keys: keys.slice(0, n), ids: ids.slice(0, n) }; },
+    load(k, d) { n = k.length; keys = new Float64Array(Math.max(1024, n * 2)); ids = new Int32Array(keys.length); keys.set(k); ids.set(d); },
   };
 }
 
@@ -205,7 +208,7 @@ const boxOf = (poly) => {
 const boardSize = (state) => [Number(state.board?.width) || 44, Number(state.board?.height) || 60];
 
 /** The search behind reachMap, with what findRoute needs to explain a failure. */
-function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bounds = null, deadline = Infinity } = {}) {
+function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bounds = null, deadline = Infinity, resume = null } = {}) {
   const m = u.models[mi], { w: bw, h: bh, shape } = modelDims(u, m), diag = Math.hypot(bw, bh);
   const F = shape === "circle" || shape === "hexagon" ? 1 : PATH_FACINGS, turn = 360 / F;
   const c = modelCenter(u, m), sx = c.x, sy = c.y, a0 = norm(u.angle ?? 0);
@@ -280,7 +283,12 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
 
   const N = cols * rows * F, g = new Float64Array(N).fill(Infinity), pri = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1), done = new Uint8Array(N);
   const start = (rLo * cols + cLo) * F, Q = queue();
-  g[start] = 0; pri[start] = 0; Q.push(0, start);
+  // A search an earlier call cut short (`resume`, as its snapshot gave it) goes on from where it stopped.
+  if (resume?.partial && resume.cols === cols && resume.rows === rows && resume.facings === F && resume.x0 === x0 && resume.y0 === y0) {
+    const P = resume.partial;
+    P.ids.forEach((id, n) => { g[id] = P.g[n]; pri[id] = P.pri[n]; prev[id] = P.prev[n]; done[id] = P.done[n]; });
+    Q.load(P.qkeys, P.qids);
+  } else { g[start] = 0; pri[start] = 0; Q.push(0, start); }
   let complete = true, pops = 0;
   const relax = (from, to, cost, tie) => {
     const ng = g[from] + cost, np = pri[from] + cost + tie;
@@ -288,10 +296,10 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
     g[to] = ng; pri[to] = np; prev[to] = from; Q.push(np, to);
   };
   while (Q.size) {
+    if (++pops % DEADLINE_EVERY === 0 && Date.now() > deadline) { complete = false; break; }
     const id = Q.pop();
     if (done[id]) continue;
     done[id] = 1;
-    if (++pops % DEADLINE_EVERY === 0 && Date.now() > deadline) { complete = false; break; }
     const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols, [rc, rr] = [k + 2 * col, k + 2 * row];
     for (let d = 0; d < 8; d++) {
       const nc = col + DIRS[d][0], nr = row + DIRS[d][1];
@@ -306,14 +314,21 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
       if (!done[down] && clear(rc, rr, turns[(f + F - 1) % F], id, down)) relax(id, down, 0, TURN_TIE);
     }
   }
-  const map = gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete });
+  // Cut short, what the search holds, for a later call to carry it on (reachMap's `resume`).
+  const partial = complete ? null : () => {
+    const ids = [];
+    for (let id = 0; id < N; id++) if (pri[id] < Infinity) ids.push(id);
+    const q = Q.dump();
+    return { ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), pri: Float64Array.from(ids, (id) => pri[id]), prev: Int32Array.from(ids, (id) => prev[id]), done: Uint8Array.from(ids, (id) => done[id]), qkeys: q.keys, qids: q.ids };
+  };
+  const map = gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete, partial });
   const { facing, node } = map;
   return { map, R, anyP, fullP, still, k, obstacles, edges, W, H, start, F, facing, node, dims: { w: bw, h: bh, shape } };
 }
 
 /** What a finished search answers, from its grid (origin x0, y0; cols x rows squares of PATH_STEP; F facings from a0),
     its costs g and the pose each was reached from (prev): costAt and routeTo, as reachMap describes them. */
-function gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete }) {
+function gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, prev, complete, partial = null }) {
   const turn = 360 / F, angleOf = (f) => norm(a0 + f * turn);
   const pose = (id) => { const f = id % F, q = (id - f) / F, col = q % cols, row = (q - col) / cols; return [x0 + col * PATH_STEP, y0 + row * PATH_STEP, angleOf(f)]; };
   const cost = Float32Array.from(g);
@@ -365,7 +380,7 @@ function gridQueries(state, u, mi, ctx, lifted, { x0, y0, cols, rows, F, a0, g, 
   const snapshot = () => {
     const ids = [];
     for (let id = 0; id < g.length; id++) if (Number.isFinite(g[id])) ids.push(id);
-    return { x0, y0, cols, rows, facings: F, angle0: a0, complete, ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), prev: Int32Array.from(ids, (id) => prev[id]) };
+    return { x0, y0, cols, rows, facings: F, angle0: a0, complete, ids: Int32Array.from(ids), g: Float64Array.from(ids, (id) => g[id]), prev: Int32Array.from(ids, (id) => prev[id]), ...(partial ? { partial: partial() } : {}) };
   };
   return { step: PATH_STEP, facings: F, x0, y0, cols, rows, angle0: a0, cost, complete, costAt, routeTo, snapshot, facing, node };
 }
@@ -386,7 +401,8 @@ export function restoreReachMap(state, u, mi, ctx, { lifted = new Set() } = {}, 
     searched as far as withinReach allows for maxCost. `costAt` snaps to the nearest pose; `routeTo` gives the
     straightened route there as [x, y, angle] corners, legal leg by leg, or null. `bounds` ({x0, y0, x1, y1}) limits where the centre may go; it defaults to
     a box round the start as far as the allowance and the base's diagonal reach. Past `deadline` (Date.now()), the
-    search stops with `complete` false. */
+    search stops with `complete` false; its `snapshot()` then carries `partial`, and reachMap called again the same way
+    with `resume` set to that snapshot carries the search on as if it had not stopped. */
 export function reachMap(state, u, mi, ctx, opts = {}) {
   return search(state, u, mi, ctx, opts).map;
 }

@@ -149,7 +149,8 @@ The answer:
   other arguments: the token carries them) to carry it on from where it stopped, with the time of a new call; the answer
   is then the one the search would have given in one go. At most 3 continuations; a token is refused once the game has
   changed. `unchecked`: spots whose check outlasted two calls, passed over: the answer is the best found, not proved the
-  nearest. A plan_move answer carries no token yet.
+  nearest. A plan_move token also names the reach grids its calls made, kept in `tabletop_plan_grids` for an hour (or
+  until the plan is done) so the next call doesn't search them again.
 - `distance_left` (inches from the nearest model to the target, 0 when reached), `reached`, `min_charge` (toward an enemy
   unit: the lowest charge roll that reaches from there, null over 12).
 - `limited_by`: `[{by, gain?}]`, what stopped the unit getting nearer: `allowance`, `terrain`, `models` (other units'
