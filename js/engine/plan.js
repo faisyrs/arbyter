@@ -384,7 +384,8 @@ function groupFailures(state, ctx, placed, conds, features) {
  * map, placed by placeCandidate, held to `conditions` (as conditionFailures takes them), then confirmed: each model's
  * route (its centre's length within the allowance) and moveCheck on every member, with no problem. `advanceRoll` adds an
  * Advance of that roll; without one, `advance` gives the distance left for each roll from 1 up to the lowest that
- * reaches the target (`min_advance`), or to 6 + `advanceBonus` when none does. No dice are rolled and `state` is not changed. One clock of `budgetMs` covers
+ * reaches the target (`min_advance`), or to 6 + `advanceBonus` when none does; when the plain move reaches, there is no
+ * table and `min_advance` is 0. No dice are rolled and `state` is not changed. One clock of `budgetMs` covers
  * everything; when it runs out the answer is the best found, with `complete` false, and `fits` is null (not known),
  * never false, when nothing was found.
  * Returns { fits, complete, reason?, placement?, distance_left?, reached?, limited_by?, advance?, min_advance?,
@@ -730,7 +731,9 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       limited_by: [...kinds.map((by) => ({ by })), ...limited],
     });
   }
-  if (advanceRoll == null) {
+  // A plain move that reaches needs no Advance: min_advance is 0, with no table.
+  if (advanceRoll == null && answer.reached) answer.min_advance = 0;
+  else if (advanceRoll == null) {
     // Rolls in rising order, each planned as a move with that roll would be, up to the first that reaches the target:
     // that one is min_advance, and larger rolls are left out.
     answer.advance = [];

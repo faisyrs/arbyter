@@ -6101,7 +6101,8 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
       limited_by: [...kinds.map((by) => ({ by })), ...limited]
     });
   }
-  if (advanceRoll == null) {
+  if (advanceRoll == null && answer.reached) answer.min_advance = 0;
+  else if (advanceRoll == null) {
     answer.advance = [];
     for (const roll of rolls) {
       if (late()) {

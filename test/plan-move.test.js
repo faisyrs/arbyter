@@ -461,3 +461,12 @@ test("members of one unit are checked for overlaps once the whole batch is appli
   const onto = E.applyAll(s, [{ type: "move", unit: 1, x: 21, y: 40, alone: true }], { terrain: ctx }).warnings;
   assert.deepEqual(onto, ["Crew1 overlaps Crew2"]);
 });
+
+test("a plain move that reaches needs no Advance: min_advance is 0 and the Advance table is left out", () => {
+  const features = objective(22, 20), ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 22, 23 + 4 + 0.63, 3)]);
+  const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.equal(plan.reached, true, JSON.stringify(plan));
+  assert.equal(plan.min_advance, 0);
+  assert.equal(plan.advance, undefined);
+});
