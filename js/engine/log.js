@@ -97,7 +97,6 @@ function joinPath(path, leg, nudged) {
 /** Advance roll: the bonus inches, the Advanced effect, and a log entry with the die. */
 export function rollAdvance(state, u, roll, rolledBy) {
   u.bonus = Number(roll);
-  delete u.advanceRerolled; // a new roll: it may be re-rolled once
   addEffect(state, u, { label: "Advanced", expires: "end_of_turn" });
   return log(state, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u), ...rolledByField(rolledBy) });
 }

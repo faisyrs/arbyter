@@ -1309,6 +1309,22 @@ test("an Advance re-roll is the unit's own rule or the stratagem, never a rule i
   });
 });
 
+test("a unit that has already advanced can't advance again in a later proposal for fresh dice", async () => {
+  await inMovement(async () => {
+    db.game.state = E.apply(db.game.state, { type: "advance", unit: "Grunts", roll: 2 }).state;
+    db.game.revision += 1; // the player approved an earlier proposal: a new revision, so the server's dice would be fresh
+    const n0 = db.proposals.length;
+    for (const change of [{ op: "advance", unit: "Grunts" }, { op: "advance", unit: "Grunts", roll: 6 }, { op: "advance", unit: "Grunts", reroll: true }]) {
+      const r = await call("propose_changes", { game_id: "g1", changes: [change] });
+      assert.match(r.error ?? "", /^#1 advance Grunts: Grunts has already advanced this turn; use advance_reroll \(once\) to re-roll/, JSON.stringify(change));
+    }
+    assert.equal(db.proposals.length, n0, "nothing proposed");
+    const rr = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance_reroll", unit: "Grunts" }] });
+    assert.equal(rr.error, undefined, rr.error);
+    assert.equal(db.proposals.at(-1).proposed_state.log.filter((x) => x.kind === "advance_reroll").length, 1);
+  });
+});
+
 test("server dice are the same when the AI proposes again on the same revision, and say who rolled them", async () => {
   await inMovement(async () => {
     const roll = async () => {

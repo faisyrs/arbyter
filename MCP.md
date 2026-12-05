@@ -63,7 +63,7 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    Each unit a `move`, `pile_in`, `consolidate` or `location` arrival put on the table is tidied, before the next `phase`
    change in the list, as the board tidies a player's drag (`E.tidyUnit`): every model of the unit and its attached members is kept where
    the AI put it where that is legal, and models are nudged only off overlaps, terrain, the board edge, illegal
-   engagement or out of coherency. Only a full solution is applied, as the AI's `fix_unit` in the proposal's journal;
+   engagement or out of coherency. Only a full solution that moves no model more than 1″ is applied, as the AI's `fix_unit` in the proposal's journal;
    otherwise the positions stand as given, with their warnings. A move over its allowance (with `allow_overrun`) is not
    tidied. The result's `tidied` lists `{unit, nudged}` (`propose_move` and `propose_location` too), the proposal note
    names them, and its overlap and coherency warnings, which the tidy resolved, are dropped. A unit's last change in
@@ -71,7 +71,8 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    (or `propose_move`) proposes the positions exactly as given.
    `advance` takes `roll`, the D6. Left out, the server rolls it before applying, so the change records the roll. A
    server die is fixed by the game, the revision the proposal is based on, the unit, the kind of roll and its place in
-   the batch, so proposing again on the same revision rolls the same. A unit advances once in a proposal. A `roll` the AI
+   the batch, so proposing again on the same revision rolls the same. A unit advances once in a proposal, and a unit
+   that has already advanced this turn can't advance again in a later proposal (use `advance_reroll`). A `roll` the AI
    gives (real dice) is marked as the AI's: the log entry's `rolledBy` is `server` or `ai`, its text ends "(server roll)"
    or "(AI's dice)", and the proposal note reads `advance Unit: 4 (server roll)`. `reroll: true` re-rolls it once.
    `advance_reroll` (`unit`, optional `roll` and `via`) re-rolls an Advance already made. Either re-roll's `via` is one

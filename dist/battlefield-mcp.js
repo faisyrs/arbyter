@@ -27,6 +27,8 @@ var RULESET = Object.freeze({
   // Command points a side may gain in one battle round (the command phases' CP included)
   cpPerCommandPhase: 1,
   // Command points each side gains at the start of every command phase (both players')
+  tidyMax: 1,
+  // the furthest an automatic tidy after a move may shift any one model (inches)
   chargeRange: 12,
   // targets a charge can be declared against (inches)
   // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.
@@ -1012,7 +1014,6 @@ function applyAll(input, actions, world = {}, opts = {}) {
         rollAdvance(state2, u, c.roll, c.rolledBy);
         for (const v of mates(u)) {
           v.bonus = Number(c.roll);
-          delete v.advanceRerolled;
           if (!hasEffect(v, "Advanced")) addEffect(state2, v, { label: "Advanced", expires: "end_of_turn" });
         }
         applied.push({ op: "advance", unit: u.name, roll: Number(c.roll), ...c.rolledBy ? { rolledBy: c.rolledBy } : {}, allowance: allowance(u) });
@@ -3939,11 +3940,12 @@ function fixUnit(state2, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () 
 function tidyUnit(state2, unitId, ctx, { rulesOf = null, zoneOf, keep = null } = {}) {
   const r = fixUnit(state2, unitId, ctx, { rulesOf, zoneOf, keep });
   if (!r.ok || !r.moved) return null;
-  const nudged = r.positions.filter((p) => {
+  const shifts = r.positions.map((p) => {
     const u = state2.units.find((v) => sameId(v.id, p.unit)), i = u.models.findIndex((m, k) => midOf2(u, k) === p.mid), c = modelCenter(u, u.models[i]);
-    return Math.hypot(p.x - c.x, p.y - c.y) > 0.01;
-  }).length;
-  return { nudged, positions: r.positions };
+    return Math.hypot(p.x - c.x, p.y - c.y);
+  });
+  if (shifts.some((d) => d > RULESET.tidyMax + 1e-9)) return null;
+  return { nudged: shifts.filter((d) => d > 0.01).length, positions: r.positions };
 }
 
 // js/engine/history.js
@@ -4262,7 +4264,6 @@ function joinPath(path, leg, nudged) {
 }
 function rollAdvance(state2, u, roll, rolledBy) {
   u.bonus = Number(roll);
-  delete u.advanceRerolled;
   addEffect(state2, u, { label: "Advanced", expires: "end_of_turn" });
   return log(state2, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u), ...rolledByField(rolledBy) });
 }
@@ -5338,6 +5339,7 @@ Deno.serve(async (req) => {
         out.push(c);
         continue;
       }
+      if (u && hasEffect(u, "Advanced")) throw Error(where + u.name + " has already advanced this turn; use advance_reroll (once) to re-roll");
       if (advanced.has(uid)) throw Error(where + "a unit advances once in a proposal");
       advanced.add(uid);
       const { reroll, via: rv, ...adv } = c;

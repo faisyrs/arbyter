@@ -279,7 +279,8 @@ if ($("tidyMoves")) {
 }
 /** Releasing a move (index.html's settleDrag): the unit and the units attached with it are tidied (E.tidyUnit), keeping
     where the player put what was dragged (the one model of a model drag; every model of the unit otherwise), when the
-    engine finds a full solution. Ctrl (or Cmd) on release, or the setting off, skips it. The tidy is its own undo step
+    engine finds a full solution that moves no model more than RULESET.tidyMax (1″). Ctrl (or Cmd) on release, or the
+    setting off, skips it. The tidy is its own undo step
     after the drag's, and is saved with the drag, by the next save. Nothing happens, and nothing is said, during a
     replay or deployment, while the rules load, on a unit the player may not move now, or on a unit still being placed
     (placement stays local until it is confirmed; Fix Unit in the unit menu checks a placed unit's set-up limits). A

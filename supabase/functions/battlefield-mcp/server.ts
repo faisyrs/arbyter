@@ -304,7 +304,8 @@ Deno.serve(async (req) => {
       supplied it (rolledBy: "server" when the server rolled it, "ai" when the AI gave `roll`). An advance with
       `reroll: true` is followed by its re-roll. A re-roll's `via` must be "stratagem" (1 CP) or the name of one of the
       unit's own rules that re-roll Advance rolls; left out, it is that rule when the unit has exactly one. A unit
-      advances at most once in a batch. `seed` is the game and the revision the proposal is based on. The AI's own
+      advances at most once in a batch, and not at all when it has already advanced in the state the proposal is based
+      on, so a later proposal can't roll fresh dice for it. `seed` is the game and the revision the proposal is based on. The AI's own
       rolledBy is ignored. */
   const resolveRolls = async (state: any, input: any[], seed: string) => {
     const seen = new Map<string, number>(), advanced = new Set<string>();
@@ -330,6 +331,7 @@ Deno.serve(async (req) => {
       const { rolledBy: _ignored, ...c } = c0;
       if (c.roll == null) { c.roll = die(op); c.rolledBy = "server"; } else c.rolledBy = "ai";
       if (op === "advance_reroll") { c.via = await via(c.via); out.push(c); continue; }
+      if (u && E.hasEffect(u, "Advanced")) throw Error(where + u.name + " has already advanced this turn; use advance_reroll (once) to re-roll");
       if (advanced.has(uid)) throw Error(where + "a unit advances once in a proposal");
       advanced.add(uid);
       const { reroll, via: rv, ...adv } = c;

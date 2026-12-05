@@ -359,3 +359,19 @@ test("tidyUnit returns null when there is nothing to fix or no full solution, an
   assert.equal(t.nudged, changed);
   assert.ok(t.nudged >= 1 && !t.positions.some((p) => p.mid === 3 && Math.hypot(p.x - centreOf(s, 1, 3).x, p.y - centreOf(s, 1, 3).y) > 1e-6));
 });
+
+test("tidyUnit makes only small nudges: a fix that would shift a model more than an inch is left as the player put it", () => {
+  const ctx = E.terrainContext([]);
+  // Model mode: #1 dragged 5″ forward on its own. Pulling #2 after it would move #2 about 2″, so nothing is tidied.
+  const far = started([inf(1, "p1", 20, 30, 5)]);
+  moveTo(far, 1, 20, 30, [[0, -5], [1.4, 0], [2.8, 0], [4.2, 0], [5.6, 0]]);
+  const full = E.fixUnit(far, 1, ctx, { keep: new Set(["1:1"]) });
+  assert.ok(full.ok && full.moved, "Fix Unit from the menu still finds the bigger fix");
+  assert.equal(E.tidyUnit(far, 1, ctx, { keep: new Set(["1:1"]) }), null);
+  // A small overlap (#2 dropped half an inch into #3) is still tidied, with no model moved more than an inch.
+  const near = started([inf(1, "p1", 20, 30, 5)]);
+  moveTo(near, 1, 20, 30, [[0, 0], [2.3, 0], [2.8, 0], [4.2, 0], [5.6, 0]]);
+  const t = E.tidyUnit(near, 1, ctx, { keep: new Set(["1:2"]) });
+  assert.ok(t && t.nudged >= 1, JSON.stringify(t));
+  for (const p of t.positions) { const c = centreOf(near, 1, p.mid); assert.ok(Math.hypot(p.x - c.x, p.y - c.y) <= E.RULESET.tidyMax + 1e-9, "mid " + p.mid); }
+});

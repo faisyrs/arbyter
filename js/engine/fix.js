@@ -492,15 +492,17 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
 
 /**
  * Tidy a unit after a move: Fix Unit (keep: the models that hold their place), taken only when it finds a full solution
- * that moves something. Returns { nudged (how many models change place by more than 0.01″), positions } or null (nothing
- * to fix, or no full solution). Does not change `state`.
+ * that moves something and moves no model more than RULESET.tidyMax from where it stands. Returns { nudged (how many
+ * models change place by more than 0.01″), positions } or null (nothing to fix, no full solution, or a fix bigger than a
+ * small nudge). Does not change `state`.
  */
 export function tidyUnit(state, unitId, ctx, { rulesOf = null, zoneOf, keep = null } = {}) {
   const r = fixUnit(state, unitId, ctx, { rulesOf, zoneOf, keep });
   if (!r.ok || !r.moved) return null;
-  const nudged = r.positions.filter((p) => {
+  const shifts = r.positions.map((p) => {
     const u = state.units.find((v) => sameId(v.id, p.unit)), i = u.models.findIndex((m, k) => midOf(u, k) === p.mid), c = modelCenter(u, u.models[i]);
-    return Math.hypot(p.x - c.x, p.y - c.y) > 0.01;
-  }).length;
-  return { nudged, positions: r.positions };
+    return Math.hypot(p.x - c.x, p.y - c.y);
+  });
+  if (shifts.some((d) => d > RULESET.tidyMax + 1e-9)) return null; // a bigger fix is left as the player put it
+  return { nudged: shifts.filter((d) => d > 0.01).length, positions: r.positions };
 }

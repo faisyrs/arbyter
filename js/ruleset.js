@@ -18,6 +18,7 @@ export const RULESET = Object.freeze({
   rerollCp: 1,                     // Command points a re-roll stratagem costs
   cpPerRoundCap: 3,                // Command points a side may gain in one battle round (the command phases' CP included)
   cpPerCommandPhase: 1,            // Command points each side gains at the start of every command phase (both players')
+  tidyMax: 1,                      // the furthest an automatic tidy after a move may shift any one model (inches)
   chargeRange: 12,                 // targets a charge can be declared against (inches)
   // Limits after all modifiers. AP is held as penetration (AP -2 is 2), so "AP never worse than 0" is a minimum of 0.
   limits: Object.freeze({
