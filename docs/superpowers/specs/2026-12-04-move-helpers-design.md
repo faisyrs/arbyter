@@ -97,10 +97,14 @@ or to the nearest open pose in a set of goal squares.
 For a whole unit, the helpers place the unit, not each model separately:
 
 1. **Candidate spots** are the squares in the search area. Each is a unit position (its centre and facing) with the
-   models in their current formation, moved and turned to match. All 24 facings are tried at each square, ordered by
-   the smallest turn from the unit's current facing, so a unit can turn to fit a gap or an objective. *(my call)*
+   models in their current formation, moved and turned to match. All 24 facings are tried at each square, so a unit
+   can turn to fit a gap or an objective. The spot the unit stands on is a candidate too, on the grid or not.
+   *(my call)*
 2. Candidates are tried **nearest to the target first**, measured edge to edge from the placed unit to the target, as
-   `measure` does. The first that passes everything is the answer, so most queries stop early.
+   `measure` does. Among spots that reach the target, the one where no model moves far comes first: the least move
+   that satisfies the conditions leaves the most movement for adjustments (Mike, 2026-12-05). Other ties go to the
+   smallest turn from the unit's current facing. The first that passes everything is the answer, so most queries stop
+   early.
 3. **Each candidate** is checked with `fixUnit` with every model kept in place. A candidate with nothing to fix is
    used as it is. One that needs a fix is used only when the fix is a full solution within `RULESET.tidyMax`, as
    `tidyUnit` decides. (`tidyUnit` returns null both for "nothing to fix" and for "no small fix", so the helper reads

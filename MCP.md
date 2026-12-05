@@ -123,7 +123,8 @@ All writes go through RLS as the signed-in player.
 ### Planning moves and arrivals
 
 `plan_move {game_id, unit, toward, advance_roll?, hide_from?, must_see?, on_objective?, cover_from?}` finds the move that
-takes a unit, with its attached units, nearest `toward` using the whole allowance. `plan_arrival {game_id, unit, method,
+takes a unit, with its attached units, nearest `toward` within its allowance; where many spots reach `toward`, the one
+that moves its models least, so a unit already there stays put. `plan_arrival {game_id, unit, method,
 near?, sees?, hide_from?, on_objective?}` finds where a unit can be set up by `method` (`drop in`, more than 8″ from
 enemies; `deploy reserves`, wholly within 6″ of a battlefield edge; `disembark`, within 3″ of its transport) nearest
 `near`, or, with only `sees`, nearest the unit it must see; it needs `near`, `sees` or both. Both are read-only: nothing is proposed, no dice are

@@ -248,7 +248,11 @@ function heap(less) {
  * Where unit `u` could stand: each square of the PATH_STEP grid inside any of `boxes` ([{ x0, y0, x1, y1 }], places the
  * unit's centre may be) at each of `facings` (unit angles; default every 15° from its own), with the unit and the units
  * attached with it in their current formation. Yields { x, y, angle, distance } nearest `target` first (targetDistance,
- * from the nearest model of any member), then by the smallest turn from u's facing. Lazy: a square is measured only
+ * from the nearest model of any member), then, among spots that reach it, by the least movement (the furthest any
+ * member's model goes, in a straight line, to stand there; nothing for a unit not on the table), then by the smallest
+ * turn from u's facing. A unit on the
+ * table has the spot where it stands among the squares, on the grid or not, so one already where it is going stays put.
+ * Lazy: a square is measured only
  * once nothing left unmeasured could come before what has been measured, so a caller that stops early pays little.
  * `admit(x, y, angle)`, when given, is asked before a candidate is measured; one it refuses is left out. `known`, a Map
  * kept by the caller, holds the distances measured, so searches of the same unit and target measure each spot once.
@@ -274,29 +278,50 @@ export function* unitCandidates(state, u, target, { boxes = [], facings, admit =
     const t = ((a - a0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
     return models.map((m) => ({ x: m.x * c - m.y * s, y: m.x * s + m.y * c, r: m.r }));
   });
+  // Movement: model i at facing f stands (x - u.x, y - u.y) + shift[f][i] from where it stands now. Off the table
+  // nothing has moved yet, so every spot is a move of 0. Over a square's facings, the least it can be is the
+  // square's offset less the most any facing's nearest-centre model shifts (`slack`).
+  const onTable = isOnTable(u);
+  const shift = rotated.map((ms) => ms.map((m, i) => ({ x: m.x - models[i].x, y: m.y - models[i].y })));
+  const slack = Math.max(...shift.map((ss) => Math.min(...ss.map((v) => Math.hypot(v.x, v.y)))));
+  const movedMost = (x, y, f) => {
+    if (!onTable) return 0;
+    let most = 0;
+    for (const v of shift[f]) most = Math.max(most, Math.hypot(x - u.x + v.x, y - u.y + v.y));
+    return level(most);
+  };
+  const leastMove = (x, y) => (onTable ? level(Math.max(0, Math.hypot(x - u.x, y - u.y) - slack)) : 0);
   // Entries: a square (k 0, its bound over every facing), a facing at a square (k 1, a bound from its models' centres),
   // a measured candidate (k 2). Ordered by distance (to a millionth of an inch, so rounding noise doesn't outrank a
-  // smaller turn), then turn; a measured one first on a tie, as nothing can beat it.
+  // smaller turn), then, among spots that reach the target, movement, then turn; a measured one first on a tie, as
+  // nothing can beat it. Short of the target, nearer is what counts, and the search's tries at fixing formations
+  // go first to the spots it has always tried first.
   const level = (d) => Math.round(d * 1e6) / 1e6;
-  const q = heap((p, r) => p.d < r.d || (p.d === r.d && (p.t < r.t || (p.t === r.t && p.k > r.k))));
+  const q = heap((p, r) => p.d < r.d || (p.d === r.d && (p.m < r.m || (p.m === r.m && (p.t < r.t || (p.t === r.t && p.k > r.k))))));
   const seen = new Set();
+  const square = (x, y) => {
+    const d = level(reported(target, pointBound(target, x, y, reach)));
+    q.push({ k: 0, x, y, d, m: d === 0 ? leastMove(x, y) : 0, t: minTurn });
+  };
   for (const b of boxes) {
     for (let i = Math.ceil(b.x0 / PATH_STEP - 1e-9); i * PATH_STEP <= b.x1 + 1e-9; i++)
       for (let j = Math.ceil(b.y0 / PATH_STEP - 1e-9); j * PATH_STEP <= b.y1 + 1e-9; j++) {
         const key = i + "," + j;
         if (seen.has(key)) continue;
         seen.add(key);
-        const x = i * PATH_STEP, y = j * PATH_STEP;
-        q.push({ k: 0, x, y, d: level(reported(target, pointBound(target, x, y, reach))), t: minTurn });
+        square(i * PATH_STEP, j * PATH_STEP);
       }
   }
+  if (onTable && !seen.has(u.x / PATH_STEP + "," + u.y / PATH_STEP) && boxes.some((b) => u.x >= b.x0 - 1e-9 && u.x <= b.x1 + 1e-9 && u.y >= b.y0 - 1e-9 && u.y <= b.y1 + 1e-9))
+    square(u.x, u.y);
   while (q.size) {
     const e = q.pop();
     if (e.k === 0) {
       angles.forEach((angle, f) => {
         let d = Infinity;
         for (const m of rotated[f]) d = Math.min(d, pointBound(target, e.x + m.x, e.y + m.y, m.r));
-        q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, level(reported(target, d))), t: turns[f] });
+        const at = Math.max(e.d, level(reported(target, d)));
+        q.push({ k: 1, x: e.x, y: e.y, f, d: at, m: at === 0 ? movedMost(e.x, e.y, f) : 0, t: turns[f] });
       });
     } else if (e.k === 1) {
       if (admit && !admit(e.x, e.y, angles[e.f])) continue;
@@ -306,7 +331,7 @@ export function* unitCandidates(state, u, target, { boxes = [], facings, admit =
         d = membersDistance(place(e.x, e.y, angles[e.f]).map((p) => ({ ...p.unit, x: p.x, y: p.y, angle: p.angle })), target);
         known?.set(key, d);
       }
-      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, t: e.t });
+      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, m: level(d) === 0 ? e.m : 0, t: e.t });
     } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.distance };
   }
 }
@@ -320,7 +345,8 @@ const membersDistance = (units, target) => Math.min(...units.map((v) => targetDi
  * taken with the fix when the fix is a full solution that shifts no model more than RULESET.tidyMax; otherwise
  * arranged freely around the spot by `fixUnit`, taken when that is a full solution; otherwise null. A result that
  * ends further from `target` than the candidate's distance (`cand.distance`, as unitCandidates measures it) plus
- * PATH_STEP is null too: the fix has taken the unit away from the spot.
+ * PATH_STEP is null too: the fix has taken the unit away from the spot. From a spot that reaches the target, a result
+ * that no longer reaches it is null.
  * Returns { state, positions }: a new state with the members where they end (`state` itself is not changed), and
  * every model's centre in the form the `fix_unit` action takes. The members' routes and move costs are cleared: the
  * move to the spot has not been routed yet. { timedOut: true, fix } when `deadline` (a Date.now() time) passed during a fix:
@@ -340,11 +366,13 @@ export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], 
   const at = new Map(members.flatMap((v) => v.models.map((m, i) => [String(v.id) + ":" + midOf(v, i), modelCenter(v, m)])));
   const shift = (p) => { const c = at.get(String(p.unit) + ":" + p.mid); return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0; };
 
-  const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
+  // A spot that reaches the target must still reach it once fixed; any other may end up to PATH_STEP further off.
+  const d0 = cand.distance ?? membersDistance(members, target);
+  const near = (d) => (d0 < EPS ? d < EPS : d <= d0 + PATH_STEP + 1e-9);
   // Two fixes, the models kept where they stand and then arranged freely; cut short, `fix` says where to go on from.
   let r = fixFrom?.free ? null : fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline, fromStep: fixFrom?.step ?? 0 });
   if (r?.timedOut) return { timedOut: true, fix: { free: false, step: r.step ?? 0 } };
-  if (r?.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  if (r?.ok && !r.moved) return near(membersDistance(members, target)) ? { state: moved, positions: r.positions } : null;
   if (!(r?.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
     r = fixUnit(moved, u.id, ctx, { rulesOf, deadline, fromStep: fixFrom?.free ? fixFrom.step : 0 });
     if (r.timedOut) return { timedOut: true, fix: { free: true, step: r.step ?? 0 } };
@@ -356,7 +384,7 @@ export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], 
     const t = -((v.angle ?? 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), dx = p.x - v.x, dy = p.y - v.y;
     v.models[i] = { ...v.models[i], x: dx * c - dy * s, y: dx * s + dy * c };
   }
-  return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  return near(membersDistance(members, target)) ? { state: moved, positions: r.positions } : null;
 }
 
 /* ---------- planning a move ---------- */
@@ -387,7 +415,7 @@ function groupFailures(state, ctx, placed, conds, features) {
 
 /**
  * The move that takes unit `unitId`, with the units attached to it, nearest `toward` (a target as planTarget takes it)
- * using the whole allowance. Candidates (unitCandidates) are tried nearest first. Each is pruned by every model's reach
+ * within its allowance, and where it can reach `toward`, the least move that does. Candidates (unitCandidates) are tried nearest first. Each is pruned by every model's reach
  * map, placed by placeCandidate, held to `conditions` (as conditionFailures takes them), then confirmed: each model's
  * route (its centre's length within the allowance) and moveCheck on every member, with no problem. `advanceRoll` adds an
  * Advance of that roll; a unit that has Advanced this phase is planned with the roll it made (another `advanceRoll`

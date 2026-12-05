@@ -26,7 +26,7 @@ const centres = (s, ids) => new Map(s.units.filter((v) => ids.includes(v.id)).fl
 const shifts = (before, after) => [...before].map(([k, c]) => Math.hypot(after.get(k).x - c.x, after.get(k).y - c.y));
 const onTerrain = (s, ctx) => s.units.some((u) => E.endTerrainIssues(ctx, u, u.x, u.y).length);
 
-test("unit candidates come nearest the target first, then with the smallest turn", () => {
+test("unit candidates come nearest the target first, then with the least movement", () => {
   const features = objective(22, 30);
   const s = game([line(1, "p1", 22, 43)]), u = s.units[0];
   const target = E.planTarget(s, { objective: 1 }, features);
@@ -42,10 +42,20 @@ test("unit candidates come nearest the target first, then with the smallest turn
   const d = E.targetDistance({ ...u, x: first[0].x, y: first[0].y, angle: first[0].angle }, target).distance;
   assert.ok(Math.abs(d - first[0].distance) < 1e-9, "distance is targetDistance at the candidate");
   assert.equal(first[0].distance, 0, "a spot in the box reaches the objective");
-  assert.equal(first[0].angle, 0, "among spots that reach it, the unit's own facing comes first");
+  const moves = first.filter((c) => c.distance === 0).map((c) => movedMost(s, u, c));
+  assert.ok(moves.every((m, i) => !i || m >= moves[i - 1] - 1e-6), "among spots that reach it, the least movement first");
 });
 
-/** The candidates' full output against measuring every square and facing and sorting by (distance, turn). */
+/** The furthest any live model of u (alone: attached units move with it the same way) goes, in a straight line, to
+    stand at candidate c; 0 for a unit not on the table. */
+const movedMost = (s, u, c) => {
+  if (!E.isOnTable(u)) return 0;
+  const at = { ...u, x: c.x, y: c.y, angle: c.angle };
+  return Math.max(...u.models.map((m) => { const a = E.modelCenter(u, m), b = E.modelCenter(at, m); return Math.hypot(a.x - b.x, a.y - b.y); }));
+};
+
+/** The candidates' full output against measuring every square and facing and sorting by distance, then (among those
+    that reach) the most any model moves, then turn. */
 const sameAsBruteForce = (s, u, target, boxes, facings, measure = (x, y, angle) => E.targetDistance({ ...u, x, y, angle }, target).distance) => {
   const got = [...E.unitCandidates(s, u, target, { boxes, facings })];
   const all = [], a0 = u.angle ?? 0;
@@ -53,11 +63,14 @@ const sameAsBruteForce = (s, u, target, boxes, facings, measure = (x, y, angle) 
     if (!boxes.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)) continue;
     for (const angle of facings) all.push({ x, y, angle, distance: measure(x, y, angle) });
   }
-  all.sort((a, b) => a.distance - b.distance || turnFrom(a.angle, a0) - turnFrom(b.angle, a0));
+  const moveOf = (c) => movedMost(s, u, c);
+  const reachedMove = (c) => (c.distance === 0 ? moveOf(c) : 0);
+  all.sort((a, b) => a.distance - b.distance || reachedMove(a) - reachedMove(b) || turnFrom(a.angle, a0) - turnFrom(b.angle, a0));
   assert.equal(got.length, all.length, "every square once, each facing once (overlapping boxes don't repeat a square)");
   got.forEach((c, i) => {
     assert.ok(Math.abs(c.distance - all[i].distance) < 1e-6, `candidate ${i}: ${c.distance} is not ${all[i].distance}`);
-    if (i) assert.ok(c.distance > got[i - 1].distance + 1e-6 || turnFrom(c.angle, a0) >= turnFrom(got[i - 1].angle, a0), `candidate ${i}: a bigger turn came first`);
+    if (i && c.distance === 0 && got[i - 1].distance === 0) assert.ok(moveOf(c) >= moveOf(got[i - 1]) - 1e-6, `candidate ${i}: a bigger move came first`);
+    else if (i && c.distance <= got[i - 1].distance + 1e-6) assert.ok(turnFrom(c.angle, a0) >= turnFrom(got[i - 1].angle, a0), `candidate ${i}: a bigger turn came first`);
   });
   return got;
 };
@@ -68,13 +81,24 @@ test("unit candidates are the same as sorting every square and facing", () => {
   sameAsBruteForce(s, u, E.planTarget(s, 2, []), boxes, [0, 90, 180, 270, 45]);
 });
 
-test("among candidates that reach the target, the smallest turn comes first", () => {
+test("among candidates that reach the target, the least movement comes first", () => {
   const features = objective(22, 30);
   const s = game([line(1, "p1", 22, 38, 3, { angle: 30 })]), u = s.units[0];
   const got = sameAsBruteForce(s, u, E.planTarget(s, { objective: 1 }, features), [{ x0: 20, y0: 31, x1: 24, y1: 35 }], ALL);
   const reached = got.filter((c) => c.distance === 0);
   assert.ok(reached.length > 20, "many candidates reach the objective");
-  assert.ok(reached.slice(0, 5).every((c) => c.angle === 30), "the unit's own facing first");
+  assert.ok(reached[0].y >= 33, "the near edge of the objective first: " + JSON.stringify(reached[0]));
+});
+
+test("a unit that already stands where it is going is planned to stay put", () => {
+  const features = objective(22, 30), ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 21.3, 29.7, 3, { angle: 20 })]);
+  const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.equal(plan.fits, true, plan.reason);
+  assert.equal(plan.reached, true);
+  const m = plan.placement.moves[0];
+  assert.ok(Math.abs(m.x - 21.3) < 1e-9 && Math.abs(m.y - 29.7) < 1e-9, "it stays where it is, off the grid: " + JSON.stringify(m));
+  assert.equal(plan.placement.rotation, 20, "facing as it does");
 });
 
 test("a unit arriving with an attached leader is measured with the leader beside it", () => {

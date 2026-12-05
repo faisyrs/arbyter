@@ -5800,26 +5800,42 @@ function* unitCandidates(state2, u, target, { boxes = [], facings, admit = null,
     const t = (a - a0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
     return models.map((m) => ({ x: m.x * c - m.y * s, y: m.x * s + m.y * c, r: m.r }));
   });
+  const onTable = isOnTable(u);
+  const shift = rotated.map((ms) => ms.map((m, i) => ({ x: m.x - models[i].x, y: m.y - models[i].y })));
+  const slack = Math.max(...shift.map((ss) => Math.min(...ss.map((v) => Math.hypot(v.x, v.y)))));
+  const movedMost = (x, y, f) => {
+    if (!onTable) return 0;
+    let most = 0;
+    for (const v of shift[f]) most = Math.max(most, Math.hypot(x - u.x + v.x, y - u.y + v.y));
+    return level(most);
+  };
+  const leastMove = (x, y) => onTable ? level(Math.max(0, Math.hypot(x - u.x, y - u.y) - slack)) : 0;
   const level = (d) => Math.round(d * 1e6) / 1e6;
-  const q = heap((p, r) => p.d < r.d || p.d === r.d && (p.t < r.t || p.t === r.t && p.k > r.k));
+  const q = heap((p, r) => p.d < r.d || p.d === r.d && (p.m < r.m || p.m === r.m && (p.t < r.t || p.t === r.t && p.k > r.k)));
   const seen = /* @__PURE__ */ new Set();
+  const square = (x, y) => {
+    const d = level(reported(target, pointBound(target, x, y, reach)));
+    q.push({ k: 0, x, y, d, m: d === 0 ? leastMove(x, y) : 0, t: minTurn });
+  };
   for (const b of boxes) {
     for (let i = Math.ceil(b.x0 / PATH_STEP - 1e-9); i * PATH_STEP <= b.x1 + 1e-9; i++)
       for (let j2 = Math.ceil(b.y0 / PATH_STEP - 1e-9); j2 * PATH_STEP <= b.y1 + 1e-9; j2++) {
         const key = i + "," + j2;
         if (seen.has(key)) continue;
         seen.add(key);
-        const x = i * PATH_STEP, y = j2 * PATH_STEP;
-        q.push({ k: 0, x, y, d: level(reported(target, pointBound(target, x, y, reach))), t: minTurn });
+        square(i * PATH_STEP, j2 * PATH_STEP);
       }
   }
+  if (onTable && !seen.has(u.x / PATH_STEP + "," + u.y / PATH_STEP) && boxes.some((b) => u.x >= b.x0 - 1e-9 && u.x <= b.x1 + 1e-9 && u.y >= b.y0 - 1e-9 && u.y <= b.y1 + 1e-9))
+    square(u.x, u.y);
   while (q.size) {
     const e = q.pop();
     if (e.k === 0) {
       angles.forEach((angle, f) => {
         let d = Infinity;
         for (const m of rotated[f]) d = Math.min(d, pointBound(target, e.x + m.x, e.y + m.y, m.r));
-        q.push({ k: 1, x: e.x, y: e.y, f, d: Math.max(e.d, level(reported(target, d))), t: turns[f] });
+        const at2 = Math.max(e.d, level(reported(target, d)));
+        q.push({ k: 1, x: e.x, y: e.y, f, d: at2, m: at2 === 0 ? movedMost(e.x, e.y, f) : 0, t: turns[f] });
       });
     } else if (e.k === 1) {
       if (admit && !admit(e.x, e.y, angles[e.f])) continue;
@@ -5829,7 +5845,7 @@ function* unitCandidates(state2, u, target, { boxes = [], facings, admit = null,
         d = membersDistance(place2(e.x, e.y, angles[e.f]).map((p) => ({ ...p.unit, x: p.x, y: p.y, angle: p.angle })), target);
         known?.set(key, d);
       }
-      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, t: e.t });
+      q.push({ k: 2, x: e.x, y: e.y, f: e.f, d: level(d), distance: d, m: level(d) === 0 ? e.m : 0, t: e.t });
     } else yield { x: e.x, y: e.y, angle: angles[e.f], distance: e.distance };
   }
 }
@@ -5854,10 +5870,11 @@ function placeCandidate(state2, u, cand, target, ctx, rulesOf = () => [], deadli
     const c = at2.get(String(p.unit) + ":" + p.mid);
     return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0;
   };
-  const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
+  const d0 = cand.distance ?? membersDistance(members, target);
+  const near2 = (d) => d0 < EPS ? d < EPS : d <= d0 + PATH_STEP + 1e-9;
   let r = fixFrom?.free ? null : fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline, fromStep: fixFrom?.step ?? 0 });
   if (r?.timedOut) return { timedOut: true, fix: { free: false, step: r.step ?? 0 } };
-  if (r?.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  if (r?.ok && !r.moved) return near2(membersDistance(members, target)) ? { state: moved, positions: r.positions } : null;
   if (!(r?.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
     r = fixUnit(moved, u.id, ctx, { rulesOf, deadline, fromStep: fixFrom?.free ? fixFrom.step : 0 });
     if (r.timedOut) return { timedOut: true, fix: { free: true, step: r.step ?? 0 } };
@@ -5868,7 +5885,7 @@ function placeCandidate(state2, u, cand, target, ctx, rulesOf = () => [], deadli
     const t = -((v.angle ?? 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), dx = p.x - v.x, dy = p.y - v.y;
     v.models[i] = { ...v.models[i], x: dx * c - dy * s, y: dx * s + dy * c };
   }
-  return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
+  return near2(membersDistance(members, target)) ? { state: moved, positions: r.positions } : null;
 }
 var GAIN_MIN = 0.1;
 var CONDITIONS = ["on_objective", "hide_from", "must_see", "cover_from"];
