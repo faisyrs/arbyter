@@ -112,17 +112,28 @@ export function applyAll(input, actions, world = {}, opts = {}) {
     touched.add(E.rootOf(state, u));
     applied.push({ op, unit: u.name, moved: E.round2(used), allowance: allow == null ? "no limit" : E.round2(allow) });
   };
-  /** The problems of unit v where a fix_unit left it, as warnings: on the battlefield (else it fails); set up this phase,
-      where it may be set up; deploying, in its deployment zone; otherwise its move, over the allowance failing unless
+  /** The problems of unit v where a fix_unit left it, as warnings: on the battlefield (else it fails); being set up, where
+      its arrival may set it up (a unit being set up by no known arrival fails); deploying, in its deployment zone; otherwise its move, over the allowance failing unless
       the overrun is allowed. */
   const checkPlaced = (v, fail) => {
     const W = Number(state.board.width), H = Number(state.board.height);
     if (E.modelPolygons(v).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
     const how = E.canonicalArrival(v.arrivalMethod), deploying = E.deploymentStatus(state).active;
-    if (!deploying && E.settingUp(state, v) && ["disembark", "drop in", "quick arrival", "deploy reserves"].includes(how)) {
-      const rule = { action: how, disembark: E.RULESET.disembark, enemy: E.RULESET.reserves.enemyDistance, edge: E.RULESET.reserves.edgeBand, engage: E.ENGAGEMENT_RANGE };
-      const e = E.placementError(state, { ...v, transportId: v.arrival?.from ?? v.transportId }, { x: v.x, y: v.y, angle: v.angle ?? 0 }, rule);
-      if (e) warnings.push(v.name + ": " + e);
+    // A unit being set up is set up again: checked as its arrival is, never as a move (its origin is where it now stands).
+    if (!deploying && E.settingUp(state, v)) {
+      const at = { x: v.x, y: v.y, angle: v.angle ?? 0 };
+      if (how === "deploy") {
+        const role = E.sideRole(state.setup, v.side), zone = m && role ? E.deploymentZone(m.features, role) : null;
+        const ww = E.whollyWithin(v, zone, at.x, at.y, at.angle);
+        if (ww === false) warnings.push(v.name + " is not wholly within the " + role + " deployment zone");
+        if (ww === null) warnings.push("Deployment zone unavailable; verify manually");
+        const e = E.placementError(state, v, at, { action: "deploy", enemy: -1 });
+        if (e) warnings.push(v.name + ": " + e);
+      } else if (["disembark", "drop in", "quick arrival", "deploy reserves"].includes(how)) {
+        const rule = { action: how, disembark: E.RULESET.disembark, enemy: E.RULESET.reserves.enemyDistance, edge: E.RULESET.reserves.edgeBand, engage: E.ENGAGEMENT_RANGE };
+        const e = E.placementError(state, { ...v, transportId: v.arrival?.from ?? v.transportId }, at, rule);
+        if (e) warnings.push(v.name + ": " + e);
+      } else fail(v.name + " is being set up, but not by a known arrival: it can't be rearranged");
       return;
     }
     if (deploying) {

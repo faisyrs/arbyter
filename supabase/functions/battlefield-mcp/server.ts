@@ -583,7 +583,7 @@ Deno.serve(async (req) => {
         if (a.on_objective === true || a.on_objective === false) conditions.on_objective = a.on_objective;
         if (a.cover_from != null) conditions.cover_from = idOf(a.cover_from);
         // The rules that lift a check, for the unit and every unit attached with it, read before the synchronous plan.
-        const group = (() => { try { return E.attachedGroup(s, u); } catch { return [u]; } })();
+        const group = E.attachedGroup(s, u);
         const ruleMap = new Map<any, any[]>();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit(s, v));
         const opts = { features: m?.features || [], rulesOf: (v: any) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 5000 };

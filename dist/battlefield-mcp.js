@@ -877,10 +877,20 @@ function applyAll(input, actions, world = {}, opts = {}) {
     const W = Number(state2.board.width), H = Number(state2.board.height);
     if (modelPolygons(v).flat().some(([x, y]) => x < 0 || x > W || y < 0 || y > H)) fail("model off the battlefield");
     const how = canonicalArrival(v.arrivalMethod), deploying = deploymentStatus(state2).active;
-    if (!deploying && settingUp(state2, v) && ["disembark", "drop in", "quick arrival", "deploy reserves"].includes(how)) {
-      const rule = { action: how, disembark: RULESET.disembark, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand, engage: ENGAGEMENT_RANGE };
-      const e = placementError(state2, { ...v, transportId: v.arrival?.from ?? v.transportId }, { x: v.x, y: v.y, angle: v.angle ?? 0 }, rule);
-      if (e) warnings.push(v.name + ": " + e);
+    if (!deploying && settingUp(state2, v)) {
+      const at3 = { x: v.x, y: v.y, angle: v.angle ?? 0 };
+      if (how === "deploy") {
+        const role = sideRole(state2.setup, v.side), zone = m && role ? deploymentZone(m.features, role) : null;
+        const ww = whollyWithin(v, zone, at3.x, at3.y, at3.angle);
+        if (ww === false) warnings.push(v.name + " is not wholly within the " + role + " deployment zone");
+        if (ww === null) warnings.push("Deployment zone unavailable; verify manually");
+        const e = placementError(state2, v, at3, { action: "deploy", enemy: -1 });
+        if (e) warnings.push(v.name + ": " + e);
+      } else if (["disembark", "drop in", "quick arrival", "deploy reserves"].includes(how)) {
+        const rule = { action: how, disembark: RULESET.disembark, enemy: RULESET.reserves.enemyDistance, edge: RULESET.reserves.edgeBand, engage: ENGAGEMENT_RANGE };
+        const e = placementError(state2, { ...v, transportId: v.arrival?.from ?? v.transportId }, at3, rule);
+        if (e) warnings.push(v.name + ": " + e);
+      } else fail(v.name + " is being set up, but not by a known arrival: it can't be rearranged");
       return;
     }
     if (deploying) {
@@ -7006,13 +7016,7 @@ Deno.serve(async (req) => {
         if (a.must_see != null) conditions.must_see = { ...a.must_see, unit: idOf(a.must_see.unit) };
         if (a.on_objective === true || a.on_objective === false) conditions.on_objective = a.on_objective;
         if (a.cover_from != null) conditions.cover_from = idOf(a.cover_from);
-        const group = (() => {
-          try {
-            return attachedGroup(s, u);
-          } catch {
-            return [u];
-          }
-        })();
+        const group = attachedGroup(s, u);
         const ruleMap = /* @__PURE__ */ new Map();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit2(s, v));
         const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 5e3 };
