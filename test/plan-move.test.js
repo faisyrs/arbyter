@@ -470,3 +470,19 @@ test("a plain move that reaches needs no Advance: min_advance is 0 and the Advan
   assert.equal(plan.min_advance, 0);
   assert.equal(plan.advance, undefined);
 });
+
+test("a unit that has Advanced is planned with its recorded roll, with no Advance table, and another roll is refused", () => {
+  const ctx = E.terrainContext([]);
+  const s0 = game([line(1, "p1", 22, 50, 3)]);
+  const s = E.applyAll(s0, [{ type: "advance", unit: 1, roll: 4 }], { terrain: ctx }).state;
+  const plan = E.planMove(s, 1, { x: 22, y: 20 }, ctx);
+  assert.equal(plan.fits, true, plan.reason);
+  assert.equal(plan.advance, undefined, "no table once the unit has Advanced");
+  assert.equal(plan.min_advance, undefined);
+  const same = E.planMove(s, 1, { x: 22, y: 20 }, ctx, { advanceRoll: 4 });
+  assert.equal(same.distance_left, plan.distance_left, "the recorded roll is the roll planned with");
+  assert.ok(Math.abs(plan.distance_left - (50 - 20 - 0.63 - 10)) <= 0.5, "a 10″ move: " + plan.distance_left);
+  assert.throws(() => E.planMove(s, 1, { x: 22, y: 20 }, ctx, { advanceRoll: 6 }), /Crew1 has Advanced with a roll of 4, not 6/);
+  const r = E.applyAll(s, plan.placement.moves, { terrain: ctx });
+  assert.deepEqual(r.warnings, []);
+});

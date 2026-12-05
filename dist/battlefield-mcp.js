@@ -5781,6 +5781,11 @@ function planMove(state2, unitId, toward, ctx, { features = [], rulesOf = () => 
   const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
   const u = knownUnit(state2, unitId);
   if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
+  if (state2.turn?.phase === "movement" && hasEffect(u, "Advanced")) {
+    const made = Number(u.bonus || 0);
+    if (advanceRoll != null && Number(advanceRoll) !== made) throw new Error(`${u.name} has Advanced with a roll of ${made}, not ${advanceRoll}`);
+    advanceRoll = made;
+  }
   const target = planTarget(state2, toward, features, u.side);
   const members = formationOf(state2, u)(u.x, u.y, u.angle ?? 0).map((p) => p.unit);
   const ids = new Set(members.map((v) => String(v.id)));

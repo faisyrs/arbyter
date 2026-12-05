@@ -1472,6 +1472,24 @@ test("to Advance: propose the Advance alone, have it approved, then plan_move wi
   }).finally(() => { db.events = events; });
 });
 
+test("plan_move for a unit that has Advanced plans with its recorded roll and refuses another", async () => {
+  await inMovement(async () => {
+    db.game.state = E.apply(db.game.state, { type: "advance", unit: "Grunts", roll: 2 }).state;
+    const plan = await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { x: 30, y: 45 } });
+    assert.equal(plan.error, undefined, plan.error);
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    assert.equal(plan.advance, undefined, "no Advance table");
+    assert.equal(plan.min_advance, undefined);
+    const same = await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { x: 30, y: 45 }, advance_roll: 2 });
+    assert.equal(same.distance_left, plan.distance_left);
+    assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { x: 30, y: 45 }, advance_roll: 5 })).error, /Grunts has Advanced with a roll of 2, not 5/);
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.moves });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+    assert.ok(r.applied.find((x) => x.op === "move").moved > 6, "the move uses the Advance: " + JSON.stringify(r.applied));
+  });
+});
+
 test("propose_changes takes a fix_unit, checked like a move", async () => {
   await inMovement(async () => {
     const u = db.game.state.units.find((v) => v.name === "Grunts");

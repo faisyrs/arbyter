@@ -7,7 +7,7 @@ import { EPS, attachedPositions, endTerrainIssues, insidePoly, modelCenter, mode
 import { findUnit, unitMembers } from "./datasheets.js";
 import { fixUnit } from "./fix.js";
 import { PATH_FACINGS, PATH_STEP, reachMap, withinReach } from "./pathgrid.js";
-import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, allowance, isOnTable } from "./state.js";
+import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, allowance, hasEffect, isOnTable } from "./state.js";
 import { engagedUnits, markArrival, objectivesFromFeatures, onObjective, placementError, walkedOnThisTurn } from "./board.js";
 import { END_ENGAGED_KINDS, legIssues, moveCheck, moveLifts, moveType } from "./routes.js";
 import { terrainLabels } from "./terrain.js";
@@ -383,7 +383,8 @@ function groupFailures(state, ctx, placed, conds, features) {
  * using the whole allowance. Candidates (unitCandidates) are tried nearest first. Each is pruned by every model's reach
  * map, placed by placeCandidate, held to `conditions` (as conditionFailures takes them), then confirmed: each model's
  * route (its centre's length within the allowance) and moveCheck on every member, with no problem. `advanceRoll` adds an
- * Advance of that roll; without one, `advance` gives the distance left for each roll from 1 up to the lowest that
+ * Advance of that roll; a unit that has Advanced this phase is planned with the roll it made (another `advanceRoll`
+ * throws), with no table. Without one, `advance` gives the distance left for each roll from 1 up to the lowest that
  * reaches the target (`min_advance`), or to 6 + `advanceBonus` when none does; when the plain move reaches, there is no
  * table and `min_advance` is 0. No dice are rolled and `state` is not changed. One clock of `budgetMs` covers
  * everything; when it runs out the answer is the best found, with `complete` false, and `fits` is null (not known),
@@ -404,6 +405,12 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
   const u = knownUnit(state, unitId);
   if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
+  // A unit that has Advanced this phase moves with the roll it made: that roll is planned with, and no other.
+  if (state.turn?.phase === "movement" && hasEffect(u, "Advanced")) {
+    const made = Number(u.bonus || 0);
+    if (advanceRoll != null && Number(advanceRoll) !== made) throw new Error(`${u.name} has Advanced with a roll of ${made}, not ${advanceRoll}`);
+    advanceRoll = made;
+  }
   const target = planTarget(state, toward, features, u.side);
   const members = formationOf(state, u)(u.x, u.y, u.angle ?? 0).map((p) => p.unit);
   const ids = new Set(members.map((v) => String(v.id)));
