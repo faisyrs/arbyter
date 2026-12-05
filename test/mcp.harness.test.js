@@ -1439,6 +1439,22 @@ test("plan_move and plan_arrival plan within 1.2 seconds, inside the edge functi
   assert.doesNotMatch(docs, /5 seconds/);
 });
 
+test("plan_arrival for a disembark with a leader whose models had to be rearranged is proposed with no warnings", async () => {
+  await inMovement(async () => {
+    const plan = await call("plan_arrival", { game_id: "g1", unit: "Bosses", method: "disembark", near: { x: 40, y: 45 } });
+    assert.equal(plan.fits, true, JSON.stringify(plan));
+    assert.deepEqual(plan.placement.changes.map((c) => c.op), ["location", "fix_unit"], "the unit and its leader are rearranged");
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.changes });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.warnings, []);
+  }, (st) => {
+    Object.assign(st.units.find((v) => v.name === "Truck"), { x: 22, y: 45, diam: undefined, footprint: { kind: "hull", w: 101.6, l: 71.12 } });
+    const b = st.units.find((v) => v.name === "Bosses");
+    Object.assign(b, { locationState: "embarked", transportId: 3, models: Array.from({ length: 10 }, (_, i) => ({ x: (i - 4.5) * 1.4, y: 0 })) });
+    st.units.push(inf(7, "p1", 0, 0, 1, { name: "Chief", locationState: "embarked", transportId: 3, attachedTo: 4, models: [{ x: 0, y: 0 }] }));
+  });
+});
+
 test("plan_move refuses a target that is the unit itself, an unknown unit or one off the table, and a unit off the table", async () => {
   await inMovement(async () => {
     assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: "Grunts" })).error, /toward itself/);

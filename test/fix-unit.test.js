@@ -420,3 +420,12 @@ test("a fix_unit of a unit just arriving warns when it sets a model on terrain i
   const r = E.apply(t.state, { type: "fix_unit", unit: 1, positions: [{ unit: 1, mid: 1, x: 20, y: 30 }, { unit: 1, mid: 2, x: 23, y: 36 }] }, { terrain: ctx });
   assert.ok(r.warnings.some((w) => /^Crew1: .*end.* solid terrain/.test(w)), JSON.stringify(r.warnings));
 });
+
+test("during deployment, a fix_unit after a unit is deployed onto terrain it may not end on keeps the warning", () => {
+  const ctx = E.terrainContext([], [{ kind: "solid", polygon: [[15, 0], [17, 0], [17, 20], [15, 20]] }]);
+  const d = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [inf(1, "p1", 10, 10, 1), inf(2, "p1", 0, 0, 2, { locationState: "undeployed" })] });
+  const s = E.apply(d, { type: "start_deployment", attacker: "p1" }).state;
+  assert.ok(E.deploymentStatus(s).active);
+  const r = E.applyAll(s, [{ type: "deploy", unit: 2, action: "deploy", x: 16, y: 10 }, { type: "fix_unit", unit: 2, positions: [{ unit: 2, mid: 1, x: 16, y: 10 }, { unit: 2, mid: 2, x: 16, y: 11.5 }] }], { terrain: ctx });
+  assert.ok(r.warnings.some((w) => /^Crew2: .*solid terrain/.test(w)), JSON.stringify(r.warnings));
+});

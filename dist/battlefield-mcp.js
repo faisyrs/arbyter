@@ -1162,7 +1162,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
               if (e) warnings.push(w.name + ": " + e);
             }
             for (const t of terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
-            setUpWarnings.set(String(w.id), warnings.slice(from));
+            if (action !== "deploy") setUpWarnings.set(String(w.id), warnings.slice(from));
             w.x = q.x;
             w.y = q.y;
             w.angle = q.angle;
