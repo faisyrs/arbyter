@@ -1199,7 +1199,8 @@ window.finishRoute = (d) => {
       const rest = l.slice(k), from = l[k - 1];
       // A model the drag left where it was adds nothing.
       if (from && rest.every((p) => Math.hypot(p[0] - from[0], p[1] - from[1]) < 0.01)) return [];
-      return rest.map((p) => [E.round2(p[0]), E.round2(p[1])]);
+      // Each corner keeps the model's facing there, so a hull that turned replays turning.
+      return rest.map((p) => (p.length > 2 && Number.isFinite(p[2]) ? [E.round2(p[0]), E.round2(p[1]), E.round2(p[2])] : [E.round2(p[0]), E.round2(p[1])]));
     }));
   }
   return added;

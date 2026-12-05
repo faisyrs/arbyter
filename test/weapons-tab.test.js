@@ -588,7 +588,7 @@ test("a board drag's journal entry carries each model's corners, as an AI's move
   const added = finish({ id: 1, raw: [{ id: 1, paths: [path(0), path(1.4)] }] });
   const corners = added.get(1);
   assert.equal(corners.length, 2);
-  assert.ok(corners.every((l) => l.length >= 2 && l.every((p) => p.length === 2)), JSON.stringify(corners));
+  assert.ok(corners.every((l) => l.length >= 2 && l.every((p) => p.length === 3 && p[2] === 0)), "each corner with its facing: " + JSON.stringify(corners));
   const journal = { journal: [] };
   const record = bind(sourceOf(hudText(), "function recordGesture("), "recordGesture", { unitById: () => u, replay: null, E, loadedMetadata: journal });
   record(1, "move", { model_routes: corners });
@@ -597,6 +597,29 @@ test("a board drag's journal entry carries each model's corners, as an AI's move
   // Applied to the state before the drag, the journalled action draws the same route.
   const r = E.apply(before, a, { terrain: ctx }, { allow_overrun: true }).state.units[0];
   assert.deepEqual(r.routes.map((l) => l.map((p) => [E.round2(p[0]), E.round2(p[1])])), u.routes.map((l) => l.map((p) => [E.round2(p[0]), E.round2(p[1])])));
+});
+
+test("a turning drag of a hull is recorded with its facing at each corner, so replaying it turns the same way", async () => {
+  const E = await import("../js/engine.js");
+  const hull = { id: 1, name: "Tank", side: "p1", x: 10, y: 10, angle: 0, move: 12, bonus: 0, vehicle: true, keywords: ["VEHICLE"], footprint: { kind: "hull", w: 101.6, l: 71.12 }, locationState: "deployed", models: [{ x: 0, y: 0 }] };
+  const s = E.upgradeState({ version: 2, board: { width: 44, height: 60 }, setup: { players: { p1: { role: "attacker" }, p2: { role: "defender" } } }, units: [hull] });
+  s.turn = { round: 2, active: "p1", first: "p1", phase: "movement", started: true };
+  E.resetOrigin(s.units[0]);
+  const before = structuredClone(s);
+  // A wall either side of a gap the hull only fits through turned side-on.
+  const walls = [[0, 15.5, 8.4, 16.5], [11.6, 15.5, 44, 16.5]].map(([x0, y0, x1, y1], i) => ({ feature_id: "w" + i, feature_type: "solid", geometry: { type: "Polygon", coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]] } }));
+  const ctx = E.terrainContext(walls);
+  const u = s.units[0];
+  u.x = 10; u.y = 22; u.angle = 0;
+  const path = [[10, 10, 0], [10, 13, 90], [10, 19, 90], [10, 22, 0]];
+  const finish = bind(sourceOf(hudText(), "window.finishRoute = "), "window.finishRoute", { window: {}, replay: null, E, moveRules: { ready: true }, gs: () => s, terrain: () => ctx, unitById: (id) => s.units.find((v) => v.id === id), liftsFor: () => new Set() });
+  const corners = finish({ id: 1, raw: [{ id: 1, paths: [path], skipFix: true }], skipFix: true }).get(1);
+  assert.ok(corners[0].some((p) => p[2] === 90), "the turn is kept: " + JSON.stringify(corners));
+  const journal = { journal: [] };
+  bind(sourceOf(hudText(), "function recordGesture("), "recordGesture", { unitById: () => u, replay: null, E, loadedMetadata: journal })(1, "move", { model_routes: corners });
+  const r = E.apply(before, journal.journal[0].action, { terrain: ctx });
+  assert.deepEqual(r.warnings, [], "replayed, the hull turns through the gap");
+  assert.deepEqual(r.state.units[0].routes[0].map((p) => p.map(E.round2)), u.routes[0].map((p) => p.map(E.round2)));
 });
 
 test("while the rules load or after they failed, the board takes no game action at all, and says so at most once every 2 s", async () => {
