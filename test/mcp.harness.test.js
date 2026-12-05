@@ -1427,18 +1427,21 @@ test("a hull that turns through a gap, planned by plan_move, is proposed with no
   } finally { db.features = features; }
 });
 
-test("to Advance: propose the Advance alone, plan_move with its roll, then propose the Advance and the moves together", async () => {
+test("to Advance: propose the Advance alone, have it approved, then plan_move with its roll and propose the moves", async () => {
+  const events = db.events.slice();
   await inMovement(async () => {
     const adv = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }] });
     assert.equal(adv.error, undefined, adv.error);
     const roll = adv.applied.find((x) => x.op === "advance").roll;
+    const ok = await call("commit_move", { proposal_id: adv.proposal_id, approved: true, expected_revision: adv.based_on_revision });
+    assert.equal(ok.error, undefined, ok.error);
     const plan = await call("plan_move", { game_id: "g1", unit: "Grunts", toward: { x: 30, y: 45 }, advance_roll: roll });
     assert.equal(plan.fits, true, JSON.stringify(plan));
-    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }, ...plan.placement.moves] });
+    const r = await call("propose_changes", { game_id: "g1", changes: plan.placement.moves });
     assert.equal(r.error, undefined, r.error);
-    assert.equal(r.applied.find((x) => x.op === "advance").roll, roll, "the same revision rolls the same");
     assert.deepEqual(r.warnings, []);
-  });
+    assert.ok(r.applied.find((x) => x.op === "move").moved > 6, "the move uses the Advance: " + JSON.stringify(r.applied));
+  }).finally(() => { db.events = events; });
 });
 
 test("propose_changes takes a fix_unit, checked like a move", async () => {

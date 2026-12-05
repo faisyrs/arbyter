@@ -134,9 +134,8 @@ rolled, and each search has 5 seconds.
   at_least = 1, range?}`: that many of the unit's models see a model of it), `sees` (a must_see on that unit),
   `on_objective` (`true`, `false` or `"either"`), `cover_from` (every model of that unit that sees the unit sees it in
   cover).
-- `advance_roll` plans the move after an Advance of that roll. To Advance, propose the Advance alone to learn its roll,
-  call `plan_move` with it, then propose the Advance and the planned moves together: proposing again on the same
-  revision rolls the same.
+- `advance_roll` plans the move after an Advance of that roll. To Advance, propose the Advance alone and wait until the
+  player approves it (`get_events_since`); then call `plan_move` with its roll and propose the planned moves.
 
 The answer:
 
