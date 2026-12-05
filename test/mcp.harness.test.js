@@ -1429,14 +1429,17 @@ test("plan_arrival for a unit with a leader whose models had to be rearranged is
   });
 });
 
-test("plan_move and plan_arrival plan within 1.2 seconds, inside the edge function's 2-second CPU limit, and the docs say so", async () => {
+test("plan_move and plan_arrival plan with the CPU the call has left inside the edge function's 2-second limit, and the docs say so", async () => {
   const { readFileSync } = await import("node:fs");
   const server = readFileSync(new URL("../supabase/functions/battlefield-mcp/server.ts", import.meta.url), "utf8");
-  const budgets = [...server.matchAll(/budgetMs: (\d+)/g)].map((m) => Number(m[1]));
-  assert.deepEqual(budgets, [1200], "one budget, for both tools");
+  const k = Object.fromEntries([...server.matchAll(/(CPU_LIMIT_MS|PLAN_MARGIN_MS|PLAN_MIN_MS|PLAN_MAX_MS) = (\d+)/g)].map((m) => [m[1], Number(m[2])]));
+  assert.equal(k.CPU_LIMIT_MS, 2000);
+  assert.ok(k.PLAN_MAX_MS + k.PLAN_MARGIN_MS <= k.CPU_LIMIT_MS, "a plan on a fresh call stays inside the limit");
+  assert.ok(k.PLAN_MIN_MS < k.PLAN_MAX_MS);
+  assert.equal([...server.matchAll(/budgetMs: \d+/g)].length, 0, "no fixed budget");
   const docs = readFileSync(new URL("../MCP.md", import.meta.url), "utf8");
-  assert.match(docs, /each search has 1\.2 seconds/);
-  assert.doesNotMatch(docs, /5 seconds/);
+  assert.match(docs, /each search has the CPU time the call has left/);
+  assert.doesNotMatch(docs, /5 seconds|1\.2 seconds/);
 });
 
 test("plan_arrival for a disembark with a leader whose models had to be rearranged is proposed with no warnings", async () => {

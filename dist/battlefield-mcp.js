@@ -6561,15 +6561,30 @@ var tools = [
 var headers = { "Content-Type": "application/json", "MCP-Protocol-Version": "2025-03-26", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization,content-type,mcp-protocol-version,accept", "Access-Control-Allow-Methods": "POST,GET,OPTIONS" };
 var j = (v, status = 200) => new Response(JSON.stringify(v), { status, headers });
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var CPU_LIMIT_MS = 2e3;
+var PLAN_MARGIN_MS = 300;
+var PLAN_MIN_MS = 200;
+var PLAN_MAX_MS = 1500;
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return j({});
   if (req.method === "GET") return j({ name: "grim-dark-battles-mcp", status: "ready", version: "0.2.0" });
   if (req.method !== "POST") return j({ error: "Method not allowed" }, 405);
   const auth = req.headers.get("authorization") || "";
   if (!auth.startsWith("Bearer ")) return j({ error: "Bearer user access token required" }, 401);
+  const started = performance.now();
+  let waited = 0, waiting = 0, waitFrom = 0;
+  const wait = async (p) => {
+    if (waiting++ === 0) waitFrom = performance.now();
+    try {
+      return await p;
+    } finally {
+      if (--waiting === 0) waited += performance.now() - waitFrom;
+    }
+  };
+  const cpuSoFar = () => performance.now() - started - waited - (waiting ? performance.now() - waitFrom : 0);
   const api = async (path, init = {}) => {
-    const r = await fetch(URL_BASE + "/rest/v1/" + path, { ...init, headers: { apikey: PUBLIC_KEY, authorization: auth, "content-type": "application/json", prefer: "return=representation", ...init.headers || {} } });
-    const raw = await r.text();
+    const r = await wait(fetch(URL_BASE + "/rest/v1/" + path, { ...init, headers: { apikey: PUBLIC_KEY, authorization: auth, "content-type": "application/json", prefer: "return=representation", ...init.headers || {} } }));
+    const raw = await wait(r.text());
     let data;
     try {
       data = JSON.parse(raw);
@@ -7113,8 +7128,10 @@ Deno.serve(async (req) => {
         const group = attachedGroup(s, u);
         const ruleMap = /* @__PURE__ */ new Map();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit2(s, v));
-        const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 1200 };
+        const before = cpuSoFar(), budgetMs = Math.round(Math.min(PLAN_MAX_MS, Math.max(PLAN_MIN_MS, CPU_LIMIT_MS - PLAN_MARGIN_MS - before)));
+        const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs };
         const plan = name === "plan_move" ? planMove(s, u.id, target(a.toward), ctx, { ...opts, advanceRoll: a.advance_roll ?? null }) : planArrival(s, u.id, a.method, ctx, { ...opts, near: target(a.near), sees: a.sees == null ? null : idOf(a.sees) });
+        console.log(`${name}: ${Math.round(before)} ms CPU before planning, ${budgetMs} ms to plan, ${Math.round(cpuSoFar())} ms after`);
         const asOp = (list) => list.map(({ type, ...c }) => ({ op: type, ...c }));
         if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);
         if (plan.placement?.changes) plan.placement.changes = asOp(plan.placement.changes);

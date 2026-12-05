@@ -112,6 +112,8 @@ const headers = { "Content-Type": "application/json", "MCP-Protocol-Version": "2
 const j = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers });
 const result = (v: unknown) => ({ content: [{ type: "text", text: JSON.stringify(v) }] });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// CPU per call: the edge function's limit, and what a plan may use of it (the rest is for reading the game and answering).
+const CPU_LIMIT_MS = 2000, PLAN_MARGIN_MS = 300, PLAN_MIN_MS = 200, PLAN_MAX_MS = 1500;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return j({});
@@ -119,9 +121,18 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return j({ error: "Method not allowed" }, 405);
   const auth = req.headers.get("authorization") || "";
   if (!auth.startsWith("Bearer ")) return j({ error: "Bearer user access token required" }, 401);
+  // The edge function may spend 2 s of CPU per call; waiting on the database doesn't count. This call's CPU so far is
+  // its time less the time spent waiting (one wait at a time, however many requests are in flight).
+  const started = performance.now();
+  let waited = 0, waiting = 0, waitFrom = 0;
+  const wait = async <T>(p: Promise<T>): Promise<T> => {
+    if (waiting++ === 0) waitFrom = performance.now();
+    try { return await p; } finally { if (--waiting === 0) waited += performance.now() - waitFrom; }
+  };
+  const cpuSoFar = () => performance.now() - started - waited - (waiting ? performance.now() - waitFrom : 0);
   const api = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(URL_BASE + "/rest/v1/" + path, { ...init, headers: { apikey: PUBLIC_KEY, authorization: auth, "content-type": "application/json", prefer: "return=representation", ...(init.headers || {}) } });
-    const raw = await r.text();
+    const r = await wait(fetch(URL_BASE + "/rest/v1/" + path, { ...init, headers: { apikey: PUBLIC_KEY, authorization: auth, "content-type": "application/json", prefer: "return=representation", ...(init.headers || {}) } }));
+    const raw = await wait(r.text());
     let data; try { data = JSON.parse(raw); } catch { data = raw; }
     if (!r.ok) throw Error("Database " + r.status + ": " + (typeof data === "object" ? data.message || JSON.stringify(data) : data));
     return data;
@@ -586,11 +597,14 @@ Deno.serve(async (req) => {
         const group = E.attachedGroup(s, u);
         const ruleMap = new Map<any, any[]>();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit(s, v));
-        const opts = { features: m?.features || [], rulesOf: (v: any) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 1200 };
+        // The plan gets the CPU the call has left, short of the limit by PLAN_MARGIN_MS for the answer.
+        const before = cpuSoFar(), budgetMs = Math.round(Math.min(PLAN_MAX_MS, Math.max(PLAN_MIN_MS, CPU_LIMIT_MS - PLAN_MARGIN_MS - before)));
+        const opts = { features: m?.features || [], rulesOf: (v: any) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs };
         const plan: any = name === "plan_move"
           ? E.planMove(s, u.id, target(a.toward), ctx, { ...opts, advanceRoll: a.advance_roll ?? null })
           : E.planArrival(s, u.id, a.method, ctx, { ...opts, near: target(a.near), sees: a.sees == null ? null : idOf(a.sees) });
         // Changes as propose_changes takes them: op for the engine's type.
+        console.log(`${name}: ${Math.round(before)} ms CPU before planning, ${budgetMs} ms to plan, ${Math.round(cpuSoFar())} ms after`);
         const asOp = (list: any[]) => list.map(({ type, ...c }: any) => ({ op: type, ...c }));
         if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);
         if (plan.placement?.changes) plan.placement.changes = asOp(plan.placement.changes);
