@@ -1189,6 +1189,8 @@ window.finishRoute = (d) => {
     if (!u || u.placing || !E.isOnTable(u)) continue;
     const lifted = liftsFor(u), before = Array.isArray(u.routes) && u.routes.length === u.models.length ? u.routes : E.routesOf(u).map((l) => l.slice(0, 1));
     E.extendRoutes(u, r.paths);
+    // A model dropped straight across what it can't cross goes round it, if it can within its move; Ctrl skips this.
+    if (!d.skipFix) for (const [i, route] of E.routeDrop(st, u, ctx, { lifted })) u.routes[i] = route;
     E.tidyRoutes(st, u, ctx, lifted);
     added.set(u.id, u.routes.map((l, i) => {
       const old = before[i] || [];

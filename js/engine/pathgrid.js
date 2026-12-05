@@ -1,7 +1,7 @@
 // Engine module: pathgrid. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
-import { isOnTable } from "./state.js";
+import { allowance, isOnTable } from "./state.js";
 import { EPS, convexHull, modelCenter, modelDims, modelPolygon, pieceList, polyDistance } from "./geometry.js";
-import { canCrossDense, canCrossSolid, legLegal, legSteps, localBase, place, tidyPath } from "./routes.js";
+import { canCrossDense, canCrossSolid, legLegal, legSteps, localBase, place, routesOf, tidyPath } from "./routes.js";
 
 /* The route finder. A model's poses lie on a grid: its centre on PATH_STEP squares, its heading one of PATH_FACINGS
    facings (a round base needs only one). A pose is open when its base meets nothing the model may not cross. A search
@@ -482,4 +482,29 @@ export function findRoute(state, u, mi, goal, ctx, opts = {}) {
   }
   if (!s.map.complete) return { route: null, reason: "the search ran out of time" };
   return { route: null, reason: blockedReason(s, goal) };
+}
+
+/* ---------- routing a dropped model ---------- */
+
+/** Routes round what a dropped model can't cross, as Map<model index, [x, y, angle] corners>. A model is routed when
+    its route, tidied, is one leg from its start to where it was dropped and that leg is not legal: a model the player
+    took round by hand keeps its corners. The route starts where the route starts and ends where the model stands, every
+    leg legal, its centre no longer than allowance(u). A model with no such route found within `budgetMs` (one clock for
+    the whole unit) is left out, as is every model of a unit with no allowance. */
+export function routeDrop(state, u, ctx, { lifted = new Set(), budgetMs = 150 } = {}) {
+  const out = new Map(), deadline = Date.now() + budgetMs, max = allowance(u);
+  if (max == null || !isOnTable(u)) return out;
+  routesOf(u).forEach((route, mi) => {
+    const m = u.models[mi];
+    if (!m || m.slain || Date.now() >= deadline || route.length < 2) return;
+    const tidy = tidyPath(state, u, mi, route, ctx, lifted);
+    if (tidy.length !== 2 || legLegal(state, u, mi, tidy[0], tidy[1], ctx, lifted)) return;
+    // The search runs from the model standing at the start of its route.
+    const [x, y, angle] = tidy[0], now = tidy[1];
+    const v = { ...u, x, y, angle, models: u.models.map((n, k) => (k === mi ? { ...n, x: 0, y: 0 } : n)) };
+    const map = reachMap(state, v, mi, ctx, { lifted, maxCost: max, deadline });
+    const r = map.routeTo(...now);
+    if (r && lengthOf(r) <= max + EPS) out.set(mi, r);
+  });
+  return out;
 }
