@@ -59,7 +59,7 @@ const changeSchema = {
     mission: { type: "string", description: "score: mission card name to mark a condition on the round score sheet" }, index: { type: "integer", description: "score: condition index on that card" }, vp: { type: "number", description: "score: VP per count for that condition" }, n: { type: "integer", description: "score: count (1 for yes/no conditions, 0 clears)" },
     to: { type: "string", description: "phase: 'next' or a phase name" }, round: { type: "integer" }, active: SIDE,
     fields: { type: "object", description: "set: {wounds, oc, keywords, datasheet, loadout, move}" },
-    disembark: { type: "number", description: "disembark: max distance from transport (default 3)" }, enemy: { type: "number", description: "ingress (drop in/quick arrival/deploy reserves): must be MORE than this from enemies (default 8)" }, edge: { type: "number" }, engage: { type: "number", description: "disembark: must not be within this of enemies (engagement range, default 2)" },
+    disembark: { type: "number", description: "disembark: max distance from transport (default 3)" }, enemy: { type: "number", description: "ingress (drop in/quick arrival/deploy reserves): must be MORE than this from enemies (default 8)" }, edge: { type: "number", description: "deploy reserves (walk on), and disembarking from a transport that walked on this turn: wholly within this of one battlefield edge (default 6)" }, engage: { type: "number", description: "disembark: must not be within this of enemies (engagement range, default 2)" },
   },
 };
 

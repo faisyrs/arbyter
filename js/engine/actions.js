@@ -285,11 +285,11 @@ export function applyAll(input, actions, world = {}, opts = {}) {
               const e = E.placementError(state, w, q, { action: "deploy", enemy: -1 });
               if (e) warnings.push(w.name + ": " + e);
             } else {
-              const e = E.placementError(state, w, q, { action, disembark: c.disembark ?? 3, enemy: c.enemy ?? 8, edge: c.edge ?? 6, engage: c.engage ?? E.ENGAGEMENT_RANGE });
+              const e = E.placementError(state, w, q, { action, disembark: c.disembark ?? E.RULESET.disembark, enemy: c.enemy ?? E.RULESET.reserves.enemyDistance, edge: c.edge ?? E.RULESET.reserves.edgeBand, engage: c.engage ?? E.ENGAGEMENT_RANGE });
               if (e) warnings.push(w.name + ": " + e);
             }
             for (const t of E.terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
-            w.x = q.x; w.y = q.y; w.angle = q.angle; w.locationState = "deployed"; w.arrivalMethod = action; delete w.transportId; delete w.needsEmergencyDisembark;
+            w.x = q.x; w.y = q.y; w.angle = q.angle; w.locationState = "deployed"; E.markArrival(state, w, action, action === "disembark" ? w.transportId : null); delete w.transportId; delete w.needsEmergencyDisembark;
             if (w !== u) { E.resetOrigin(w); applied.push({ op, unit: w.name, action, status: "deployed", attachedTo: u.name, x: E.round2(q.x), y: E.round2(q.y) }); }
           }
         } else fail("unknown action " + action);

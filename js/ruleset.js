@@ -13,7 +13,8 @@ export const RULESET = Object.freeze({
   objectiveMarkerMm: 40,           // objective marker diameter
   critOn: 6,                       // unmodified roll that is a critical hit or wound
   coherency: Object.freeze({ range: 2, maxSpread: 8 }), // every model within range of another model of its unit; no two models more than maxSpread apart
-  reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),               // arrival round and keep-out (inches)
+  reserves: Object.freeze({ fromRound: 2, enemyDistance: 8, edgeBand: 6 }),   // arrival round, keep-out from enemies, and the band a walk-on stays wholly within (inches)
+  disembark: 3,                    // a disembarking unit is set up wholly within this of its transport (inches)
   cpPerRoundCap: 3,                // Command points a side may gain in one battle round (the command phases' CP included)
   cpPerCommandPhase: 1,            // Command points each side gains at the start of every command phase (both players')
   chargeRange: 12,                 // targets a charge can be declared against (inches)

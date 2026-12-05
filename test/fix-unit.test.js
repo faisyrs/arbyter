@@ -266,7 +266,7 @@ test("an engagement with a second enemy unit of the same name is new, and is rep
   // place in range of the first Twin but not the second, so the fix cannot get it out.
   const ctx = E.terrainContext([{ feature_id: "s", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(10, 20, 21, 40)] } }]);
   const s = started([inf(1, "p1", 18.5, 31.5, 1), inf(2, "p2", 20, 30, 1, { name: "Twin" }), inf(3, "p2", 22.6, 30, 1, { name: "Twin" })]);
-  moveTo(s, 1, 21.8, 32.3, [[0, 0]]);
+  moveTo(s, 1, 21.8, 32.3, [[0, 0]]).moveKind = "move"; // a move that may stay in the combat it began in (not a Fall Back)
   const r = E.fixUnit(s, 1, ctx);
   assert.equal(r.ok, false);
   assert.ok(r.issues.some((i) => /ends within 2″ of Twin/.test(i.text)), JSON.stringify(r.issues));

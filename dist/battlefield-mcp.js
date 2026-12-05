@@ -17,8 +17,10 @@ var RULESET = Object.freeze({
   // unmodified roll that is a critical hit or wound
   coherency: Object.freeze({ range: 2, maxSpread: 8 }),
   // every model within range of another model of its unit; no two models more than maxSpread apart
-  reserves: Object.freeze({ fromRound: 2, enemyDistance: 8 }),
-  // arrival round and keep-out (inches)
+  reserves: Object.freeze({ fromRound: 2, enemyDistance: 8, edgeBand: 6 }),
+  // arrival round, keep-out from enemies, and the band a walk-on stays wholly within (inches)
+  disembark: 3,
+  // a disembarking unit is set up wholly within this of its transport (inches)
   cpPerRoundCap: 3,
   // Command points a side may gain in one battle round (the command phases' CP included)
   cpPerCommandPhase: 1,
@@ -1065,7 +1067,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
               const e = placementError(state2, w, q, { action: "deploy", enemy: -1 });
               if (e) warnings.push(w.name + ": " + e);
             } else {
-              const e = placementError(state2, w, q, { action, disembark: c.disembark ?? 3, enemy: c.enemy ?? 8, edge: c.edge ?? 6, engage: c.engage ?? ENGAGEMENT_RANGE });
+              const e = placementError(state2, w, q, { action, disembark: c.disembark ?? RULESET.disembark, enemy: c.enemy ?? RULESET.reserves.enemyDistance, edge: c.edge ?? RULESET.reserves.edgeBand, engage: c.engage ?? ENGAGEMENT_RANGE });
               if (e) warnings.push(w.name + ": " + e);
             }
             for (const t of terrainMoveIssues(ctx, { ...w, keywords: ["INFANTRY"] }, q.x, q.y, q.angle)) if (t.includes("end")) warnings.push(w.name + ": " + t);
@@ -1073,7 +1075,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
             w.y = q.y;
             w.angle = q.angle;
             w.locationState = "deployed";
-            w.arrivalMethod = action;
+            markArrival(state2, w, action, action === "disembark" ? w.transportId : null);
             delete w.transportId;
             delete w.needsEmergencyDisembark;
             if (w !== u) {
@@ -3234,6 +3236,17 @@ var anyWithin = (as, bs, d, cmp) => as.some((a) => bs.some((b) => {
   const dist = polyDistance(a.poly, b.poly);
   return cmp === "<" ? dist < d : dist <= d;
 }));
+function markArrival(state2, u, method, from) {
+  const t = state2.turn || {};
+  u.arrivalMethod = method;
+  u.arrival = { round: t.round ?? null, active: t.active ?? null, phase: t.phase ?? null, ...from != null ? { from: String(from) } : {} };
+}
+function arrivedThisTurn(state2, u, samePhase = false) {
+  const a = u?.arrival, t = state2.turn || {};
+  return !!a && a.round === (t.round ?? null) && a.active === (t.active ?? null) && (!samePhase || a.phase === (t.phase ?? null));
+}
+var walkedOnThisTurn = (state2, v) => canonicalArrival(v?.arrivalMethod) === "deploy reserves" && arrivedThisTurn(state2, v);
+var edgeDistances = (W, H) => [(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]];
 function placementError(state2, u, p, rule) {
   const W = Number(state2.board?.width || 44), H = Number(state2.board?.height || 60);
   const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat(), own = boxed2(polys);
@@ -3244,11 +3257,14 @@ function placementError(state2, u, p, rule) {
     if (!carrier) return "Transport is not deployed.";
     const hull = modelPolygons(carrier);
     if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "\u2033 of transport.";
+    const band = rule.edge ?? RULESET.reserves.edgeBand;
+    if (walkedOnThisTurn(state2, carrier) && !edgeDistances(W, H).some((f) => points.every((q) => f(q) <= band + 1e-6)))
+      return "Entire unit must be wholly within " + band + "\u2033 of one battlefield edge: its transport walked on this turn.";
     const er = rule.engage ?? ENGAGEMENT_RANGE;
     for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
       if (anyWithin(own, boxed2(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "\u2033) of " + v.name + ".";
   } else {
-    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
+    if (rule.action === "deploy reserves" && !edgeDistances(W, H).some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
       return "Entire unit must be wholly within " + rule.edge + "\u2033 of one battlefield edge.";
     for (const v of units.filter((v2) => v2.side !== u.side && v2.locationState === "deployed"))
       if (anyWithin(own, boxed2(modelPolygons(v)), rule.enemy + EPS, "<=")) return "Too close to " + v.name + " (must be more than " + rule.enemy + "\u2033).";
@@ -4506,7 +4522,7 @@ var changeSchema = {
     fields: { type: "object", description: "set: {wounds, oc, keywords, datasheet, loadout, move}" },
     disembark: { type: "number", description: "disembark: max distance from transport (default 3)" },
     enemy: { type: "number", description: "ingress (drop in/quick arrival/deploy reserves): must be MORE than this from enemies (default 8)" },
-    edge: { type: "number" },
+    edge: { type: "number", description: "deploy reserves (walk on), and disembarking from a transport that walked on this turn: wholly within this of one battlefield edge (default 6)" },
     engage: { type: "number", description: "disembark: must not be within this of enemies (engagement range, default 2)" }
   }
 };

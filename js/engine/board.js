@@ -5,6 +5,7 @@ import { attachedGroup, rootOf, unitMembers } from "./datasheets.js";
 import { ENGAGEMENT_RANGE, OBJECTIVE_MARKER_MM, OBJECTIVE_RANGE, deploymentStatus, hasEffect, isOnTable } from "./state.js";
 import { awayFromStart, moveCheck } from "./routes.js";
 import { meleeReach } from "./firing.js";
+import { canonicalArrival } from "./vocabulary.js";
 
 /* ---------- objectives ---------- */
 
@@ -116,6 +117,23 @@ const anyWithin = (as, bs, d, cmp) => as.some((a) => bs.some((b) => {
   const dist = polyDistance(a.poly, b.poly);
   return cmp === "<" ? dist < d : dist <= d;
 }));
+/** Record how and when a unit came onto the table: its method (deploy, disembark, drop in, quick arrival, deploy
+    reserves), the battle round, active side and phase, and (disembarking) the transport it left. */
+export function markArrival(state, u, method, from) {
+  const t = state.turn || {};
+  u.arrivalMethod = method;
+  u.arrival = { round: t.round ?? null, active: t.active ?? null, phase: t.phase ?? null, ...(from != null ? { from: String(from) } : {}) };
+}
+/** Did unit u come onto the table this turn (and, with samePhase, this phase)? */
+export function arrivedThisTurn(state, u, samePhase = false) {
+  const a = u?.arrival, t = state.turn || {};
+  return !!a && a.round === (t.round ?? null) && a.active === (t.active ?? null) && (!samePhase || a.phase === (t.phase ?? null));
+}
+/** Did unit v walk on from a battlefield edge this turn? A unit disembarking from it stays within the same edge band. */
+export const walkedOnThisTurn = (state, v) => canonicalArrival(v?.arrivalMethod) === "deploy reserves" && arrivedThisTurn(state, v);
+/** The battlefield's four edges as distance functions of a point [x, y]. */
+export const edgeDistances = (W, H) => [(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]];
+
 export function placementError(state, u, p, rule) {
   const W = Number(state.board?.width || 44), H = Number(state.board?.height || 60);
   const polys = modelPolygons(u, p.x, p.y, p.angle ?? u.angle ?? 0), points = polys.flat(), own = boxed(polys);
@@ -126,11 +144,14 @@ export function placementError(state, u, p, rule) {
     if (!carrier) return "Transport is not deployed.";
     const hull = modelPolygons(carrier);
     if (points.some((q) => Math.min(...hull.map((h) => pointPoly(q, h))) > rule.disembark + 1e-6)) return "Entire unit must be within " + rule.disembark + "″ of transport.";
+    const band = rule.edge ?? RULESET.reserves.edgeBand;
+    if (walkedOnThisTurn(state, carrier) && !edgeDistances(W, H).some((f) => points.every((q) => f(q) <= band + 1e-6)))
+      return "Entire unit must be wholly within " + band + "″ of one battlefield edge: its transport walked on this turn.";
     const er = rule.engage ?? ENGAGEMENT_RANGE;
     for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
       if (anyWithin(own, boxed(modelPolygons(v)), er - EPS, "<")) return "Within engagement range (" + er + "″) of " + v.name + ".";
   } else {
-    if (rule.action === "deploy reserves" && ![(q) => q[0], (q) => W - q[0], (q) => q[1], (q) => H - q[1]].some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
+    if (rule.action === "deploy reserves" && !edgeDistances(W, H).some((f) => points.every((q) => f(q) <= rule.edge + 1e-6)))
       return "Entire unit must be wholly within " + rule.edge + "″ of one battlefield edge.";
     for (const v of units.filter((v) => v.side !== u.side && v.locationState === "deployed"))
       if (anyWithin(own, boxed(modelPolygons(v)), rule.enemy + EPS, "<=")) return "Too close to " + v.name + " (must be more than " + rule.enemy + "″).";

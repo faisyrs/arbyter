@@ -239,6 +239,9 @@ window.resetToStart = (u, mi = -1) => {
     to fix"); a full solution is applied and saved. Otherwise a sheet lists what is still wrong with
     the best try: Keep best try applies and saves it (the Unit warnings layer then shows what is left), Reset leaves the
     unit as it was. */
+// How and when a unit came onto the table (the app's placement records it like the engine's location action does).
+window.markArrival = (u, method, from) => E.markArrival(gs(), u, method, from);
+window.walkedOnThisTurn = (v) => E.walkedOnThisTurn(gs(), v);
 window.fixUnit = (u) => {
   if (!u || replay || u.locationState !== "deployed") return;
   if (refuseMove()) return; // the rules say which checks are lifted: no fix without them

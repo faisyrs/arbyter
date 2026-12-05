@@ -1,11 +1,12 @@
 // Engine module: fix. Part of the shared engine (no DOM, no network); js/engine.js is the public entry.
 // Fix Unit: rearrange a unit's models (with the units attached to it) so the move can end where they stand.
 import { RULESET } from "../ruleset.js";
-import { EPS, centresOf, convexHull, footprintTerrain, modelCenter, modelPolygon, polyDistance, round2 } from "./geometry.js";
+import { EPS, centresOf, convexHull, footprintTerrain, modelCenter, modelPolygon, modelPolygons, pointPoly, polyDistance, round2 } from "./geometry.js";
 import { unitMembers } from "./datasheets.js";
 import { ENGAGEMENT_RANGE, allowance, deploymentStatus, isOnTable, resetOrigin } from "./state.js";
-import { END_ENGAGED_KINDS, extendRoutes, moveCheck, moveCost, moveLifts, moveType, routesOf, tidyPath } from "./routes.js";
-import { coherency, footprintWithin } from "./board.js";
+import { END_ENGAGED_KINDS, awayFromStart, extendRoutes, moveCheck, moveCost, moveLifts, moveType, routesOf, tidyPath } from "./routes.js";
+import { arrivedThisTurn, coherency, edgeDistances, footprintWithin, walkedOnThisTurn } from "./board.js";
+import { canonicalArrival } from "./vocabulary.js";
 
 const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1);
 const sameId = (a, b) => String(a) === String(b);
@@ -106,7 +107,10 @@ function separation(a, b, m = 0) {
  * stands on terrain a move may not end on (endTerrainIssues; unless a rule lifts `end_terrain`), ends within engagement
  * range of an enemy it was not already engaged with when its move kind may not (unless a rule lifts `end_engaged`),
  * leaves the board, goes further than its allowance from where its move began, or (while deploying) leaves its
- * deployment zone; and so the unit is in coherency. Models move as little as they can and stay inside the outline of
+ * deployment zone; and so the unit is in coherency. A unit that falls back may end within engagement range of no enemy.
+ * A unit that came onto the table this phase keeps to its placement limits: wholly within 3″ of the transport it left
+ * (and, if that transport walked on this turn, wholly within 6″ of a battlefield edge); arriving from reserves, more
+ * than 8″ from every enemy, and walking on, wholly within 6″ of the edge it came on from. Models move as little as they can and stay inside the outline of
  * where they stand and where their move began, grown by up to 3″ when they must.
  * ctx: the terrain context; rules: the rules that can lift a check (or rulesOf(u), per member); zoneOf(u): the unit's
  * deployment zone, or null.
@@ -124,12 +128,33 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   const ER = ENGAGEMENT_RANGE, RANGE = RULESET.coherency.range, SPREAD = RULESET.coherency.maxSpread;
   const deploying = deploymentStatus(state).active;
 
+  const EDGE_NAME = ["left", "right", "top", "bottom"];
+  /** The limits on where a unit that came onto the table this phase may stand: wholly within `near` of its transport
+      (`hull`); wholly within `band` of a battlefield edge (walking on, or leaving a transport that walked on this turn);
+      more than `enemy` from every enemy (arriving from reserves). Such a unit may not end within engagement range of an
+      enemy either. Null for any other unit. */
+  const placeRule = (v) => {
+    if (deploying || !arrivedThisTurn(state, v, true)) return null;
+    const how = canonicalArrival(v.arrivalMethod), band = RULESET.reserves.edgeBand;
+    if (how === "disembark") {
+      const carrier = (state.units || []).find((w) => sameId(w.id, v.arrival.from) && isOnTable(w));
+      if (!carrier) return {};
+      return { hull: modelPolygons(carrier), carrier: carrier.name, near: RULESET.disembark, band: walkedOnThisTurn(state, carrier) ? band : null };
+    }
+    if (how === "deploy reserves") return { band, enemy: RULESET.reserves.enemyDistance };
+    if (how === "drop in" || how === "quick arrival") return { enemy: RULESET.reserves.enemyDistance };
+    return null;
+  };
   // Each member: the checks its rules lift for its kind of move, and what its move has cost so far.
   const members = group.map((v) => {
     const kind = moveType(state, v), { lifted } = moveLifts(ruleFor(v) ?? [], kind, v.moveTicks || []);
     const hasOrigin = !!v.origin && v.origin.models?.length === v.models.length, al = allowance(v);
-    const mc = hasOrigin && al != null ? moveCost(state, v, ctx, lifted) : null;
-    return { v, routes: routesOf(v), zone: deploying ? zoneOf(v) || null : null, lifted, terrain: !lifted.has("end_terrain"), engage: !lifted.has("end_engaged") && END_ENGAGED_KINDS.includes(kind), hasOrigin, al, mc };
+    const mc = hasOrigin && al != null ? moveCost(state, v, ctx, lifted) : null, place = placeRule(v);
+    // A unit that falls back leaves its combats: it may end within engagement range of no enemy at all. One that began
+    // engaged and hasn't moved is only being tidied where it stands, so it stays in its combats.
+    const leaves = (kind === "fall_back" && (v.moveKind === "fall_back" || awayFromStart(v))) || !!place;
+    return { v, kind, routes: routesOf(v), zone: deploying ? zoneOf(v) || null : null, lifted, terrain: !lifted.has("end_terrain"),
+      engage: !lifted.has("end_engaged") && (END_ENGAGED_KINDS.includes(kind) || !!place), leaves, place, hasOrigin, al, mc };
   });
   // Each living model: its footprint about its centre, and how far from where it may go (its anchor). A model measures
   // from where its move began, unless its route has corners and costs more than the straight line: then it has what is
@@ -149,6 +174,22 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
     });
   const positionsOf = (ps) => items.map((it, k) => ({ unit: it.v.id, mid: it.mid, x: ps[k].x, y: ps[k].y }));
   if (!items.length) return { ok: true, moved: false, positions: [], issues: [] };
+  // A unit held to an edge band keeps to the edge its models are now nearest (the one the farthest of them is closest to).
+  const edges = edgeDistances(W, H);
+  for (const mem of members) {
+    if (mem.place?.band == null) continue;
+    const pts = items.filter((it) => it.mem === mem).flatMap((it) => it.shape.map(([x, y]) => [x + it.p0.x, y + it.p0.y]));
+    const worst = edges.map((f) => Math.max(...pts.map(f)));
+    mem.edge = worst.indexOf(Math.min(...worst));
+  }
+  /** Does a footprint break its unit's placement limits (transport, edge band)? Enemy distance is checked with the others. */
+  const placeOff = (mem, poly) => {
+    const pl = mem.place;
+    if (!pl) return null;
+    if (pl.hull && poly.some((q) => Math.min(...pl.hull.map((h) => pointPoly(q, h))) > pl.near - 1e-3)) return "not wholly within " + pl.near + "″ of " + pl.carrier;
+    if (pl.band != null && poly.some((q) => edges[mem.edge](q) > pl.band - 1e-3)) return "not wholly within " + pl.band + "″ of the " + EDGE_NAME[mem.edge] + " battlefield edge";
+    return null;
+  };
 
   // What a model may not touch, culled to what is within its reach: other units' models (enemies also for engagement).
   const maxR = Math.max(...items.map((it) => it.r)), reach = 12 + ER + maxR;
@@ -170,7 +211,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   const inCombatAlready = state.turn?.phase !== "movement";
   for (const it of items) {
     const now = engagedAt(it, it.p0);
-    it.engagedWith = new Set([...engagedAt(it, it.origin), ...(inCombatAlready ? now : [])]);
+    it.engagedWith = it.mem.leaves ? new Set() : new Set([...engagedAt(it, it.origin), ...(inCombatAlready ? now : [])]);
     // The enemy units it is in combat with now and was already: it must stay within engagement range of each.
     it.stay = [...new Set(now.filter((id) => it.engagedWith.has(id)))].map((id) => others.filter((o) => o.unit === id));
   }
@@ -217,7 +258,10 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
       const g = boxGap(b, o.b);
       if (g <= GAP && within(d, o, GAP / 2)) return true;
       if (o.enemy && it.mem.engage && !it.engagedWith.has(o.unit) && g <= ER + GAP && within(d, o, ER + GAP)) return true;
+      const keep = it.mem.place?.enemy;
+      if (o.enemy && keep != null && g <= keep + GAP && within(d, o, keep + GAP)) return true;
     }
+    if (it.mem.place && placeOff(it.mem, polyAt(k, p))) return true;
     if (it.stay.some((foe) => !foe.some((o) => boxGap(b, o.b) <= ER && within(d, o, ER)))) return true;
     if (it.mem.zone && !footprintWithin(polyAt(k, p), it.mem.zone)) return true;
     return it.mem.terrain && footprintTerrain(ctx, polyAt(k, p)).length > 0;
@@ -368,6 +412,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
             issues.push({ text: label(v, i) + ": ends within " + ER + "″ of " + others.find((o) => o.unit === id).name, unit: v.id, mid: midOf(v, i) });
         for (const foe of it.stay)
           if (!foe.some((o) => within(here, o, ER + EPS))) issues.push({ text: label(v, i) + ": no longer within " + ER + "″ of " + foe[0].name, unit: v.id, mid: midOf(v, i) });
+        const off = placeOff(mem, poly);
+        if (off) issues.push({ text: label(v, i) + ": " + off, unit: v.id, mid: midOf(v, i) });
+        const keep = mem.place?.enemy;
+        if (keep != null)
+          for (const id of new Set(others.filter((o) => o.enemy && within(here, o, keep + EPS)).map((o) => o.unit)))
+            issues.push({ text: label(v, i) + ": within " + keep + "″ of " + others.find((o) => o.unit === id).name + " (an arriving unit must be more than " + keep + "″ away)", unit: v.id, mid: midOf(v, i) });
         if (mem.zone && !footprintWithin(poly, mem.zone)) issues.push({ text: label(v, i) + ": not wholly within its deployment zone", unit: v.id, mid: midOf(v, i) });
         if (mem.terrain) for (const t of footprintTerrain(ctx, poly)) issues.push({ text: label(v, i) + ": would end on " + TERRAIN_WORD[t], unit: v.id, mid: midOf(v, i) });
       });

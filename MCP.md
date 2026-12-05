@@ -57,7 +57,7 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    layer is on. These are warnings, one line per problem naming its models and legs (`E.issueLines`), as `Unit: passes
    through Squad A (models 1–3, leg 2)` or `Unit: crosses 2 dense walls (model 1, leg 1)`. A move costs the straight
    line when that is clear, else its route, and that cost is the one checked against the allowance and logged.
-   Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules). Hard errors reject the batch; warnings are returned.
+   Each change is validated in order (allowance, overlaps, terrain, coherency, 3″/8″/6″ placement rules: a unit disembarking from a transport that walked on this turn must also be wholly within 6″ of a battlefield edge). Hard errors reject the batch; warnings are returned.
    `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in
    the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.
    `charge` takes `roll` or the two `dice`, and an optional declared `target` (default: the nearest enemy). `stratagem` takes `side`, `name`,
