@@ -131,17 +131,19 @@ export function cancelAdvance(state, u) {
 /** Charge roll: moves so far are logged, the charge is measured from here, and the roll, target and reach are logged.
     The target is the declared one, else the nearest enemy on the table. A charge succeeds when the roll exceeds the
     straight-line distance between the closest models, ignoring terrain, and at least one model can make a legal move
-    that ends within engagement range of the target. `reachable` checks the first condition; the path is the player's. */
+    that ends within engagement range of the target. `reachable` checks the first condition; the path is the player's.
+    Only a unit whose roll reaches is Charged (it may then make its charge move, and counts as having charged). */
 export function rollCharge(state, u, dice, opts = {}) {
   recordMoves(state);
   // A charge roll is at most 12 after its modifiers.
   const roll = Math.min(RULESET.limits.charge.max, dice.reduce((a, b) => a + Number(b), 0) + (Number(opts.mod) || 0));
   resetOrigin(u, "charge"); u.bonus = roll - Number(u.move || 0);
-  addEffect(state, u, { label: "Charged", expires: "end_of_turn" });
   const foes = (state.units || []).filter((v) => v.side !== u.side && isOnTable(v));
   const tgt = opts.target != null ? findUnit(state, opts.target) : foes.map((v) => ({ v, d: unitDistance(u, v) })).sort((a, b) => a.d - b.d)[0]?.v;
-  const distance = tgt ? round2(unitDistance(u, tgt)) : null;
-  return log(state, { kind: "charge", unit: u.id, name: u.name, dice: dice.map(Number), roll, allowance: allowance(u), target: tgt?.name ?? null, targetId: tgt?.id ?? null, distance, reachable: distance == null ? null : roll > distance + EPS });
+  const distance = tgt ? round2(unitDistance(u, tgt)) : null, reachable = distance == null ? null : roll > distance + EPS;
+  // A roll that falls short is a failed charge: the unit doesn't move and doesn't count as having charged.
+  if (reachable !== false) addEffect(state, u, { label: "Charged", expires: "end_of_turn" });
+  return log(state, { kind: "charge", unit: u.id, name: u.name, dice: dice.map(Number), roll, allowance: allowance(u), target: tgt?.name ?? null, targetId: tgt?.id ?? null, distance, reachable });
 }
 
 /** Pile in or consolidate (mode "pile_in" / "consolidate"): a fresh 3-inch move with its own log entry. */

@@ -1136,7 +1136,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         for (const v of mates(u)) {
           resetOrigin(v, "charge");
           v.bonus = roll - Number(v.move || 0);
-          if (!hasEffect(v, "Charged")) addEffect(state2, v, { label: "Charged", expires: "end_of_turn" });
+          if (e.reachable !== false && !hasEffect(v, "Charged")) addEffect(state2, v, { label: "Charged", expires: "end_of_turn" });
         }
         applied.push({
           op: "charge",
@@ -4482,11 +4482,11 @@ function rollCharge(state2, u, dice, opts = {}) {
   const roll = Math.min(RULESET.limits.charge.max, dice.reduce((a, b) => a + Number(b), 0) + (Number(opts.mod) || 0));
   resetOrigin(u, "charge");
   u.bonus = roll - Number(u.move || 0);
-  addEffect(state2, u, { label: "Charged", expires: "end_of_turn" });
   const foes = (state2.units || []).filter((v) => v.side !== u.side && isOnTable(v));
   const tgt = opts.target != null ? findUnit(state2, opts.target) : foes.map((v) => ({ v, d: unitDistance(u, v) })).sort((a, b) => a.d - b.d)[0]?.v;
-  const distance = tgt ? round2(unitDistance(u, tgt)) : null;
-  return log(state2, { kind: "charge", unit: u.id, name: u.name, dice: dice.map(Number), roll, allowance: allowance(u), target: tgt?.name ?? null, targetId: tgt?.id ?? null, distance, reachable: distance == null ? null : roll > distance + EPS });
+  const distance = tgt ? round2(unitDistance(u, tgt)) : null, reachable = distance == null ? null : roll > distance + EPS;
+  if (reachable !== false) addEffect(state2, u, { label: "Charged", expires: "end_of_turn" });
+  return log(state2, { kind: "charge", unit: u.id, name: u.name, dice: dice.map(Number), roll, allowance: allowance(u), target: tgt?.name ?? null, targetId: tgt?.id ?? null, distance, reachable });
 }
 function startPileIn(state2, u, mode = "pile_in") {
   recordMoves(state2);

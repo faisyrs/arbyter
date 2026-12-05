@@ -323,7 +323,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         if (!(roll >= 2 && roll <= 12) || (dice && dice.some((d) => !(d >= 1 && d <= 6)))) fail("roll 2-12 (or dice: two D6) required");
         if (c.target != null && !E.findUnit(state, c.target)) fail("charge target not found: " + c.target);
         const e = E.rollCharge(state, u, dice || [roll], { target: c.target });
-        for (const v of mates(u)) { E.resetOrigin(v, "charge"); v.bonus = roll - Number(v.move || 0); if (!E.hasEffect(v, "Charged")) E.addEffect(state, v, { label: "Charged", expires: "end_of_turn" }); }
+        for (const v of mates(u)) { E.resetOrigin(v, "charge"); v.bonus = roll - Number(v.move || 0); if (e.reachable !== false && !E.hasEffect(v, "Charged")) E.addEffect(state, v, { label: "Charged", expires: "end_of_turn" }); }
         applied.push({ op: "charge", unit: u.name, roll: e.roll, allowance: E.allowance(u), target: e.target, distance: e.distance, reachable: e.reachable,
           ...(e.reachable ? { path: "not checked: the roll beats the straight-line distance, but a legal move must still end within " + E.ENGAGEMENT_RANGE + "″ of the target around terrain and models" } : {}) });
         break;
