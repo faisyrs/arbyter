@@ -6564,7 +6564,7 @@ var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var CPU_LIMIT_MS = 2e3;
 var PLAN_MARGIN_MS = 300;
 var PLAN_MIN_MS = 200;
-var PLAN_MAX_MS = 1500;
+var PLAN_MAX_MS = 1e3;
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return j({});
   if (req.method === "GET") return j({ name: "grim-dark-battles-mcp", status: "ready", version: "0.2.0" });

@@ -128,7 +128,7 @@ near?, sees?, hide_from?, on_objective?}` finds where a unit can be set up by `m
 enemies; `deploy reserves`, wholly within 6″ of a battlefield edge; `disembark`, within 3″ of its transport) nearest
 `near`, or, with only `sees`, nearest the unit it must see; it needs `near`, `sees` or both. Both are read-only: nothing is proposed, no dice are
 rolled, and each search has the CPU time the call has left (the edge function allows 2 seconds per call; the search gets
-what reading the game left of 1.7 seconds, between 0.2 and 1.5).
+what reading the game left of 1.7 seconds, between 0.2 and 1; a fresh worker is charged more CPU than the search runs).
 
 - `toward` and `near`: a unit (id or name; on the table, and not the unit itself), `{objective}` (its id, or its 1-based
   number), `{terrain}` (a label such as A13 or F10) or `{x, y}`. A friend counts as reached within 1″, an objective or

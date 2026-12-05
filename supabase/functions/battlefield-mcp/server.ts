@@ -113,7 +113,9 @@ const j = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status
 const result = (v: unknown) => ({ content: [{ type: "text", text: JSON.stringify(v) }] });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // CPU per call: the edge function's limit, and what a plan may use of it (the rest is for reading the game and answering).
-const CPU_LIMIT_MS = 2000, PLAN_MARGIN_MS = 300, PLAN_MIN_MS = 200, PLAN_MAX_MS = 1500;
+// A freshly booted worker is charged more CPU than the plan's own running time (its compiler and memory clean-up run
+// alongside): a 1.5 s plan was stopped at the limit, and a 1.2 s one once, so a plan has at most 1 s.
+const CPU_LIMIT_MS = 2000, PLAN_MARGIN_MS = 300, PLAN_MIN_MS = 200, PLAN_MAX_MS = 1000;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return j({});
