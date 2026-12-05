@@ -370,8 +370,8 @@ function groupFailures(state, ctx, placed, conds, features) {
  * using the whole allowance. Candidates (unitCandidates) are tried nearest first. Each is pruned by every model's reach
  * map, placed by placeCandidate, held to `conditions` (as conditionFailures takes them), then confirmed: each model's
  * route (its centre's length within the allowance) and moveCheck on every member, with no problem. `advanceRoll` adds an
- * Advance of that roll; without one, `advance` gives the distance left for each roll from 1 to 6 + `advanceBonus`, and
- * `min_advance` the lowest that reaches. No dice are rolled and `state` is not changed. One clock of `budgetMs` covers
+ * Advance of that roll; without one, `advance` gives the distance left for each roll from 1 up to the lowest that
+ * reaches the target (`min_advance`), or to 6 + `advanceBonus` when none does. No dice are rolled and `state` is not changed. One clock of `budgetMs` covers
  * everything; when it runs out the answer is the best found, with `complete` false, and `fits` is null (not known),
  * never false, when nothing was found.
  * Returns { fits, complete, reason?, placement?, distance_left?, reached?, limited_by?, advance?, min_advance?,
@@ -667,17 +667,20 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     });
   }
   if (advanceRoll == null) {
-    // A larger roll reaches every placement a smaller one does, so each roll looks only as far as the roll before's
+    // Rolls in rising order, up to the first that reaches the target: that one is min_advance, and larger rolls are left
+    // out. A larger roll reaches every placement a smaller one does, so each roll looks only as far as the roll before's
     // spot (ties included: another spot as near may end nearer once fixed), and keeps the nearer answer.
     let prev = null;
-    answer.advance = rolls.map((roll) => {
-      if (late()) { complete = false; return { roll, distance_left: null }; }
+    answer.advance = [];
+    for (const roll of rolls) {
+      if (late()) { complete = false; answer.advance.push({ roll, distance_left: null }); continue; }
       const r = searchSure(roll, { before: prev ? prev.cand.distance + 1e-6 : Infinity });
       complete &&= r.complete;
       const d = r.found ? round2(distanceOf(r.found)) : Infinity;
       if (r.found && (!prev || d < prev.distance)) prev = { cand: r.cand, distance: d };
-      return { roll, distance_left: prev ? prev.distance : null };
-    });
+      answer.advance.push({ roll, distance_left: prev ? prev.distance : null });
+      if (prev?.distance === 0) break;
+    }
     answer.min_advance = answer.advance.find((a) => a.distance_left === 0)?.roll ?? null;
   }
   answer.complete = complete;

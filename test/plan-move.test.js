@@ -208,6 +208,9 @@ test("a move uses the whole allowance toward the target", () => {
   assert.equal(plan.reached, false);
   assert.ok(plan.limited_by.some((l) => l.by === "allowance"), JSON.stringify(plan.limited_by));
   assert.equal(plan.min_charge, undefined, "only toward an enemy unit");
+  assert.ok(plan.min_advance === 4 || plan.min_advance === 5, "about 4″ more reaches: " + plan.min_advance);
+  assert.deepEqual(plan.advance.map((a) => a.roll), Array.from({ length: plan.min_advance }, (_, k) => k + 1), "rolls up to min_advance");
+  plan.advance.forEach((a) => assert.equal(a.distance_left, E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: a.roll }).distance_left));
   assert.ok(Date.now() - t0 < 2500, "within the budget");
   assertLands(s, plan, ctx);
 });
@@ -231,9 +234,9 @@ test("the lowest Advance roll that reaches", () => {
   const features = objective(22, 20), ctx = E.terrainContext(features);
   const s = game([line(1, "p1", 22, 23 + 9 + 0.63, 1)]);
   const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
-  assert.deepEqual(plan.advance.map((a) => a.roll), [1, 2, 3, 4, 5, 6]);
   assert.ok(plan.min_advance === 3 || plan.min_advance === 4, "min_advance " + plan.min_advance);
   assert.equal(plan.advance.find((a) => a.distance_left === 0).roll, plan.min_advance);
+  assert.deepEqual(plan.advance.map((a) => a.roll), Array.from({ length: plan.min_advance }, (_, k) => k + 1), "rolls up to min_advance, no further");
   assert.ok(plan.advance[0].distance_left > 0);
   const rolled = E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: plan.min_advance });
   assert.equal(rolled.distance_left, 0, "planned with that roll, the move reaches");
@@ -248,9 +251,9 @@ test("the Advance table matches a plan made with each roll, near an objective in
   const s = game([line(1, "p1", 22, 32, 3)]);
   const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
   assert.equal(plan.complete, true);
-  const each = plan.advance.map((a) => E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: a.roll }).distance_left);
-  assert.deepEqual(plan.advance.map((a) => a.distance_left), each);
+  const each = [1, 2, 3, 4, 5, 6].map((roll) => E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: roll }).distance_left);
   assert.equal(plan.min_advance, each.indexOf(0) + 1);
+  assert.deepEqual(plan.advance.map((a) => a.distance_left), each.slice(0, plan.min_advance), "a prefix ending at min_advance, each as planned with that roll");
   assert.ok(plan.min_advance > 1, "a small roll falls short: " + JSON.stringify(each));
 });
 
@@ -303,6 +306,8 @@ test("another unit in the way shows in limited_by", () => {
   const s = game([line(1, "p1", 22, 40, 3), line(3, "p1", 22, 34, 5)]), ctx = E.terrainContext([]);
   const plan = E.planMove(s, 1, { x: 22, y: 20 }, ctx, {});
   assert.equal(plan.fits, true);
+  assert.equal(plan.min_advance, null, "no roll reaches 20″ off");
+  assert.deepEqual(plan.advance.map((a) => a.roll), [1, 2, 3, 4, 5, 6], "with none reaching, every roll");
   assert.ok(plan.limited_by.some((l) => l.by === "models"), JSON.stringify(plan.limited_by));
   assertLands(s, plan, ctx);
 });
