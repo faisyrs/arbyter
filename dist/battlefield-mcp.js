@@ -7062,7 +7062,7 @@ Deno.serve(async (req) => {
         const group = attachedGroup(s, u);
         const ruleMap = /* @__PURE__ */ new Map();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit2(s, v));
-        const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 5e3 };
+        const opts = { features: m?.features || [], rulesOf: (v) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 1200 };
         const plan = name === "plan_move" ? planMove(s, u.id, target(a.toward), ctx, { ...opts, advanceRoll: a.advance_roll ?? null }) : planArrival(s, u.id, a.method, ctx, { ...opts, near: target(a.near), sees: a.sees == null ? null : idOf(a.sees) });
         const asOp = (list) => list.map(({ type, ...c }) => ({ op: type, ...c }));
         if (plan.placement?.moves) plan.placement.moves = asOp(plan.placement.moves);

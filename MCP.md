@@ -125,7 +125,7 @@ takes a unit, with its attached units, nearest `toward` using the whole allowanc
 near?, sees?, hide_from?, on_objective?}` finds where a unit can be set up by `method` (`drop in`, more than 8″ from
 enemies; `deploy reserves`, wholly within 6″ of a battlefield edge; `disembark`, within 3″ of its transport) nearest
 `near`, or, with only `sees`, nearest the unit it must see. Both are read-only: nothing is proposed, no dice are
-rolled, and each search has 5 seconds.
+rolled, and each search has 1.2 seconds (the edge function allows 2 seconds of CPU per call).
 
 - `toward` and `near`: a unit (id or name; on the table, and not the unit itself), `{objective}` (its id, or its 1-based
   number), `{terrain}` (a label such as A13 or F10) or `{x, y}`. A friend counts as reached within 1″, an objective or

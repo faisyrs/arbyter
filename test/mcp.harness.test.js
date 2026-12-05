@@ -1428,6 +1428,16 @@ test("plan_arrival for a unit with a leader whose models had to be rearranged is
   });
 });
 
+test("plan_move and plan_arrival plan within 1.2 seconds, inside the edge function's 2-second CPU limit, and the docs say so", async () => {
+  const { readFileSync } = await import("node:fs");
+  const server = readFileSync(new URL("../supabase/functions/battlefield-mcp/server.ts", import.meta.url), "utf8");
+  const budgets = [...server.matchAll(/budgetMs: (\d+)/g)].map((m) => Number(m[1]));
+  assert.deepEqual(budgets, [1200], "one budget, for both tools");
+  const docs = readFileSync(new URL("../MCP.md", import.meta.url), "utf8");
+  assert.match(docs, /each search has 1\.2 seconds/);
+  assert.doesNotMatch(docs, /5 seconds/);
+});
+
 test("plan_move refuses a target that is the unit itself, an unknown unit or one off the table, and a unit off the table", async () => {
   await inMovement(async () => {
     assert.match((await call("plan_move", { game_id: "g1", unit: "Grunts", toward: "Grunts" })).error, /toward itself/);

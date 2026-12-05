@@ -586,7 +586,7 @@ Deno.serve(async (req) => {
         const group = E.attachedGroup(s, u);
         const ruleMap = new Map<any, any[]>();
         for (const v of group) ruleMap.set(String(v.id), await rulesForUnit(s, v));
-        const opts = { features: m?.features || [], rulesOf: (v: any) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 5000 };
+        const opts = { features: m?.features || [], rulesOf: (v: any) => ruleMap.get(String(v.id)) ?? [], conditions, budgetMs: 1200 };
         const plan: any = name === "plan_move"
           ? E.planMove(s, u.id, target(a.toward), ctx, { ...opts, advanceRoll: a.advance_roll ?? null })
           : E.planArrival(s, u.id, a.method, ctx, { ...opts, near: target(a.near), sees: a.sees == null ? null : idOf(a.sees) });
