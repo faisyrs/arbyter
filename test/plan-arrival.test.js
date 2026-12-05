@@ -220,6 +220,19 @@ test("an arrival out of time is incomplete and never says it doesn't fit; one wi
   assert.match(none.reason, /within 3″ of Carrier and 6″ of a battlefield edge/);
 });
 
+test("an arrival keeps to its time even while a unit is being rearranged", () => {
+  // Ten models in a row can't stand wholly within 3″ of a 4″ hull: every spot needs Fix Unit, and the clock is
+  // checked inside it, not only between spots.
+  const ctx = E.terrainContext([]);
+  const s = game([{ ...carrier(), x: 22 }, inf(1, "p1", 5, 5, row(10), { locationState: "embarked", transportId: 9 })]);
+  const full = timed(() => E.planArrival(s, 1, "disembark", ctx, { near: { x: 40, y: 30 } }));
+  assert.equal(full.v.complete, true);
+  const budgetMs = Math.max(5, Math.floor(full.ms / 4));
+  const { v, ms } = timed(() => E.planArrival(s, 1, "disembark", ctx, { near: { x: 40, y: 30 }, budgetMs }));
+  assert.ok(ms <= budgetMs + 60, `took ${ms} ms on a ${budgetMs} ms budget (${full.ms} ms in full)`);
+  if (!v.complete) assert.notEqual(v.fits, false, "out of time, it never says nothing fits");
+});
+
 test("an arrival needs near or sees", () => {
   const s = game([inf(1, "p1", 0, 0, row(3), { locationState: "reserves" })]);
   assert.throws(() => E.planArrival(s, 1, "drop in", E.terrainContext([]), {}), /plan_arrival needs near or sees/);

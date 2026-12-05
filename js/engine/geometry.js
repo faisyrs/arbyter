@@ -150,13 +150,41 @@ export function segmentsIntersect(p, q, r, s) {
   return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
+/** A polygon's bounding box. */
+function ringBox(poly) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of poly) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  return { x0, y0, x1, y1 };
+}
+/** The least squared distance from any vertex of `a` to any edge of `b` (`B` its box), if less than `best`: a vertex
+    no nearer `B` than that is passed over. */
+function vertexEdgeMin(a, b, B, best) {
+  const n = b.length;
+  for (let i = 0; i < a.length; i++) {
+    const px = a[i][0], py = a[i][1];
+    const bx = px < B.x0 ? B.x0 - px : px > B.x1 ? px - B.x1 : 0, by = py < B.y0 ? B.y0 - py : py > B.y1 ? py - B.y1 : 0;
+    if (bx * bx + by * by >= best) continue;
+    for (let j = 0; j < n; j++) {
+      const q = b[j], r = b[j + 1 === n ? 0 : j + 1], dx = r[0] - q[0], dy = r[1] - q[1];
+      const t = clamp(((px - q[0]) * dx + (py - q[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      const ex = px - q[0] - t * dx, ey = py - q[1] - t * dy, d2 = ex * ex + ey * ey;
+      if (d2 < best) best = d2;
+    }
+  }
+  return best;
+}
+/** The gap between polygons a and b (0 when they cross or one holds the other). Their boundaries don't cross and
+    neither holds the other's first vertex, so neither holds any of the other: the gap is the least vertex-edge distance. */
 export function polyDistance(a, b) {
+  const A = ringBox(a), B = ringBox(b);
+  if (A.x0 > B.x1 || B.x0 > A.x1 || A.y0 > B.y1 || B.y0 > A.y1) return gapOf(a, A, b, B); // apart: they can't cross
   for (let i = 0; i < a.length; i++)
     for (let j = 0; j < b.length; j++)
       if (segmentsIntersect(a[i], a[(i + 1) % a.length], b[j], b[(j + 1) % b.length])) return 0;
   if (insidePoly(a[0], b) || insidePoly(b[0], a)) return 0;
-  return Math.min(...a.map((p) => pointPoly(p, b)), ...b.map((p) => pointPoly(p, a)));
+  return gapOf(a, A, b, B);
 }
+const gapOf = (a, A, b, B) => Math.sqrt(vertexEdgeMin(b, a, A, vertexEdgeMin(a, b, B, Infinity)));
 
 export function segmentPolyIntersects(p, q, poly) {
   if (insidePoly(p, poly) || insidePoly(q, poly)) return true;

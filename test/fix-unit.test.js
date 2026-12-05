@@ -50,6 +50,19 @@ test("overlapping models are pushed apart, within their allowance and in coheren
   assert.ok(E.coherency(t, t.units[0]).ok);
 });
 
+test("Fix Unit stops when its deadline has passed and says it ran out of time, not that nothing fits", () => {
+  const s = started([inf(1, "p1", 20, 30, 5)]);
+  moveTo(s, 1, 22, 30, [[0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0]]);
+  const ctx = E.terrainContext([]);
+  const r = E.fixUnit(s, 1, ctx, { deadline: Date.now() - 1 });
+  assert.equal(r.ok, false);
+  assert.equal(r.timedOut, true);
+  assert.match(r.issues[0].text, /ran out of time/);
+  // With nothing wrong, the deadline doesn't matter: the unit is ok as it stands.
+  const fine = started([inf(1, "p1", 20, 30, 5)]);
+  assert.equal(E.fixUnit(fine, 1, ctx, { deadline: Date.now() - 1 }).ok, true);
+});
+
 test("a unit with nothing wrong is ok and nothing moves", () => {
   const s = started([inf(1, "p1", 20, 30, 3)]);
   const before = s.units[0].models.map((m) => E.modelCenter(s.units[0], m));

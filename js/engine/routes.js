@@ -97,12 +97,15 @@ export function legIssues(state, u, mi, a, b, ctx, lifted = new Set(), { where =
       out.push(is);
     }
   if (!lifted.has("cross_dense") && !canCrossDense(u)) {
+    // Only the walls near the ground the leg sweeps: every outline point's path lies inside it.
+    const swept = hb.reduce((t, b) => ({ x0: Math.min(t.x0, b.x0), y0: Math.min(t.y0, b.y0), x1: Math.max(t.x1, b.x1), y1: Math.max(t.y1, b.y1) }), boundsOf(polys[0]));
     const pcs = pieceList(ctx).filter((pc) => pc.type === "dense");
     // Outline points are made once in the model's own frame and placed at each end, so point k at one end is point k at the other.
     const pts = [[0, 0], ...outlinePoints(local, 0.25)], pos = steps.map(([x, y, ang]) => place(pts, m, x, y, ang));
     // One problem per wall crossed, each named by its piece (its id, else its place in the list), so tidying never trades
     // one wall for another. Where: the first point of the base to run into the wall, at the first step that does.
     pcs.forEach((pc, n) => {
+      if (!near(swept, pc.b)) return;
       const is = { check: "cross_dense", model: mi, text: "crosses a dense wall", against: pc.id != null ? "dense " + pc.id : "dense #" + n };
       for (let i = 0; i + 1 < pos.length; i++) {
         // Without `where`, the first outline point found entering the wall is enough.

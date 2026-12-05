@@ -56,6 +56,7 @@ const GAP = 0.02; // inches: how far apart a push leaves two bases, and the marg
 const HULL_STEPS = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3]; // inches the group's outline may grow by
 const MAX_ITER = 60;
 const DIRS = Array.from({ length: 24 }, (_, k) => [Math.cos((k * Math.PI) / 12), Math.sin((k * Math.PI) / 12)]);
+const OUT_OF_TIME = Symbol("out of time"); // thrown from the push-apart when the caller's deadline passes
 const RADII = [...Array.from({ length: 20 }, (_, k) => (k + 1) * 0.05), ...Array.from({ length: 20 }, (_, k) => 1.25 + k * 0.25), ...Array.from({ length: 12 }, (_, k) => 6.5 + k * 0.5)];
 
 const boundsOf = (poly) => {
@@ -118,13 +119,16 @@ function separation(a, b, m = 0) {
  * deployment zone, or null; keep: a Set of "<unitId>:<mid>" keys for the models that hold their place (the ones the
  * player just moved). Their unit-mates give way to them; a kept model moves only when it is itself somewhere it may not
  * end, or when none of its unit-mates can move to close a gap.
+ * deadline: a Date.now() time after which the search stops: it then returns ok false and timedOut true (not known, not
+ * proved impossible), with the models where they stand.
  * Returns { ok, moved, positions: [{ unit, mid, x, y }] (every model's centre), issues: [{ text, unit, mid }] }: ok when
  * nothing is left wrong; otherwise the best try (fewest problems, then least movement) and what is still wrong with it
  * (mid null: the unit as a whole). moved: whether any model is placed away from where it stands. The positions are what
  * the `fix_unit` action takes.
  */
-export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null } = {}) {
+export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf = () => null, keep = null, deadline = null } = {}) {
   const ruleFor = rulesOf || (() => rules);
+  const late = () => deadline != null && Date.now() >= deadline;
   const u0 = (state.units || []).find((v) => sameId(v.id, unitId));
   if (!u0 || !isOnTable(u0)) return { ok: false, positions: [], issues: [{ text: "The unit is not on the table", unit: unitId, mid: null }] };
   const group = unitMembers(state, u0).filter(isOnTable), ids = new Set(group.map((v) => String(v.id)));
@@ -279,6 +283,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
     const it = items[k], p = ps[k], cap = it.limit + Math.hypot(p.x - it.anchor.x, p.y - it.anchor.y);
     for (const r of RADII) {
       if (r > cap + 1e-9) break;
+      if (late()) throw OUT_OF_TIME;
       let best = null;
       for (const [dx, dy] of DIRS) {
         const q = { x: p.x + dx * r, y: p.y + dy * r };
@@ -328,6 +333,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   const solve = (grow) => {
     const ps = items.map((it) => ({ ...it.p0 }));
     for (let iter = 0; iter < MAX_ITER; iter++) {
+      if (late()) throw OUT_OF_TIME;
       const before = ps.map((p) => ({ ...p }));
       // Apart from each other: each of an overlapping pair goes half the way.
       for (let k = 0; k < items.length; k++)
@@ -476,7 +482,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
     tries[0].issues = issues;
   }
   for (const grow of HULL_STEPS) {
-    const ps = solve(grow), quick = problems(ps, grow), t = { ps, quick, moved: moved(ps) };
+    let ps;
+    try { ps = solve(grow); } catch (e) {
+      if (e !== OUT_OF_TIME) throw e;
+      return { ok: false, timedOut: true, moved: false, positions: positionsOf(start), issues: [{ text: "Fix Unit ran out of time", unit: unitId, mid: null }] };
+    }
+    const quick = problems(ps, grow), t = { ps, quick, moved: moved(ps) };
     tries.push(t);
     if (quick) continue;
     t.issues = validate(ps);

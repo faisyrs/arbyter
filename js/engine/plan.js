@@ -322,7 +322,7 @@ const membersDistance = (units, target) => Math.min(...units.map((v) => targetDi
  * every model's centre in the form the `fix_unit` action takes. The members' routes and move costs are cleared: the
  * move to the spot has not been routed yet.
  */
-export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => []) {
+export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => [], deadline = null) {
   const placed = formationOf(state, u)(cand.x, cand.y, cand.angle);
   const copies = new Map(placed.map((p) => {
     const v = structuredClone(p.unit);
@@ -337,10 +337,12 @@ export function placeCandidate(state, u, cand, target, ctx, rulesOf = () => []) 
   const shift = (p) => { const c = at.get(String(p.unit) + ":" + p.mid); return c ? Math.hypot(p.x - c.x, p.y - c.y) : 0; };
 
   const limit = (cand.distance ?? membersDistance(members, target)) + PATH_STEP + 1e-9;
-  let r = fixUnit(moved, u.id, ctx, { rulesOf, keep });
+  let r = fixUnit(moved, u.id, ctx, { rulesOf, keep, deadline });
+  if (r.timedOut) return { timedOut: true };
   if (r.ok && !r.moved) return membersDistance(members, target) <= limit ? { state: moved, positions: r.positions } : null;
   if (!(r.ok && r.positions.every((p) => shift(p) <= RULESET.tidyMax + 1e-9))) {
-    r = fixUnit(moved, u.id, ctx, { rulesOf });
+    r = fixUnit(moved, u.id, ctx, { rulesOf, deadline });
+    if (r.timedOut) return { timedOut: true };
     if (!r.ok) return null;
   }
   // Each model's place written into its copy, relative to its unit's centre and facing.
@@ -586,7 +588,8 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   }
   // The candidate placed, every model routed within its allowance, and every member's move checked.
   function settle(c, P, g) {
-    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf);
+    const r = placeCandidate(P.state, P.u, c, target, ctx, rulesOf, deadline);
+    if (r?.timedOut) return { kind: null, timedOut: true };
     if (!r) return { kind: g.fix?.kind ?? null };
     const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
     copies.forEach(recentreUnit);
@@ -636,6 +639,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       if (late()) return { complete: false, skipped };
       if (c.distance >= before - 1e-9) break;
       const r = evaluate(c, roll, ignore, fixes, thorough);
+      if (r.timedOut) return { complete: false, skipped };
       if (r.ok && each) { each(distanceOf(r.ok)); continue; }
       if (r.ok) return { complete: true, found: r.ok, cand: c, skipped, shape: shapes.get(P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle) };
       if (r.skipped) skipped = true;
@@ -971,7 +975,8 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   }
   // The candidate placed by placeCandidate, every member then checked as the location action checks it.
   function settle(c, g) {
-    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf);
+    const r = placeCandidate(arriving, uA, c, target, ctx, rulesOf, deadline);
+    if (r?.timedOut) return { kind: null, timedOut: true };
     if (!r) return { kind: g.fix?.kind ?? null };
     const copies = members.map((v) => r.state.units.find((w) => String(w.id) === String(v.id)));
     const err = errorOf(copies);
@@ -979,16 +984,17 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
     const moved = copies.some((w, j) => w.models.some((m, i) => { const a = modelCenter(w, m), b = modelCenter(g.rigid[j], g.rigid[j].models[i]); return Math.hypot(a.x - b.x, a.y - b.y) > 1e-6; }));
     return { ok: { copies, positions: r.positions, moved } };
   }
-  /** The nearest candidate that passes. Formations that need fixing are tried only so far: `skippedAt` is the nearest
-      passed over that way. `thorough` tries them all. */
-  function search({ ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
-    const fixes = { left: thorough ? Infinity : FIX_TRIES };
+  /** The nearest candidate that passes. Formations that need fixing are tried only so far (`fixTries`, nearest first):
+      `skippedAt` is the nearest passed over that way. `thorough` tries them all. */
+  function search({ ignore = null, before = Infinity, firsts = null, thorough = false, fixTries = FIX_TRIES } = {}) {
+    const fixes = { left: thorough ? Infinity : fixTries };
     let skippedAt = Infinity;
     const admit = admitFor(thorough, (d) => { skippedAt = Math.min(skippedAt, d); }, firsts);
     for (const c of unitCandidates(arriving, uA, target, { boxes, facings, admit, known })) {
       if (late()) return { complete: false, skippedAt };
       if (c.distance >= before - 1e-9) break;
       const r = evaluate(c, ignore, fixes, thorough);
+      if (r.timedOut) return { complete: false, skippedAt };
       if (r.ok) return { complete: true, found: r.ok, cand: c, skippedAt, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
       if (r.skipped) skippedAt = Math.min(skippedAt, c.distance);
       if (firsts && r.kind && !(firsts.get(r.kind) <= c.distance)) firsts.set(r.kind, c.distance);
@@ -998,19 +1004,22 @@ export function planArrival(state, unitId, method, ctx, { features = [], rulesOf
   const distanceOf = (found) => membersDistance(found.copies, target);
   /** As planMove's planAt: exact to within PATH_STEP. Spots passed over are tried when they are more than PATH_STEP
       nearer than the answer (or reach it when the answer doesn't) and `bound` allows a placement that near;
-      having found nothing, everything is tried, as only that proves nothing fits. */
+      having found nothing, everything is tried, as only that proves nothing fits. Out of time, the best found so far
+      is the answer, with `complete` false. */
   const planAt = (opts = {}) => {
-    const r = search(opts);
-    if (!r.complete || !(r.skippedAt < Infinity)) return r;
-    let before = opts.before ?? Infinity;
-    if (r.found) {
-      const d = distanceOf(r.found);
-      before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
-      if (before <= 0 || r.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return r;
+    let best = search(opts);
+    for (const pass of [{ thorough: true }]) {
+      if (!best.complete || !(best.skippedAt < Infinity)) return best;
+      let before = opts.before ?? Infinity;
+      if (best.found) {
+        const d = distanceOf(best.found);
+        before = d > 0 ? Math.max(d - PATH_STEP, 1e-6) : 0;
+        if (before <= 0 || best.skippedAt >= before - 1e-9 || bound >= before - 1e-9) return best;
+      }
+      const t = search({ ...opts, firsts: null, ...pass, before });
+      best = t.found ? t : { ...best, complete: t.complete, skippedAt: t.skippedAt };
     }
-    const t = search({ ...opts, firsts: null, thorough: true, before });
-    if (t.found) return t;
-    return t.complete ? r : { ...r, complete: false };
+    return best;
   };
   let complete = true;
   const answer = {};

@@ -126,7 +126,7 @@ All writes go through RLS as the signed-in player.
 takes a unit, with its attached units, nearest `toward` using the whole allowance. `plan_arrival {game_id, unit, method,
 near?, sees?, hide_from?, on_objective?}` finds where a unit can be set up by `method` (`drop in`, more than 8″ from
 enemies; `deploy reserves`, wholly within 6″ of a battlefield edge; `disembark`, within 3″ of its transport) nearest
-`near`, or, with only `sees`, nearest the unit it must see. Both are read-only: nothing is proposed, no dice are
+`near`, or, with only `sees`, nearest the unit it must see; it needs `near`, `sees` or both. Both are read-only: nothing is proposed, no dice are
 rolled, and each search has 1.2 seconds (the edge function allows 2 seconds of CPU per call).
 
 - `toward` and `near`: a unit (id or name; on the table, and not the unit itself), `{objective}` (its id, or its 1-based
