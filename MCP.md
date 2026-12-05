@@ -66,13 +66,18 @@ Release: `npm test` → commit and push → `npm run pin:mcp` → deploy the edg
    engagement or out of coherency. Only a full solution is applied, as the AI's `fix_unit` in the proposal's journal;
    otherwise the positions stand as given, with their warnings. A move over its allowance (with `allow_overrun`) is not
    tidied. The result's `tidied` lists `{unit, nudged}` (`propose_move` and `propose_location` too), the proposal note
-   names them, and its overlap and coherency warnings, which the tidy resolved, are dropped. `tidy: false` on a change
+   names them, and its overlap and coherency warnings, which the tidy resolved, are dropped. A unit's last change in
+   the segment decides whether it is tidied; a tidy the engine refuses leaves the positions as given, with a warning. `tidy: false` on a change
    (or `propose_move`) proposes the positions exactly as given.
-   `advance` takes `roll`, the D6; left out, the server rolls it before applying, so the change records the roll (give
-   it only for real dice). The dice are rolled once per proposal; a new proposal rolls again. `reroll: true` re-rolls
-   it once, or `reroll: n` only a roll below n. `advance_reroll` (`unit`, optional `roll` and `via`) re-rolls an Advance already made. Either re-roll uses `via`: a rule's name (from
-   `advance_rerolls`), or `stratagem`, which spends 1 CP; left out, the unit's first such rule, else the stratagem. A
-   roll is re-rolled once, and the log shows both rolls.
+   `advance` takes `roll`, the D6. Left out, the server rolls it before applying, so the change records the roll. A
+   server die is fixed by the game, the revision the proposal is based on, the unit, the kind of roll and its place in
+   the batch, so proposing again on the same revision rolls the same. A unit advances once in a proposal. A `roll` the AI
+   gives (real dice) is marked as the AI's: the log entry's `rolledBy` is `server` or `ai`, its text ends "(server roll)"
+   or "(AI's dice)", and the proposal note reads `advance Unit: 4 (server roll)`. `reroll: true` re-rolls it once.
+   `advance_reroll` (`unit`, optional `roll` and `via`) re-rolls an Advance already made. Either re-roll's `via` is one
+   of the unit's own rules that re-roll Advance rolls (`advance_rerolls`), or `stratagem`, which spends 1 CP; left out,
+   it is the unit's rule when it has exactly one. Any other name, or no `via` without exactly one such rule, refuses the
+   change. A roll is re-rolled once, and the log shows both rolls.
    `pile_in` and `consolidate` set a 3″ allowance; given `x`/`y`/`rotation` or per-model `models` offsets (as for `move`), they also make that move in
    the same change, so it counts against the 3″. Omitted `x`/`y` keep the unit centre, so `models` alone repositions models in place.
    `charge` takes `roll` or the two `dice`, and an optional declared `target` (default: the nearest enemy). `stratagem` takes `side`, `name`,
@@ -390,7 +395,7 @@ Kinds:
   correction entries logged before a `visit_end` whose `to` is the entry's round, side and phase, back to that visit's
   `visit`: they are already in it. An entry written after the visit is never `nudged`. Each path starts where its model was when the move began: a
   move measured again from somewhere it was never recorded keeps that point as a corner.
-- `advance` (`dice`, `allowance`) and `charge` (`dice`, `roll`, `allowance`, `target`, `distance`, `reachable`). A charge
+- `advance` (`dice`, `allowance`, and `rolledBy` (`server` or `ai`) when the MCP server or the AI supplied the die) and `charge` (`dice`, `roll`, `allowance`, `target`, `distance`, `reachable`). A charge
   succeeds when the roll exceeds the straight-line distance between the closest models, ignoring terrain, and at least one
   model can make a legal move that ends within engagement range (2″) of the target. `reachable` checks the first
   condition only; whether a legal path exists is up to the player.

@@ -1170,6 +1170,8 @@ test("tidy:false proposes the positions as given", async () => {
     assert.ok(r.warnings.some((w) => /Grunts overlaps Crate/.test(w)), JSON.stringify(r.warnings));
     const m = await call("propose_move", { game_id: "g1", unit: "Grunts", x: 11, y: 30, tidy: false });
     assert.deepEqual(m.tidied, []);
+    const twice = await call("propose_changes", { game_id: "g1", changes: [{ op: "move", unit: "Grunts", x: 10.5, y: 30 }, { op: "move", unit: "Grunts", x: 11, y: 30, tidy: false }] });
+    assert.deepEqual(twice.tidied, [], "the unit's last change decides");
   }, withCrate);
 });
 
@@ -1177,6 +1179,7 @@ test("an advance without a roll gets a server roll from 1 to 6", async () => {
   await inMovement(async () => {
     const rolls = new Set();
     for (let k = 0; k < 12; k++) {
+      db.game.revision = 5 + k; // a roll is fixed per revision: each one rolls afresh
       const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }] });
       assert.equal(r.error, undefined, r.error);
       const st = db.proposals.at(-1).proposed_state, e = st.log.find((x) => x.kind === "advance");
@@ -1206,10 +1209,6 @@ test("advance_reroll through propose_changes logs both rolls", async () => {
     const rr = s2.log.find((x) => x.kind === "advance_reroll");
     assert.equal(rr.via, "Battle Cry");
     assert.equal(s2.score.p1.cp, 2, "a rule's re-roll is free");
-    // A threshold re-rolls only a roll below it.
-    const t = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", roll: 5, reroll: 4 }] });
-    assert.equal(t.error, undefined, t.error);
-    assert.ok(!db.proposals.at(-1).proposed_state.log.some((x) => x.kind === "advance_reroll"), "a 5 is kept when re-rolling below 4");
   });
 });
 
@@ -1228,8 +1227,10 @@ test("the movement brief lists advance_rerolls for a unit with such a rule", asy
     db.contentDocuments = [{ key: "rules", body: rules }, db.contentDocuments.find((d) => d.key === "abilities")];
     const none = await call("get_turn_brief", { game_id: "g1", side: "p1" });
     assert.equal(none.yours.find((u) => u.name === "Grunts").advance_rerolls, undefined, "nothing listed without such a rule");
-    // Without such a rule, reroll on an advance pays the 1 CP stratagem.
-    const a = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", reroll: true }] });
+    // Without such a rule, a re-roll must say it pays the 1 CP stratagem.
+    const refused = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", reroll: true }] });
+    assert.match(refused.error, /^#1 advance Grunts: Grunts has no rule that re-rolls Advance rolls; use via: stratagem \(1 CP\)/);
+    const a = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", reroll: true, via: "stratagem" }] });
     assert.equal(a.error, undefined, a.error);
     const st = db.proposals.at(-1).proposed_state;
     assert.equal(st.log.find((x) => x.kind === "advance_reroll").via, "stratagem");
@@ -1288,5 +1289,53 @@ test("a move followed by a phase change is tidied in its own phase; the dice are
     const st = db.proposals.at(-1).proposed_state;
     assert.equal(st.log.filter((e) => e.kind === "advance").length, 1);
     assert.ok(r.applied.some((x) => x.op === "cp"), JSON.stringify(r.applied));
+  });
+});
+
+test("an Advance re-roll is the unit's own rule or the stratagem, never a rule it doesn't have", async () => {
+  await inMovement(async () => {
+    const n0 = db.proposals.length;
+    const bad = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", roll: 1 }, { op: "advance_reroll", unit: "Grunts", via: "Made Up Gift" }] });
+    assert.match(bad.error, /^#2 advance_reroll Grunts: Made Up Gift is not a rule of Grunts that re-rolls Advance rolls \(its rules: Battle Cry\); use via: stratagem \(1 CP\)/);
+    assert.equal(db.proposals.length, n0, "nothing proposed");
+    // via left out: the unit's one such rule, free.
+    const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", roll: 1 }, { op: "advance_reroll", unit: "Grunts" }] });
+    assert.equal(r.error, undefined, r.error);
+    const st = db.proposals.at(-1).proposed_state;
+    assert.equal(st.log.find((x) => x.kind === "advance_reroll").via, "Battle Cry");
+    assert.equal(st.score.p1.cp, 2);
+    const twice = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts" }, { op: "advance", unit: "Grunts" }] });
+    assert.match(twice.error, /^#2 advance Grunts: a unit advances once in a proposal/);
+  });
+});
+
+test("server dice are the same when the AI proposes again on the same revision, and say who rolled them", async () => {
+  await inMovement(async () => {
+    const roll = async () => {
+      const r = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", reroll: true }] });
+      assert.equal(r.error, undefined, r.error);
+      const log = db.proposals.at(-1).proposed_state.log;
+      return [log.find((x) => x.kind === "advance").dice[0], log.find((x) => x.kind === "advance_reroll").to, r, db.proposals.at(-1)];
+    };
+    const [a1, b1, r1, p1] = await roll(), [a2, b2] = await roll();
+    assert.deepEqual([a2, b2], [a1, b1], "no fishing for a better roll");
+    const log = p1.proposed_state.log, adv = log.find((x) => x.kind === "advance");
+    assert.equal(adv.rolledBy, "server");
+    assert.match(E.entryText(adv), /\(server roll\)$/);
+    assert.equal(log.find((x) => x.kind === "advance_reroll").rolledBy, "server");
+    assert.ok(p1.note.includes("advance Grunts: " + a1 + " (server roll)"), p1.note);
+    assert.ok(p1.note.includes("advance_reroll Grunts: " + b1 + " (server roll)"), p1.note);
+    assert.equal(r1.applied[0].rolledBy, "server");
+    // The AI's own dice are marked as such, and it can't claim them as the server's.
+    const own = await call("propose_changes", { game_id: "g1", changes: [{ op: "advance", unit: "Grunts", roll: 6, rolledBy: "server" }] });
+    assert.equal(own.error, undefined, own.error);
+    const p = db.proposals.at(-1), e = p.proposed_state.log.find((x) => x.kind === "advance");
+    assert.equal(e.rolledBy, "ai");
+    assert.match(E.entryText(e), /\(AI's dice\)$/);
+    assert.ok(p.note.includes("advance Grunts: 6 (AI's dice)"), p.note);
+    // Another revision rolls afresh (the seed is the game and revision).
+    const seen = new Set([a1]);
+    for (let k = 1; k <= 8; k++) { db.game.revision = 5 + k; seen.add((await roll())[0]); }
+    assert.ok(seen.size > 1, "rolls vary across revisions");
   });
 });

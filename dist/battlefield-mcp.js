@@ -1009,24 +1009,24 @@ function applyAll(input, actions, world = {}, opts = {}) {
       case "advance":
         if (!u) fail("unit required");
         if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required");
-        rollAdvance(state2, u, c.roll);
+        rollAdvance(state2, u, c.roll, c.rolledBy);
         for (const v of mates(u)) {
           v.bonus = Number(c.roll);
           delete v.advanceRerolled;
           if (!hasEffect(v, "Advanced")) addEffect(state2, v, { label: "Advanced", expires: "end_of_turn" });
         }
-        applied.push({ op: "advance", unit: u.name, allowance: allowance(u) });
+        applied.push({ op: "advance", unit: u.name, roll: Number(c.roll), ...c.rolledBy ? { rolledBy: c.rolledBy } : {}, allowance: allowance(u) });
         break;
       case "advance_reroll": {
         if (!u) fail("unit required");
         if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required");
         if (!c.via) fail("via required: a rule's name, or stratagem");
-        rerollAdvance(state2, u, c.roll, String(c.via));
+        rerollAdvance(state2, u, c.roll, String(c.via), c.rolledBy);
         for (const v of mates(u)) {
           v.bonus = Number(c.roll);
           v.advanceRerolled = true;
         }
-        applied.push({ op, unit: u.name, via: String(c.via), allowance: allowance(u) });
+        applied.push({ op, unit: u.name, via: String(c.via), roll: Number(c.roll), ...c.rolledBy ? { rolledBy: c.rolledBy } : {}, allowance: allowance(u) });
         break;
       }
       case "advance_cancel": {
@@ -4260,13 +4260,15 @@ function joinPath(path, leg, nudged) {
   pts = pts.filter((p, k) => k === 0 || !(samePoint(p, pts[k - 1]) && p[2] === pts[k - 1][2]));
   return pts.length > 1 ? pts : [pts[0], [...pts[0]]];
 }
-function rollAdvance(state2, u, roll) {
+function rollAdvance(state2, u, roll, rolledBy) {
   u.bonus = Number(roll);
   delete u.advanceRerolled;
   addEffect(state2, u, { label: "Advanced", expires: "end_of_turn" });
-  return log(state2, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u) });
+  return log(state2, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u), ...rolledByField(rolledBy) });
 }
-function rerollAdvance(state2, u, roll, via) {
+var rolledByField = (by) => by === "server" || by === "ai" ? { rolledBy: by } : {};
+var ROLLED_BY = { server: " (server roll)", ai: " (AI's dice)" };
+function rerollAdvance(state2, u, roll, via, rolledBy) {
   if (!hasEffect(u, "Advanced")) throw Error("unit has not advanced");
   if (u.advanceRerolled) throw Error("an Advance roll can be re-rolled only once");
   const from = Number(u.bonus || 0);
@@ -4277,7 +4279,7 @@ function rerollAdvance(state2, u, roll, via) {
   }
   u.bonus = Number(roll);
   u.advanceRerolled = true;
-  return log(state2, { kind: "advance_reroll", unit: u.id, name: u.name, from, to: Number(roll), via: String(via ?? ""), allowance: allowance(u) });
+  return log(state2, { kind: "advance_reroll", unit: u.id, name: u.name, from, to: Number(roll), via: String(via ?? ""), allowance: allowance(u), ...rolledByField(rolledBy) });
 }
 function cancelAdvance(state2, u) {
   if (!hasEffect(u, "Advanced")) throw Error("unit has not advanced");
@@ -4395,9 +4397,9 @@ function entryText(e, state2) {
       case "visit_end":
         return "Returned to Round " + e.to?.round + " \xB7 " + side(e.to?.active) + " \xB7 " + (PHASE_LABEL[e.to?.phase] || e.to?.phase);
       case "advance":
-        return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")";
+        return e.name + " advances +" + inch(e.dice?.[0]) + " (allowance " + inch(e.allowance) + ")" + (ROLLED_BY[e.rolledBy] ?? "");
       case "advance_reroll":
-        return e.name + " re-rolls its Advance (" + e.via + "): " + e.from + " \u2192 " + e.to + "\u2033";
+        return e.name + " re-rolls its Advance (" + e.via + "): " + e.from + " \u2192 " + e.to + "\u2033" + (ROLLED_BY[e.rolledBy] ?? "");
       case "advance_cancel":
         return e.name + " cancels its Advance";
       case "charge":
@@ -5000,9 +5002,9 @@ var changeSchema = {
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
     action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
-    roll: { type: "number", description: "advance/advance_reroll: the D6 (leave it out and the server rolls it; give it only for real dice); charge: 2D6 result" },
-    reroll: { type: ["boolean", "integer"], description: "advance: re-roll the Advance roll once (true), or only a roll below this number; it uses via" },
-    via: { type: "string", description: "advance_reroll, or advance with reroll: the rule that allows the re-roll (from advance_rerolls in get_turn_brief), or stratagem (1 CP); default the unit's first such rule, else stratagem. A roll is re-rolled once" },
+    roll: { type: "number", description: "advance/advance_reroll: the D6 (leave it out and the server rolls it; a roll you give is shown as the AI's dice); charge: 2D6 result" },
+    reroll: { type: "boolean", description: "advance: true re-rolls the Advance roll once, through via" },
+    via: { type: "string", description: "advance_reroll, or advance with reroll: one of the unit's own rules that re-roll Advance rolls (advance_rerolls in get_turn_brief), or stratagem (1 CP); left out, the unit's rule when it has exactly one. A roll is re-rolled once" },
     tidy: { type: "boolean", description: "move/pile_in/consolidate/location, default true: nudge the models off overlaps, terrain and illegal engagement, keeping your positions where legal" },
     dice: { type: "array", items: { type: "integer" }, description: "charge: the two dice (logged); roll is their sum" },
     target: { ...UNIT, description: "charge: the declared target (default: nearest enemy)" },
@@ -5047,7 +5049,7 @@ var tools = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true or a number re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3\u2033 allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -5290,31 +5292,57 @@ Deno.serve(async (req) => {
   const secondaryCatalog = async () => secondaryCards ??= await api("mission_secondary_catalog?edition=eq.11&select=mission_name,fixed_available");
   const tidiedNote = (t) => t.length ? " \xB7 tidied " + t.map((x) => x.unit + " (" + x.nudged + " nudged)").join(", ") : "";
   const opOf = (c) => c?.type ?? c?.op;
-  const resolveRolls = async (state2, input) => {
-    const d6 = () => 1 + Math.floor(Math.random() * 6);
-    const rerollVia = async (c) => {
-      if (c.via) return String(c.via);
-      const u = findUnit(state2, c.unit);
-      const rules = u ? await rulesForUnit2(state2, u).catch(() => []) : [];
-      return advanceRerollRules(rules)[0]?.name ?? "stratagem";
-    };
+  const serverD6 = (key) => {
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 1 + (h >>> 0) % 6;
+  };
+  const resolveRolls = async (state2, input, seed) => {
+    const seen = /* @__PURE__ */ new Map(), advanced = /* @__PURE__ */ new Set();
     const out = [];
-    for (const c0 of input) {
+    for (const [i, c0] of input.entries()) {
       const op = opOf(c0);
       if (op !== "advance" && op !== "advance_reroll") {
         out.push(c0);
         continue;
       }
-      const c = { ...c0 };
-      if (c.roll == null) c.roll = d6();
+      const where = "#" + (i + 1) + " " + op + (c0?.unit != null ? " " + c0.unit : "") + ": ";
+      const u = findUnit(state2, c0?.unit);
+      const uid = String(u?.id ?? c0?.unit);
+      const die = (kind) => {
+        const n = seen.get(uid + kind) ?? 0;
+        seen.set(uid + kind, n + 1);
+        return serverD6([seed, uid, kind, n].join("|"));
+      };
+      const via = async (given) => {
+        const own = u ? advanceRerollRules(await rulesForUnit2(state2, u)).map((r) => String(r.name)) : [];
+        const names = [...new Set(own)], unitName = u?.name ?? String(c0?.unit);
+        if (given != null && given !== "") {
+          if (String(given) === "stratagem" || names.includes(String(given))) return String(given);
+          throw Error(where + String(given) + " is not a rule of " + unitName + " that re-rolls Advance rolls" + (names.length ? " (its rules: " + names.join(", ") + ")" : "") + "; use via: stratagem (1 CP)");
+        }
+        if (names.length === 1) return names[0];
+        if (!names.length) throw Error(where + unitName + " has no rule that re-rolls Advance rolls; use via: stratagem (1 CP)");
+        throw Error(where + unitName + " has several rules that re-roll Advance rolls: name one in via (" + names.join(", ") + "), or stratagem (1 CP)");
+      };
+      const { rolledBy: _ignored, ...c } = c0;
+      if (c.roll == null) {
+        c.roll = die(op);
+        c.rolledBy = "server";
+      } else c.rolledBy = "ai";
       if (op === "advance_reroll") {
-        c.via = await rerollVia(c);
+        c.via = await via(c.via);
         out.push(c);
         continue;
       }
-      const { reroll, via, ...adv } = c;
+      if (advanced.has(uid)) throw Error(where + "a unit advances once in a proposal");
+      advanced.add(uid);
+      const { reroll, via: rv, ...adv } = c;
       out.push(adv);
-      if (reroll === true || typeof reroll === "number" && Number(c.roll) < reroll) out.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
+      if (reroll === true) out.push({ op: "advance_reroll", unit: c.unit, roll: die("advance_reroll"), rolledBy: "server", via: await via(rv) });
     }
     return out;
   };
@@ -5324,7 +5352,7 @@ Deno.serve(async (req) => {
       const t = opOf(c);
       if (!AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op");
     }
-    const changes = await resolveRolls(state2, input);
+    const changes = input;
     const needsCatalog = changes.some((c) => opOf(c) === "secondary");
     const TIDIED = ["move", "pile_in", "consolidate", "location"];
     const moving = /* @__PURE__ */ new Set();
@@ -5357,14 +5385,18 @@ Deno.serve(async (req) => {
       next = r.state;
       warnings.push(...r.warnings);
       applied.push(...r.applied);
-      const done = /* @__PURE__ */ new Set();
+      const last = /* @__PURE__ */ new Map();
       for (const c of seg) {
-        if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
+        if (!TIDIED.includes(opOf(c)) || c.unit == null) continue;
         const u = findUnit(next, c.unit);
         if (!u || u.locationState !== "deployed") continue;
-        const members = unitMembers(next, u), root = members[0];
-        if (done.has(String(root.id))) continue;
-        done.add(String(root.id));
+        const root = unitMembers(next, u)[0];
+        last.delete(String(root.id));
+        last.set(String(root.id), { c, root });
+      }
+      for (const { c, root } of last.values()) {
+        if (c.tidy === false) continue;
+        const members = unitMembers(next, root);
         if (members.some((v) => {
           const al = allowance(v);
           return al != null && Number(v.moveCost) > al + 1e-6;
@@ -5376,7 +5408,7 @@ Deno.serve(async (req) => {
         try {
           f = applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" });
         } catch (e) {
-          console.warn("tidy", e);
+          warnings.push(members.map((v) => v.name).join(" + ") + ": not tidied (" + String(e?.message ?? e) + "); positions as given");
           continue;
         }
         next = f.state;
@@ -5560,9 +5592,11 @@ Deno.serve(async (req) => {
         const game = notInMuster(await loadGame(a.game_id));
         if (!Array.isArray(a.changes) || !a.changes.length) throw Error("changes required");
         const next = structuredClone(game.state);
-        const changes = await resolveRolls(game.state, a.changes);
-        const r = await applyChanges(next, await withCommandCp(game.state, changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
-        const note = (a.note ? a.note + " \xB7 " : "") + r.applied.map((x) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : "");
+        const opts = { allow_overrun: !!a.allow_overrun };
+        const changes = await resolveRolls(game.state, a.changes, game.id + "|" + game.revision);
+        const r = await applyChanges(next, await withCommandCp(game.state, changes, opts), opts);
+        const rolled2 = (x) => x.roll != null && x.rolledBy ? ": " + x.roll + (x.rolledBy === "server" ? " (server roll)" : " (AI's dice)") : "";
+        const note = (a.note ? a.note + " \xB7 " : "") + r.applied.map((x) => x.op + (x.unit ? " " + x.unit : "") + rolled2(x)).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " \xB7 \u26A0 " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));
       }

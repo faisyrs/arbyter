@@ -41,9 +41,9 @@ const changeSchema = {
     models: { type: "array", items: { type: "object" }, description: "deploy/move/pile_in/consolidate: per-model offsets [{x,y}] relative to unit centre" },
     action: { type: "string", description: "location: embark|disembark|reserves|drop in|quick arrival|deploy reserves (or the game's own names for them); deploy: deploy|reserves|embark" },
     transport_id: { type: "string" },
-    roll: { type: "number", description: "advance/advance_reroll: the D6 (leave it out and the server rolls it; give it only for real dice); charge: 2D6 result" },
-    reroll: { type: ["boolean", "integer"], description: "advance: re-roll the Advance roll once (true), or only a roll below this number; it uses via" },
-    via: { type: "string", description: "advance_reroll, or advance with reroll: the rule that allows the re-roll (from advance_rerolls in get_turn_brief), or stratagem (1 CP); default the unit's first such rule, else stratagem. A roll is re-rolled once" },
+    roll: { type: "number", description: "advance/advance_reroll: the D6 (leave it out and the server rolls it; a roll you give is shown as the AI's dice); charge: 2D6 result" },
+    reroll: { type: "boolean", description: "advance: true re-rolls the Advance roll once, through via" },
+    via: { type: "string", description: "advance_reroll, or advance with reroll: one of the unit's own rules that re-roll Advance rolls (advance_rerolls in get_turn_brief), or stratagem (1 CP); left out, the unit's rule when it has exactly one. A roll is re-rolled once" },
     tidy: { type: "boolean", description: "move/pile_in/consolidate/location, default true: nudge the models off overlaps, terrain and illegal engagement, keeping your positions where legal" },
     dice: { type: "array", items: { type: "integer" }, description: "charge: the two dice (logged); roll is their sum" },
     target: { ...UNIT, description: "charge: the declared target (default: nearest enemy)" },
@@ -70,7 +70,7 @@ const tools: any[] = [
   { name: "list_games", description: "List your battlefield games", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "get_turn_brief", description: "ONE compact call per phase: turn, score, CP, both armies (positions, models, wounds, effects), CP against the per-round cap with the CP your rules offer now and cost rules to remember (cp), objective control, nearest enemies, deployment/reserve status and phase prompts. Use instead of get_battlefield.", inputSchema: { type: "object", properties: { game_id: GAME, side: { ...SIDE, description: "Your side (perspective for threats)" } }, required: ["game_id"] } },
   { name: "get_events_since", description: "What changed since a revision (moves, casualties, phase, score, chat, proposal results). wait_seconds (max 25) long-polls until something changes, so you don't need to be told the player acted.", inputSchema: { type: "object", properties: { game_id: GAME, since_revision: { type: "integer" }, wait_seconds: { type: "integer", minimum: 0, maximum: 25 } }, required: ["game_id", "since_revision"] } },
-  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true or a number re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
+  { name: "propose_changes", description: "Stage a batch of changes as ONE atomic proposal for player approval; it replaces your earlier pending proposals, so to revise one just propose again. Each change is validated against the state after the previous ones (movement allowance, overlaps, terrain, coherency, placement distances); warnings are returned, hard errors reject the batch. Moves, pile-ins, consolidations and arrivals are then tidied (models nudged off overlaps, terrain and illegal engagement, your positions kept where legal; tidied lists the units) unless the change says tidy: false. Ops: cp (side, delta, reason; optional rule and key from get_turn_brief cp.offers, gain: true for a gain: a change to CP, e.g. a rule that grants CP), move (a unit with attached leaders moves as one: move any member and the rest follow; alone: true moves one member), location, deploy, advance (roll; left out, the server rolls; reroll: true re-rolls it once), advance_reroll (unit, via; re-rolls an Advance already made), charge(roll, or dice; optional target), pile_in and consolidate (3″ allowance; optional x/y/rotation/models apply the move in the same change), damage, attack (unit, chunks, optional order/precision: damage a unit by the rules, the bodyguard before its characters), remove_models, destroy, restore, effect, score, phase, set, stratagem (side, name, cp, optional unit: spends the CP and logs it), secondary (side, name, mode tactical|fixed to draw/choose a card; done true|false; discard true|false; remove to put a card back that was picked by mistake), remove_slain (unit, or side: removes models your damage marked slain; do it at the end of the attacking unit's activation unless they fight on death). damage marks models brought to 0 wounds as slain rather than removing them (remove_now: true removes at once).", inputSchema: { type: "object", properties: { game_id: GAME, keep_pending: KEEP, changes: { type: "array", minItems: 1, maxItems: 40, items: changeSchema }, note: { type: "string" }, allow_overrun: { type: "boolean", description: "Allow moves beyond allowance (warn instead of reject)" } }, required: ["game_id", "changes"] } },
   { name: "measure", description: "Edge-to-edge distance between two units, and per-model counts within an optional range", inputSchema: { type: "object", properties: { game_id: GAME, from: UNIT, to: UNIT, range: { type: "number" } }, required: ["game_id", "from", "to"] } },
   { name: "check_visibility", description: "2D line-of-sight aid: which attacker models can see target models (ruin footprints and solid terrain block), cover, distance. Optionally restrict to weapon range.", inputSchema: { type: "object", properties: { game_id: GAME, attacker: UNIT, target: UNIT, range: { type: "number" } }, required: ["game_id", "attacker", "target"] } },
   { name: "find_targets", description: "For one of your units: every enemy unit with distance, how many of your models can fire at it (per-model line of sight), how many models can fire each EQUIPPED weapon (per imported loadout; in range + visible), and how many shoot into cover. Fast shooting/charge planning.", inputSchema: { type: "object", properties: { game_id: GAME, unit: UNIT, max_distance: { type: "number" } }, required: ["game_id", "unit"] } },
@@ -293,41 +293,61 @@ Deno.serve(async (req) => {
   /** The proposal note's part for the units the tidy nudged. */
   const tidiedNote = (t: any[]) => (t.length ? " · tidied " + t.map((x: any) => x.unit + " (" + x.nudged + " nudged)").join(", ") : "");
   const opOf = (c: any) => c?.type ?? c?.op;
-  /** The changes with their Advance dice rolled: an advance or advance_reroll without a roll gets one, so the change
-      records it, and an advance with `reroll` (true, or a number to re-roll only a roll below it) is followed by its
-      re-roll. A re-roll without `via` uses the unit's first rule that allows it, else the 1 CP stratagem. Rolled once:
-      changes already resolved come back the same. */
-  const resolveRolls = async (state: any, input: any[]) => {
-    const d6 = () => 1 + Math.floor(Math.random() * 6);
-    const rerollVia = async (c: any) => {
-      if (c.via) return String(c.via);
-      const u = E.findUnit(state, c.unit);
-      const rules = u ? await rulesForUnit(state, u).catch(() => []) : [];
-      return E.advanceRerollRules(rules)[0]?.name ?? "stratagem";
-    };
+  /** A D6 the AI can't fish for: the same for the same game, revision, unit, kind of roll and occurrence in the batch
+      (FNV-1a of those), so proposing again on the same revision rolls the same. */
+  const serverD6 = (key: string) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return 1 + ((h >>> 0) % 6);
+  };
+  /** The changes with their Advance dice settled, before anything applies, so each change records its die and who
+      supplied it (rolledBy: "server" when the server rolled it, "ai" when the AI gave `roll`). An advance with
+      `reroll: true` is followed by its re-roll. A re-roll's `via` must be "stratagem" (1 CP) or the name of one of the
+      unit's own rules that re-roll Advance rolls; left out, it is that rule when the unit has exactly one. A unit
+      advances at most once in a batch. `seed` is the game and the revision the proposal is based on. The AI's own
+      rolledBy is ignored. */
+  const resolveRolls = async (state: any, input: any[], seed: string) => {
+    const seen = new Map<string, number>(), advanced = new Set<string>();
     const out: any[] = [];
-    for (const c0 of input) {
+    for (const [i, c0] of input.entries()) {
       const op = opOf(c0);
       if (op !== "advance" && op !== "advance_reroll") { out.push(c0); continue; }
-      const c = { ...c0 };
-      if (c.roll == null) c.roll = d6();
-      if (op === "advance_reroll") { c.via = await rerollVia(c); out.push(c); continue; }
-      const { reroll, via, ...adv } = c;
+      const where = "#" + (i + 1) + " " + op + (c0?.unit != null ? " " + c0.unit : "") + ": ";
+      const u = E.findUnit(state, c0?.unit);
+      const uid = String(u?.id ?? c0?.unit);
+      const die = (kind: string) => { const n = seen.get(uid + kind) ?? 0; seen.set(uid + kind, n + 1); return serverD6([seed, uid, kind, n].join("|")); };
+      const via = async (given: any) => {
+        const own = u ? E.advanceRerollRules(await rulesForUnit(state, u)).map((r: any) => String(r.name)) : [];
+        const names = [...new Set(own)], unitName = u?.name ?? String(c0?.unit);
+        if (given != null && given !== "") {
+          if (String(given) === "stratagem" || names.includes(String(given))) return String(given);
+          throw Error(where + String(given) + " is not a rule of " + unitName + " that re-rolls Advance rolls" + (names.length ? " (its rules: " + names.join(", ") + ")" : "") + "; use via: stratagem (1 CP)");
+        }
+        if (names.length === 1) return names[0];
+        if (!names.length) throw Error(where + unitName + " has no rule that re-rolls Advance rolls; use via: stratagem (1 CP)");
+        throw Error(where + unitName + " has several rules that re-roll Advance rolls: name one in via (" + names.join(", ") + "), or stratagem (1 CP)");
+      };
+      const { rolledBy: _ignored, ...c } = c0;
+      if (c.roll == null) { c.roll = die(op); c.rolledBy = "server"; } else c.rolledBy = "ai";
+      if (op === "advance_reroll") { c.via = await via(c.via); out.push(c); continue; }
+      if (advanced.has(uid)) throw Error(where + "a unit advances once in a proposal");
+      advanced.add(uid);
+      const { reroll, via: rv, ...adv } = c;
       out.push(adv);
-      if (reroll === true || (typeof reroll === "number" && Number(c.roll) < reroll)) out.push({ op: "advance_reroll", unit: c.unit, roll: d6(), via: await rerollVia({ unit: c.unit, via }) });
+      if (reroll === true) out.push({ op: "advance_reroll", unit: c.unit, roll: die("advance_reroll"), rolledBy: "server", via: await via(rv) });
     }
     return out;
   };
 
   /** Apply changes (engine actions) to a game state in place, with the map, terrain and catalogs the engine needs.
-      Advance dice are rolled first (resolveRolls). Each unit moved, piled in, consolidated or arriving is then tidied
+      Each unit moved, piled in, consolidated or arriving is then tidied
       (E.tidyUnit, unless the change says tidy: false) before the next phase change, keeping every model where the AI
       put it where that is legal; only a full solution is applied, as the AI's fix_unit.
       Returns { warnings, applied, tidied: [{ unit, nudged }] }. Throws on hard errors. */
   const applyChanges = async (state: any, input: any[], opts: any = {}) => {
     const { m, ctx } = await terrainFor(state);
     for (const [i, c] of input.entries()) { const t = opOf(c); if (!E.AGENT_ACTIONS.includes(t)) throw Error("#" + (i + 1) + " " + t + (c?.unit != null ? " " + c.unit : "") + ": unknown op"); }
-    const changes = await resolveRolls(state, input);
+    const changes = input; // propose_changes settles the Advance dice first (resolveRolls)
     const needsCatalog = changes.some((c: any) => opOf(c) === "secondary");
     const TIDIED = ["move", "pile_in", "consolidate", "location"];
     // The rules that lift a move's checks come from the same library find_targets and search_rules read, as the board's would.
@@ -352,14 +372,18 @@ Deno.serve(async (req) => {
       const seg = changes.slice(i, j); // the changes up to the next phase change, which follows them
       const r = applyFrom(i, seg);
       next = r.state; warnings.push(...r.warnings); applied.push(...r.applied);
-      const done = new Set<string>();
+      // Each unit once, as its last change in the segment says (tidy: false there leaves it as given).
+      const last = new Map<string, any>();
       for (const c of seg) {
-        if (!TIDIED.includes(opOf(c)) || c.tidy === false || c.unit == null) continue;
+        if (!TIDIED.includes(opOf(c)) || c.unit == null) continue;
         const u = E.findUnit(next, c.unit);
         if (!u || u.locationState !== "deployed") continue;
-        const members = E.unitMembers(next, u), root = members[0];
-        if (done.has(String(root.id))) continue;
-        done.add(String(root.id));
+        const root = E.unitMembers(next, u)[0];
+        last.delete(String(root.id)); last.set(String(root.id), { c, root });
+      }
+      for (const { c, root } of last.values()) {
+        if (c.tidy === false) continue;
+        const members = E.unitMembers(next, root);
         // A move over its allowance stands only because the AI allowed the overrun: a tidy would pull it back.
         if (members.some((v: any) => { const al = E.allowance(v); return al != null && Number(v.moveCost) > al + 1e-6; })) continue;
         const keep = new Set<string>(members.flatMap((v: any) => (v.models || []).map((mm: any, k: number) => v.id + ":" + (mm?.mid ?? k + 1))));
@@ -367,7 +391,7 @@ Deno.serve(async (req) => {
         if (!t) continue;
         let f: any;
         try { f = E.applyAll(next, [{ type: "fix_unit", unit: root.id, positions: t.positions }], world, { by: "ai" }); }
-        catch (e) { console.warn("tidy", e); continue; } // the positions stand as given, with their warnings
+        catch (e) { warnings.push(members.map((v: any) => v.name).join(" + ") + ": not tidied (" + String((e as Error)?.message ?? e) + "); positions as given"); continue; }
         next = f.state;
         tidied.push({ unit: members.map((v: any) => v.name).join(" + "), nudged: t.nudged });
         // A full solution leaves the unit with no overlaps and in coherency: those warnings from before the tidy no longer
@@ -514,9 +538,11 @@ Deno.serve(async (req) => {
         const next = structuredClone(game.state);
         // An advance into a command phase also carries the CP the army rules surely grant, as the app would add it.
         // The dice are rolled once, so the command-phase probe and the proposal see the same rolls.
-        const changes = await resolveRolls(game.state, a.changes);
-        const r = await applyChanges(next, await withCommandCp(game.state, changes, { allow_overrun: !!a.allow_overrun }), { allow_overrun: !!a.allow_overrun });
-        const note = (a.note ? a.note + " · " : "") + r.applied.map((x: any) => x.op + (x.unit ? " " + x.unit : "")).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " · ⚠ " + r.warnings.join("; ") : "");
+        const opts = { allow_overrun: !!a.allow_overrun };
+        const changes = await resolveRolls(game.state, a.changes, game.id + "|" + game.revision);
+        const r = await applyChanges(next, await withCommandCp(game.state, changes, opts), opts);
+        const rolled = (x: any) => (x.roll != null && x.rolledBy ? ": " + x.roll + (x.rolledBy === "server" ? " (server roll)" : " (AI's dice)") : "");
+        const note = (a.note ? a.note + " · " : "") + r.applied.map((x: any) => x.op + (x.unit ? " " + x.unit : "") + rolled(x)).join(", ") + tidiedNote(r.tidied) + (r.warnings.length ? " · ⚠ " + r.warnings.join("; ") : "");
         const p = await propose(game, next, note);
         return reply(result({ proposal_id: p.id, status: "pending", based_on_revision: game.revision, applied: r.applied, tidied: r.tidied, warnings: r.warnings, next: "The player approves or rejects in the app, or tells you (then commit_move with expected_revision=" + game.revision + "). Otherwise call get_events_since(since_revision=" + game.revision + ", wait_seconds=25)." }));
       }

@@ -77,3 +77,16 @@ test("a fresh Advance roll can be re-rolled again", () => {
   assert.ok(!s2.units[0].advanceRerolled && !s2.units[1].advanceRerolled);
   assert.equal(E.allowance(E.apply(s2, { type: "advance_reroll", unit: "U1", roll: 6, via: "Swift Hunters" }).state.units[0]), 12);
 });
+
+test("an Advance die says who supplied it: the server's roll or the AI's own dice", () => {
+  const s = E.apply(game([inf(1, "p1", 10, 10)]), { type: "advance", unit: "U1", roll: 4, rolledBy: "server" });
+  const e = s.state.log.at(-1);
+  assert.equal(e.rolledBy, "server");
+  assert.match(E.entryText(e), /U1 advances \+4″ .* \(server roll\)$/);
+  assert.deepEqual(s.applied[0], { op: "advance", unit: "U1", roll: 4, rolledBy: "server", allowance: 10 });
+  const r = E.apply(s.state, { type: "advance_reroll", unit: "U1", roll: 6, via: "Swift Hunters", rolledBy: "ai" });
+  assert.match(E.entryText(r.state.log.at(-1)), /: 4 → 6″ \(AI.s dice\)$/);
+  const plain = E.apply(game([inf(1, "p1", 10, 10)]), { type: "advance", unit: "U1", roll: 4 });
+  assert.equal(plain.state.log.at(-1).rolledBy, undefined, "the player's own roll carries no mark");
+  assert.ok(!/server|AI/.test(E.entryText(plain.state.log.at(-1))));
+});
