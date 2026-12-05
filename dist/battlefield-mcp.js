@@ -3216,15 +3216,18 @@ function unitOC(u, opts = {}) {
   if (opts.datasheetOC != null) return Number(opts.datasheetOC);
   return u.vehicle ? 2 : 1;
 }
+function onObjective(poly, o, range = OBJECTIVE_RANGE) {
+  return o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= range + OBJECTIVE_MARKER_MM / 25.4 / 2 + EPS;
+}
 function objectiveControl(state2, objectives, opts = {}) {
-  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
+  const range = opts.range ?? OBJECTIVE_RANGE;
   const prev = state2.objectiveHolds || {};
   const result = objectives.map((o) => {
     const oc = { p1: 0, p2: 0 }, contributors = [];
     for (const u of state2.units) {
       if (!isOnTable(u)) continue;
       const per = unitOC(u, opts);
-      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
+      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && onObjective(poly, o, range)).length;
       if (n) {
         oc[u.side] += n * per;
         contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per });

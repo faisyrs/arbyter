@@ -47,9 +47,14 @@ export function unitOC(u, opts = {}) {
   return u.vehicle ? 2 : 1;
 }
 
+/** Is a model footprint on an objective: overlapping its area, or within the marker's range when no area holds it. */
+export function onObjective(poly, o, range = OBJECTIVE_RANGE) {
+  return o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= range + OBJECTIVE_MARKER_MM / 25.4 / 2 + EPS;
+}
+
 /** Objective control: sums OC of models whose footprint overlaps the objective's terrain area (any overlap counts). */
 export function objectiveControl(state, objectives, opts = {}) {
-  const reach = (opts.range ?? OBJECTIVE_RANGE) + OBJECTIVE_MARKER_MM / 25.4 / 2;
+  const range = opts.range ?? OBJECTIVE_RANGE;
   const prev = state.objectiveHolds || {};
   const result = objectives.map((o) => {
     const oc = { p1: 0, p2: 0 }, contributors = [];
@@ -57,7 +62,7 @@ export function objectiveControl(state, objectives, opts = {}) {
       if (!isOnTable(u)) continue;
       const per = unitOC(u, opts);
       // Slain models waiting to be removed control nothing.
-      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && (o.rings ? overlapsAny(poly, o.rings) : pointPoly([o.x, o.y], poly) <= reach + EPS)).length;
+      const n = modelPolygons(u).filter((poly, i) => !u.models[i]?.slain && onObjective(poly, o, range)).length;
       if (n) { oc[u.side] += n * per; contributors.push({ unit: u.name, side: u.side, models: n, oc: n * per }); }
     }
     let controller = oc.p1 > oc.p2 ? "p1" : oc.p2 > oc.p1 ? "p2" : null;
