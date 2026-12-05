@@ -150,9 +150,15 @@ The answer:
   bases, or enemies other than the target), `edge_band` and `transport` (arrivals), or a condition (`hide_from`,
   `must_see`, `on_objective`, `cover_from`) with `gain`, the inches dropping it would gain.
 - `plan_move` without `advance_roll` also gives `advance` (`[{roll, distance_left}]`, each the plan made with that roll,
-  from 1 up to the lowest that reaches) and `min_advance` (that lowest roll, or null when none reaches): worth checking
-  for a unit that won't shoot or charge. A unit that starts within engagement range gets `fits: false` (it can only
+  from 1 up to the lowest that reaches, or every roll when none does) and `min_advance` (that lowest roll, or null when
+  none reaches): worth checking for a unit that won't shoot or charge. When the move reaches without an Advance,
+  `min_advance` is 0 and there is no table. A unit that has Advanced this phase is planned with the roll it made (an
+  `advance_roll` that disagrees is refused), with no table. A unit that has already moved this phase goes on from where
+  it stands with what is left of its allowance: each model's route so far is kept and the planned corners follow it
+  (`fits: false` when nothing is left). A unit that starts within engagement range gets `fits: false` (it can only
   Fall Back).
+- Plans read the saved game, not pending proposals: plan units that might end near each other one at a time, planning
+  the next once the earlier moves are approved.
 - `placement`: for `plan_move`, `{unit, x, y, rotation, model_routes, moves}`; `moves` holds one `move` change per
   member (`alone: true`, with its `models` and `model_routes`, corners as `[x, y, angle]`). For `plan_arrival`,
   `{unit, action, x, y, rotation, models?, changes}`; `changes` holds the `location` change, then a `fix_unit` change

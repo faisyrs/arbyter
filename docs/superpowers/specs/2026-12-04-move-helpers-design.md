@@ -49,7 +49,7 @@ obstacle, instead of the player dragging it round every corner.
 - A charge reaches when the roll exceeds the distance. The lowest charge roll from distance d is the next whole number
   above d (8.01″ needs 9). Over 12, it can't be reached.
 - Turning costs no movement: only the centre of the model counts as moving. A model's cost is the length of its centre's route, as `moveCost` measures it now.
-- Each helper call should finish in about two seconds in the edge function.
+- Each helper call from the MCP stops at 1200 ms, inside the edge function's 2-second CPU limit.
 
 ## Approaches
 
@@ -144,10 +144,14 @@ the same distance. *(my call)*
   area, or on the objective).
 - `limited_by`: what stopped it getting closer. That's `allowance`, terrain, models in the way, or a named condition.
   For each condition that limited it, the gain from dropping that condition ("without hide_from the transport: 2.5″ closer").
-- `advance`: for a move planned without an Advance roll, `distance_left` for each roll from 1 to 6 (plus any Advance
-  bonus), each with every condition holding. `min_advance` is the lowest roll whose `distance_left` is 0, or null when
-  none reaches. Each roll is planned separately, because a larger roll isn't always better once conditions apply.
+- `advance`: for a move planned without an Advance roll, `distance_left` for each roll in ascending order, each with
+  every condition holding, stopping at the first roll that reaches (that roll is `min_advance`); when none reaches, every
+  roll from 1 to 6 (plus any Advance bonus), and `min_advance` is null. When the plain move already reaches, the table is
+  left out and `min_advance` is 0; for a unit that has already Advanced, both are left out and the move is planned with
+  the roll it made. Each roll is planned separately, because a larger roll isn't always better once conditions apply.
   *(my call)*
+- Answers are exact to within 0.5″ (the planning grid). From the MCP each search has a budget of 1200 ms, inside the
+  edge function's 2-second CPU limit.
 - `min_charge`: the lowest charge roll from the placement to the target when the target is an enemy unit, or "can't
   reach" over 12.
 - `complete`: false when the time budget ran out before every candidate was tried. The answer is then the closest

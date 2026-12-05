@@ -1380,6 +1380,7 @@ test("plan_move toward an objective gives moves propose_changes takes as they ar
     const planned = E.applyAll(db.game.state, plan.placement.moves.map(({ op, ...c }) => ({ type: op, ...c }))).state;
     assert.ok(sameCentres(centresOf(st, ids), centresOf(planned, ids)), "every model stands where the plan puts it");
     assert.match(lastReadme.join(" "), /plan_move/, "the movement guide names plan_move");
+    assert.match(lastReadme.join(" "), /Plans read the saved game, not pending proposals/, "and says what plans don't see");
   });
 });
 
