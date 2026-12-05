@@ -4965,6 +4965,11 @@ function terrainLabels(features) {
   return out;
 }
 
+// js/engine/pathgrid.js
+var PATH_STEP = 0.5;
+var CELL = PATH_STEP / 2;
+var GRID_SLACK = Math.sqrt(4 - 2 * Math.SQRT2);
+
 // supabase/functions/battlefield-mcp/server.ts
 var URL_BASE = Deno.env.get("SUPABASE_URL");
 var PUBLIC_KEY = Deno.env.get("SUPABASE_ANON_KEY");

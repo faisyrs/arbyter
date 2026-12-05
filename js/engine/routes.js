@@ -10,13 +10,13 @@ export const SWEEP_TURN_STEP = 5; // degrees: a leg that turns is tested in step
 
 /** The model's footprint in its own frame (centred on the origin, unrotated), inset by SWEEP_INSET on every side: each
     axis shrinks by its own half-width, so a long hull's nose and tail are inset by the same 0.05 as its flanks. */
-function localBase(u, m) {
+export function localBase(u, m) {
   const { w, h } = modelDims(u, m), hw = w / 2, hh = h / 2;
   const kx = hw > SWEEP_INSET ? (hw - SWEEP_INSET) / hw : 0, ky = hh > SWEEP_INSET ? (hh - SWEEP_INSET) / hh : 0;
   return modelPolygon(u, { ...m, x: 0, y: 0, angle: 0 }, 0, 0, 0).map(([px, py]) => [px * kx, py * ky]);
 }
 /** Place points from the model's own frame at (x, y) with the unit heading `angle` (and the model's own facing). */
-function place(pts, m, x, y, angle) {
+export function place(pts, m, x, y, angle) {
   const a = (((Number(m.angle) || 0) + Number(angle)) * Math.PI) / 180, c = Math.cos(a), d = Math.sin(a);
   return pts.map(([px, py]) => [x + px * c - py * d, y + px * d + py * c]);
 }
@@ -28,7 +28,7 @@ const boundsOf = (poly) => {
 const near = (a, b) => !(a.x1 + EPS < b.x0 || b.x1 + EPS < a.x0 || a.y1 + EPS < b.y0 || b.y1 + EPS < a.y0);
 
 /** The steps of a leg: [x, y, angle] points from a to b, the angle going the shorter way round, at most SWEEP_TURN_STEP apart. */
-function legSteps(a, b) {
+export function legSteps(a, b) {
   const turn = ((((b[2] ?? 0) - (a[2] ?? 0)) % 360) + 540) % 360 - 180;
   const n = Math.max(1, Math.ceil(Math.abs(turn) / SWEEP_TURN_STEP - 1e-9));
   return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n, (a[2] ?? 0) + (turn * i) / n]);
