@@ -8,21 +8,21 @@ const attack = (s, attacker, target, weapon, slain = 0, melee = false) => E.logE
 
 test("attacks this phase: one per attacker and target, with the weapons fired and the models slain", () => {
   const s = at(2, "p1", "shooting");
-  attack(s, 1, 9, "Shoota", 1);
-  attack(s, 1, 9, "Big shoota", 2);
-  attack(s, 1, 9, "Shoota", 0);
-  attack(s, 2, 9, "Rokkit", 1);
-  attack(s, 1, 8, "Shoota");
+  attack(s, 1, 9, "Rifle", 1);
+  attack(s, 1, 9, "Heavy rifle", 2);
+  attack(s, 1, 9, "Rifle", 0);
+  attack(s, 2, 9, "Launcher", 1);
+  attack(s, 1, 8, "Rifle");
   assert.deepEqual(E.attacksThisPhase(s), [
-    { attacker: 1, target: 9, melee: false, weapons: ["Shoota", "Big shoota"], slain: 3 },
-    { attacker: 2, target: 9, melee: false, weapons: ["Rokkit"], slain: 1 },
-    { attacker: 1, target: 8, melee: false, weapons: ["Shoota"], slain: 0 },
+    { attacker: 1, target: 9, melee: false, weapons: ["Rifle", "Heavy rifle"], slain: 3 },
+    { attacker: 2, target: 9, melee: false, weapons: ["Launcher"], slain: 1 },
+    { attacker: 1, target: 8, melee: false, weapons: ["Rifle"], slain: 0 },
   ]);
 });
 
 test("attacks this phase leave out earlier phases, other turns, other kinds of entry and attacks with no attacker", () => {
   const s = at(2, "p1", "shooting");
-  attack(s, 1, 9, "Shoota");
+  attack(s, 1, 9, "Rifle");
   s.turn = { ...s.turn, phase: "charge" };
   assert.deepEqual(E.attacksThisPhase(s), [], "the shooting phase is over");
   s.turn = { round: 2, active: "p2", phase: "shooting", started: true };
@@ -35,7 +35,7 @@ test("attacks this phase leave out earlier phases, other turns, other kinds of e
 
 test("melee attacks are their own entries", () => {
   const s = at(3, "p2", "fight");
-  attack(s, 4, 7, "Choppa", 1, true);
-  attack(s, 7, 4, "Power sword", 2, true);
+  attack(s, 4, 7, "Blade", 1, true);
+  attack(s, 7, 4, "Sabre", 2, true);
   assert.deepEqual(E.attacksThisPhase(s).map((a) => [a.attacker, a.target, a.melee, a.slain]), [[4, 7, true, 1], [7, 4, true, 2]]);
 });
