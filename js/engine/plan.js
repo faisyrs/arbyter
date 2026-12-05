@@ -3,7 +3,7 @@
 // conditions the AI asked for, where a whole unit could stand, and the move that gets it nearest a goal. Nothing here
 // changes the state it is given.
 import { RULESET } from "../ruleset.js";
-import { EPS, attachedPositions, endTerrainIssues, footprintTerrain, insidePoly, modelCenter, modelDims, modelPolygon, modelPolygons, modelSight, pointPoly, pointSegment, polyDistance, recentreUnit, rings, round2 } from "./geometry.js";
+import { EPS, attachedPositions, endTerrainIssues, insidePoly, modelCenter, modelDims, modelPolygon, modelPolygons, modelSight, pointPoly, pointSegment, polyDistance, recentreUnit, rings, round2 } from "./geometry.js";
 import { findUnit, unitMembers } from "./datasheets.js";
 import { fixUnit } from "./fix.js";
 import { PATH_FACINGS, PATH_STEP, reachMap, withinReach } from "./pathgrid.js";
@@ -380,9 +380,13 @@ function groupFailures(state, ctx, placed, conds, features) {
  * placement as `move` actions, one per member, each `alone` with its models' places and routes. `limited_by` names what
  * stopped the unit getting nearer: "allowance", "terrain", "models", or a condition with the `gain` from dropping it.
  * `min_charge` is given when the target is an enemy unit. A unit that starts in engagement range can only Fall Back:
- * the answer is fits false with the reason.
+ * the answer is fits false with the reason. Each `advance` entry is planned as a move with that `advanceRoll`: an
+ * Advance, with the checks the members' rules lift on an Advance.
+ * `inspect`, for tests, is called once the reach maps are built with { nearestStand(roll), accepted(roll, before) }:
+ * the lower bound a re-run is skipped by, and the distance of every placement a search trying every spot accepts
+ * among candidates nearer than `before`.
  */
-export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2000 } = {}) {
+export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = () => [], advanceRoll = null, advanceBonus = 0, conditions = {}, budgetMs = 2000, inspect = null } = {}) {
   const deadline = Date.now() + budgetMs, late = () => Date.now() >= deadline;
   const u = knownUnit(state, unitId);
   if (!isOnTable(u)) throw new Error(u.name + " is not on the table");
@@ -400,23 +404,33 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   const condNames = Object.keys(conds);
   const timedOut = () => ({ fits: null, complete: false, reason: "no placement was found in time" });
 
-  // The checks each member's rules lift for this kind of move, and every live model with where it stands.
-  const kindOf = (v) => (advanceRoll != null ? "advance" : moveType(state, v));
-  const lifted = new Map(members.map((v) => [v, moveLifts(rulesOf(v) ?? [], kindOf(v), v.moveTicks || []).lifted]));
-  const endEngaged = END_ENGAGED_KINDS.includes(kindOf(u)) && !lifted.get(u).has("end_engaged");
+  // Every live model with where it stands.
   const slots = members.flatMap((v, j) => v.models.map((m, i) => ({ v, j, i, m })).filter((s) => !s.m.slain));
   if (!slots.length) return { fits: false, complete: true, reason: `${u.name} has no models left` };
   // The radius of the circle about a model's centre that its base covers.
   const innerOf = (v, m) => { const c = modelCenter(v, m), poly = modelPolygons({ ...v, models: [m] })[0]; return Math.min(...poly.map((p, i) => pointSegment([c.x, c.y], p, poly[(i + 1) % poly.length]))); };
   for (const s of slots) { const c = modelCenter(s.v, s.m); s.start = [c.x, c.y, s.v.angle ?? 0]; s.inner = innerOf(s.v, s.m); }
-  const foes = target.kind === "enemy" && endEngaged ? target.unit.models.filter((m) => !m.slain).map((m) => ({ ...modelCenter(target.unit, m), inner: innerOf(target.unit, m) })) : null;
+  // What a kind of move is planned with: the checks each member's rules lift for it, whether it may end within
+  // engagement range, and (built below) a reach map per model. An allowance with an Advance roll (the main answer
+  // given advanceRoll, and every Advance-table entry) is planned as an Advance; the plain move as the unit's own kind.
+  const kindOf = (v, roll) => (roll != null ? "advance" : moveType(state, v));
+  const modeFor = (roll) => {
+    const lifted = new Map(members.map((v) => [v, moveLifts(rulesOf(v) ?? [], kindOf(v, roll), v.moveTicks || []).lifted]));
+    const endEngaged = END_ENGAGED_KINDS.includes(kindOf(u, roll)) && !lifted.get(u).has("end_engaged");
+    const foes = target.kind === "enemy" && endEngaged ? target.unit.models.filter((m) => !m.slain).map((m) => ({ ...modelCenter(target.unit, m), inner: innerOf(target.unit, m) })) : null;
+    return { key: roll != null ? "advance" : "plain", lifted, endEngaged, foes, maps: [] };
+  };
+  const sameMode = (a, b) => a.endEngaged === b.endEngaged && members.every((v) => a.lifted.get(v).size === b.lifted.get(v).size && [...a.lifted.get(v)].every((c) => b.lifted.get(v).has(c)));
+  const mainMode = modeFor(advanceRoll);
+  const advMode = advanceRoll != null || !rolls.length ? mainMode : ((m) => (sameMode(m, mainMode) ? mainMode : m))(modeFor(1));
+  const modeOf = (roll) => (roll == null ? mainMode : advMode);
   const a0 = u.angle ?? 0, round = slots.length === 1 && ["circle", "hexagon"].includes(modelDims(slots[0].v, slots[0].m).shape);
   const facings = round ? [a0] : Array.from({ length: PATH_FACINGS }, (_, k) => (((a0 + (k * 360) / PATH_FACINGS) % 360) + 360) % 360);
   const W = Number(state.board?.width) || 44, H = Number(state.board?.height) || 60;
   // Where u's centre may be, facing by facing, for every model to be within its allowance in a straight line: the
   // formation turned about u's centre puts model k at the centre plus its turned offset, so the centre lies within the
   // allowance of the model's start less that offset. Facings that leave no such place are not candidates.
-  const reachArea = (allow) => {
+  const reachArea = (allow, foes) => {
     const boxes = [], turns = [];
     for (const a of facings) {
       const t = ((a - a0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
@@ -444,20 +458,22 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   // Terrain no model may end on, and is a model's centre on it at the spot (x, y, angle)? Then the formation there
   // surely needs fixing.
   const noEnd = [...(ctx.solid || []), ...(ctx.low || [])].map((r) => ({ r, b: boxOf(r) }));
-  const onTerrain = (turned, x, y, a) => noEnd.length > 0 && turned.get(a).some(([ox, oy], k) => {
-    if (lifted.get(slots[k].v).has("end_terrain")) return false;
+  const onTerrain = (M, turned, x, y, a) => noEnd.length > 0 && turned.get(a).some(([ox, oy], k) => {
+    if (M.lifted.get(slots[k].v).has("end_terrain")) return false;
     const px = x + ox, py = y + oy;
     return noEnd.some(({ r, b }) => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1 && insidePoly([px, py], r));
   });
 
-  // One reach map per model, as far as the largest allowance asked about.
-  const maps = [];
-  for (const s of slots) {
-    if (late()) return timedOut();
-    const maxCost = Math.max(allowFor(s.v, advanceRoll), ...rolls.map((r) => allowFor(s.v, r)));
-    const map = reachMap(state, s.v, s.i, ctx, { lifted: lifted.get(s.v), maxCost, deadline });
-    if (!map.complete) return timedOut();
-    maps.push(map);
+  // One reach map per model and kind of move, as far as the largest allowance planned with it.
+  for (const M of new Set([mainMode, advMode])) {
+    const asked = [...(modeOf(advanceRoll) === M ? [advanceRoll] : []), ...rolls.filter((r) => modeOf(r) === M)];
+    for (const s of slots) {
+      if (late()) return timedOut();
+      const maxCost = Math.max(...asked.map((r) => allowFor(s.v, r)));
+      const map = reachMap(state, s.v, s.i, ctx, { lifted: M.lifted.get(s.v), maxCost, deadline });
+      if (!map.complete) return timedOut();
+      M.maps.push(map);
+    }
   }
 
   // The state each allowance is planned in: the members carry the Advance roll, so placeCandidate and moveCheck hold
@@ -466,61 +482,61 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   const prep = (roll) => {
     if (!prepared.has(roll)) {
       const ps = roll == null ? state : { ...state, units: state.units.map((v) => (ids.has(String(v.id)) ? { ...v, bonus: roll, moveKind: "advance" } : v)) };
-      prepared.set(roll, { state: ps, u: ps.units.find((v) => String(v.id) === String(u.id)), allow: members.map((v) => allowFor(v, roll)) });
+      prepared.set(roll, { state: ps, u: ps.units.find((v) => String(v.id) === String(u.id)), allow: members.map((v) => allowFor(v, roll)), mode: modeOf(roll) });
     }
     return prepared.get(roll);
   };
   const place = formationOf(state, u);
   // Model k at `pose`: out of its allowance in a straight line, out of its reach map's reach ("blocked"), or fine.
-  const reachOf = (k, pose, allow) => {
+  const reachOf = (k, pose, P) => {
     const s = slots[k];
-    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > allow[s.j] + EPS) return "allowance";
-    return withinReach(maps[k].costAt(pose[0], pose[1], pose[2]), allow[s.j]) ? null : "blocked";
+    if (Math.hypot(pose[0] - s.start[0], pose[1] - s.start[1]) > P.allow[s.j] + EPS) return "allowance";
+    return withinReach(P.mode.maps[k].costAt(pose[0], pose[1], pose[2]), P.allow[s.j]) ? null : "blocked";
   };
-  const firstOut = (poses, allow, only = () => true) => {
+  const firstOut = (poses, P, only = () => true) => {
     let blocked = null;
     for (let k = 0; k < slots.length; k++) {
       if (!only(k)) continue;
-      const r = reachOf(k, poses[k], allow);
+      const r = reachOf(k, poses[k], P);
       if (r === "allowance") return { kind: r, k, pose: poses[k] };
       if (r && !blocked) blocked = { kind: r, k, pose: poses[k] };
     }
     return blocked;
   };
   // What is in model k's straight way to `pose`: another unit's bases, or terrain.
-  const blockedBy = (k, pose) => {
-    const s = slots[k], checks = legIssues(state, s.v, s.i, s.start, pose, ctx, lifted.get(s.v), { where: false }).map((is) => is.check);
+  const blockedBy = (M, k, pose) => {
+    const s = slots[k], checks = legIssues(state, s.v, s.i, s.start, pose, ctx, M.lifted.get(s.v), { where: false }).map((is) => is.check);
     return checks.includes("pass_models") ? "models" : checks.some((c) => c.startsWith("cross_")) ? "terrain" : null;
   };
   // What a formation at a candidate needs fixing for, before placeCandidate is asked: another unit's bases ("models"),
   // terrain it may not end on ("terrain"), the board edge (kind null); null when it needs nothing of these.
-  const needsFix = (rigid) => {
+  const needsFix = (M, rigid) => {
     const mine = rigid.flatMap((w) => livePolys(w)), mb = mine.map(boxOf);
     if (mb.some((b) => b.x0 < -EPS || b.y0 < -EPS || b.x1 > W + EPS || b.y1 > H + EPS)) return { kind: null };
     for (const v of state.units) {
       if (ids.has(String(v.id)) || !isOnTable(v)) continue;
       for (const q of livePolys(v)) { const qb = boxOf(q); if (mine.some((p, n) => boxGap(mb[n], qb) < EPS && polyDistance(p, q) < EPS)) return { kind: "models" }; }
     }
-    return rigid.some((w, j) => !lifted.get(members[j]).has("end_terrain") && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null;
+    return rigid.some((w, j) => !M.lifted.get(members[j]).has("end_terrain") && endTerrainIssues(ctx, w, w.x, w.y, w.angle ?? 0).length) ? { kind: "terrain" } : null;
   };
 
   // Each candidate's checks, kept per allowance: the plans for each roll and without each condition share them.
   const shapes = new Map(), memo = new Map(), distances = new Map();
   function evaluate(c, roll, ignore, fixes, thorough) {
-    const P = prep(roll), spot = c.x + "|" + c.y + "|" + c.angle;
+    const P = prep(roll), spot = P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle;
     // What holds for the formation at the spot whatever the allowance (g), and what depends on the allowance (e).
     // An enemy target is never reached: a formation within its engagement range can't end there.
-    if (target.kind === "enemy" && endEngaged && c.distance <= ENGAGEMENT_RANGE + EPS) return { kind: null };
+    if (target.kind === "enemy" && P.mode.endEngaged && c.distance <= ENGAGEMENT_RANGE + EPS) return { kind: null };
     let g = shapes.get(spot), e = memo.get(roll + "|" + spot);
     if (!g) {
       const pl = place(c.x, c.y, c.angle), rigid = members.map((v, j) => ({ ...v, x: pl[j].x, y: pl[j].y, angle: pl[j].angle }));
       shapes.set(spot, (g = { rigid, poses: slots.map((s) => { const w = rigid[s.j], cc = modelCenter(w, s.m); return [cc.x, cc.y, w.angle ?? 0]; }) }));
     }
     if (!e) memo.set(roll + "|" + spot, (e = {}));
-    if (e.reach === undefined) e.reach = firstOut(g.poses, P.allow);
+    if (e.reach === undefined) e.reach = firstOut(g.poses, P);
     if (e.reach) return e.reach;
     // A formation that needs fixing costs placeCandidate two fixUnit solves to turn down: only the nearest few are tried.
-    if (g.fix === undefined) g.fix = needsFix(g.rigid);
+    if (g.fix === undefined) g.fix = needsFix(P.mode, g.rigid);
     if (e.placed === undefined && g.fix && fixes.left <= 0) return { ...g.fix, skipped: true };
     const failing = (list) => list.some((n) => n !== ignore);
     // Conditions on the formation as it stands at the candidate first: a placement that fails them is not tried.
@@ -548,11 +564,11 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     copies.forEach(recentreUnit);
     const poses = slots.map((s) => { const w = copies[s.j], cc = modelCenter(w, w.models[s.i]); return [cc.x, cc.y, w.angle ?? 0]; });
     const moved = poses.some((p, k) => Math.hypot(p[0] - g.poses[k][0], p[1] - g.poses[k][1]) > 1e-6 || p[2] !== g.poses[k][2]);
-    const out = moved ? firstOut(poses, P.allow, (k) => poses[k][0] !== g.poses[k][0] || poses[k][1] !== g.poses[k][1] || poses[k][2] !== g.poses[k][2]) : null;
+    const out = moved ? firstOut(poses, P, (k) => poses[k][0] !== g.poses[k][0] || poses[k][1] !== g.poses[k][1] || poses[k][2] !== g.poses[k][2]) : null;
     if (out) return out;
     const routes = [];
     for (let k = 0; k < slots.length; k++) {
-      const route = maps[k].routeTo(...poses[k]);
+      const route = P.mode.maps[k].routeTo(...poses[k]);
       if (!route) return { kind: "blocked", k, pose: poses[k] };
       if (lengthOf(route) > P.allow[slots[k].j] + EPS) return { kind: "allowance", k, pose: poses[k] };
       routes.push(route);
@@ -574,14 +590,14 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   // The nearest candidate that passes, for an allowance; `firsts` records the nearest distance each kind of obstacle
   // stopped a candidate at. Formations that need fixing are tried only so far (FIX_TRIES, the conditions checked before
   // the fix): `skipped` says a candidate nearer than the answer was passed over that way. `thorough` tries them all.
-  function search(roll, { ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
-    const P = prep(roll), area = reachArea(P.allow);
+  function search(roll, { ignore = null, before = Infinity, firsts = null, thorough = false, each = null } = {}) {
+    const P = prep(roll), area = reachArea(P.allow, P.mode.foes);
     let probes = 0, skipped = false;
     const fixes = { left: thorough ? Infinity : FIX_TRIES };
     // Once the fixes are spent, a formation with a model standing on terrain is not even measured.
     const admit = (x, y, a) => {
       if (!area.admit(x, y, a)) return false;
-      if (fixes.left > 0 || !onTerrain(area.turned, x, y, a)) return true;
+      if (fixes.left > 0 || !onTerrain(P.mode, area.turned, x, y, a)) return true;
       skipped = true;
       return false;
     };
@@ -589,11 +605,12 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
       if (late()) return { complete: false, skipped };
       if (c.distance >= before - 1e-9) break;
       const r = evaluate(c, roll, ignore, fixes, thorough);
-      if (r.ok) return { complete: true, found: r.ok, cand: c, skipped, shape: shapes.get(c.x + "|" + c.y + "|" + c.angle) };
+      if (r.ok && each) { each(distanceOf(r.ok)); continue; }
+      if (r.ok) return { complete: true, found: r.ok, cand: c, skipped, shape: shapes.get(P.mode.key + "|" + c.x + "|" + c.y + "|" + c.angle) };
       if (r.skipped) skipped = true;
       if (!firsts || !r.kind) continue;
       let kind = r.kind;
-      if (kind === "blocked") kind = firsts.has("terrain") && firsts.has("models") || probes++ >= BLOCK_PROBES ? null : blockedBy(r.k, r.pose);
+      if (kind === "blocked") kind = firsts.has("terrain") && firsts.has("models") || probes++ >= BLOCK_PROBES ? null : blockedBy(P.mode, r.k, r.pose);
       if (kind && !firsts.has(kind)) firsts.set(kind, c.distance);
     }
     return { complete: true, skipped };
@@ -617,40 +634,37 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   };
   // The nearest candidate a larger allowance (by PATH_STEP twice) would bring within reach in a straight line.
   const furtherReach = (roll) => {
-    for (const c of unitCandidates(state, u, target, reachArea(prep(roll).allow.map((a) => a + 2 * PATH_STEP)))) return c.distance;
+    const P = prep(roll);
+    for (const c of unitCandidates(state, u, target, reachArea(P.allow.map((a) => a + 2 * PATH_STEP), P.mode.foes))) return c.distance;
     return Infinity;
   };
   const distanceOf = (found) => membersDistance(found.copies, target);
   /** A lower bound on how near the target any placement for an allowance can end: over every model, the nearest grid
-      pose its reach map reaches within the allowance (and within it in a straight line) where its base may end (no terrain it may not end on), less the
-      most a pose off the grid can gain (half a square's diagonal, and for a base that turns, a facing's swing). */
+      pose its reach map reaches within the allowance (and within it in a straight line), less the most a pose off the
+      grid can gain (half a square's diagonal, and for a base that turns, a facing's swing). Any placement passes the
+      same reach test at the grid pose its models snap to, so none ends nearer. Where a base may end is not asked: a
+      model pressed against terrain it may not end on can snap to a grid pose on it. */
   const standMemo = new Map();
   const nearestStand = (roll) => {
     if (standMemo.has(roll)) return standMemo.get(roll);
-    const allow = prep(roll).allow;
+    const P = prep(roll);
     let best = Infinity;
     slots.forEach((s, k) => {
-      const map = maps[k], F = map.facings, A = allow[s.j], free = lifted.get(s.v).has("end_terrain");
+      const map = P.mode.maps[k], F = map.facings, A = P.allow[s.j];
       const poly0 = modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, 0, 0, 0), reach = Math.max(...poly0.map(([x, y]) => Math.hypot(x, y)));
       const slack = Math.SQRT1_2 * PATH_STEP + (F > 1 ? reach * 2 * Math.sin(Math.PI / (2 * F)) : 0);
-      const near = [];
       for (let id = 0; id < map.cost.length; id++) {
         if (!withinReach(map.cost[id], A)) continue;
-        const f = id % F, q = (id - f) / F, x = map.x0 + (q % map.cols) * map.step, y = map.y0 + Math.floor(q / map.cols) * map.step;
+        const q = Math.floor(id / F), x = map.x0 + (q % map.cols) * map.step, y = map.y0 + Math.floor(q / map.cols) * map.step;
         if (Math.hypot(x - s.start[0], y - s.start[1]) > A + Math.SQRT1_2 * PATH_STEP + EPS) continue; // out of reach in a straight line
-        const b = reported(target, pointBound(target, x, y, reach)) - slack;
-        if (b < best) near.push([b, x, y, map.angle0 + (f * 360) / F]);
-      }
-      near.sort((p, q) => p[0] - q[0]);
-      for (const [b, x, y, a] of near) {
-        if (b >= best) break;
-        if (free || !footprintTerrain(ctx, modelPolygon(s.v, { ...s.m, x: 0, y: 0 }, x, y, a)).length) { best = b; break; }
+        best = Math.min(best, reported(target, pointBound(target, x, y, reach)) - slack);
       }
     });
     standMemo.set(roll, best);
     return best;
   };
 
+  if (inspect) inspect({ nearestStand, accepted: (roll, before) => { const out = []; return search(roll, { thorough: true, before, each: (d) => out.push(d) }).complete ? out : null; } });
   let complete = true;
   const answer = {};
   const firsts = new Map();

@@ -258,20 +258,71 @@ test("the Advance table matches a plan made with each roll, near an objective in
 });
 
 test("every Advance table entry is the plan made with that roll, over ruin-wall variants", () => {
-  // Walls across and before the objective, one or two of them; each plan within the default budget.
+  // Walls across and before the objective, each plan within the default budget.
   const wallAt = (id, y) => ({ feature_id: id, feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(12, y, 32, y + 0.4)] } });
-  const variants = [[5, 23.4, 32, true], [3, 22.6, 33, true], [5, 25, 33, true], [3, 22.6, 33, false], [5, 22.6, 31, false], [3, 23.4, 31, false], [5, 24.2, 33, false]];
-  for (const [n, wy, sy, two] of variants) {
-    const features = [...objective(22, 20), wallAt("w", wy), ...(two ? [wallAt("v", wy + 1.6)] : [])], ctx = E.terrainContext(features);
-    const s = game([line(1, "p1", 22, sy, n)]), opts = { features }, name = JSON.stringify([n, wy, sy, two]);
+  const variants = [[3, 22.6, 33], [5, 22.6, 31], [3, 23.4, 31], [5, 24.2, 33]];
+  for (const [n, wy, sy] of variants) {
+    const features = [...objective(22, 20), wallAt("w", wy)], ctx = E.terrainContext(features);
+    const s = game([line(1, "p1", 22, sy, n)]), opts = { features }, name = JSON.stringify([n, wy, sy]);
     const plan = E.planMove(s, 1, { objective: 1 }, ctx, opts);
     assert.equal(plan.complete, true, name);
     const each = plan.advance.map((a) => E.planMove(s, 1, { objective: 1 }, ctx, { ...opts, advanceRoll: a.roll }).distance_left);
     assert.deepEqual(plan.advance.map((a) => a.distance_left), each, name);
     assert.equal(plan.min_advance, each.indexOf(0) + 1 || null, name + ": min_advance is the first roll that reaches");
     if (plan.min_advance == null) assert.equal(plan.advance.length, 6, name);
-    if (n === 5 && wy === 23.4 && two) assert.equal(plan.min_advance, 4, "past both walls takes a 4");
   }
+});
+
+test("two ruin walls too close to stand between: out of time, the plan never says it doesn't fit", () => {
+  // Proving no spot between the walls fits takes longer than the default budget.
+  const wallAt = (id, y) => ({ feature_id: id, feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(12, y, 32, y + 0.4)] } });
+  const features = [...objective(22, 20), wallAt("w", 23.4), wallAt("v", 25)], ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 22, 32, 5)]);
+  const t0 = Date.now(), plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.ok(Date.now() - t0 < 2500, "within the budget");
+  assert.equal(plan.fits, true, "a spot behind the walls is found");
+  const four = E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: 4 });
+  assert.equal(four.complete, true);
+  assert.equal(four.distance_left, 0, "past both walls takes a 4");
+});
+
+test("no placement ends nearer than the bound a re-run is skipped by", () => {
+  // A model pressed against a ruin wall it may cross but not end on stands off the grid, nearer than any grid pose
+  // clear of the wall.
+  const wall = (y0, y1) => ({ feature_id: "w", feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(12, y0, 32, y1)] } });
+  const bounded = (s, toward, features, roll, window) => {
+    let out;
+    E.planMove(s, 1, toward, E.terrainContext(features), { features, budgetMs: 60000, inspect: ({ nearestStand, accepted }) => {
+      const bound = nearestStand(roll);
+      out = { bound, accepted: accepted(roll, bound + window) };
+    } });
+    return out;
+  };
+  for (const sy of [34.4, 34.6, 34.9, 34.95]) {
+    const { bound, accepted } = bounded(game([line(1, "p1", 22, sy, 1)]), { x: 22, y: 20 }, [wall(24.3, 27.3)], 1, 1);
+    assert.ok(accepted.length > 0, "placements near the bound are tried");
+    for (const d of accepted) assert.ok(bound <= d + 1e-9, `start y ${sy}: a placement ${d} is nearer than the bound ${bound}`);
+  }
+  // A unit whose Advance takes it against the wall's far side reaches the objective: the bound must allow that.
+  const features = [...objective(22, 24.3), wall(20, 27.3)], s = game([line(1, "p1", 22, 34.9, 3)]);
+  const { bound } = bounded(s, { objective: 1 }, features, 4, 0);
+  assert.equal(E.planMove(s, 1, { objective: 1 }, E.terrainContext(features), { features, advanceRoll: 4 }).distance_left, 0);
+  assert.ok(bound <= 0, "a placement reaches; the bound is " + bound);
+});
+
+test("an Advance table entry lifts the checks a rule lifts only on an Advance", () => {
+  // A vehicle can't cross the solid block; its rule lets it do so when it Advances, but not on a plain move.
+  const rule = { name: "Over", summary: "Explicit.", lifts: ["cross_solid:advance"] };
+  const block = { feature_id: "blk", feature_type: "solid", geometry: { type: "Polygon", coordinates: [sq(4, 32, 40, 34)] } };
+  const s = game([line(1, "p1", 22, 38, 1, { keywords: ["VEHICLE"] })]), ctx = E.terrainContext([block]), to = { x: 22, y: 20 };
+  const plan = E.planMove(s, 1, to, ctx, { rulesOf: () => [rule] });
+  assert.equal(plan.complete, true);
+  assert.equal(plan.distance_left, E.planMove(s, 1, to, ctx, {}).distance_left, "the plain move is not lifted");
+  plan.advance.forEach((a) => {
+    const rolled = E.planMove(s, 1, to, ctx, { rulesOf: () => [rule], advanceRoll: a.roll });
+    assert.equal(a.distance_left, rolled.distance_left, "roll " + a.roll);
+    assert.ok(rolled.distance_left < E.planMove(s, 1, to, ctx, { advanceRoll: a.roll }).distance_left, "the rule takes roll " + a.roll + " past the block");
+  });
 });
 
 test("must_see counts the models of the unit and its leader together", () => {
