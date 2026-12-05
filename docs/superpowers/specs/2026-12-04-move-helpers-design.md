@@ -70,7 +70,7 @@ obstacle, instead of the player dragging it round every corner.
 - **A move** searches only squares the unit could reach: a box around each model's start, as wide as its allowance.
   The allowance is Move, plus `advance_roll` when one is given, plus any bonuses the unit already has.
 - **Finding the lowest Advance roll** searches with the largest possible roll, 6 plus any Advance bonus.
-- **An arrival** (deep strike, walking on, disembarking) searches the whole legal area, but tests no routes: only a spot
+- **An arrival** (dropping in, walking on, disembarking) searches the whole legal area, but tests no routes: only a spot
   and a facing per placement, against `placementError` and the base-overlap checks. For walking on, the area is the edge
   band; for disembarking, the 3″ around the transport, intersected with the edge band when the transport walked on this
   turn (`walkedOnThisTurn`).
@@ -143,7 +143,7 @@ the same distance. *(my call)*
 - `distance_left`: edge-to-edge distance from the placed unit to the target. 0 means it reached (touching, inside the
   area, or on the objective).
 - `limited_by`: what stopped it getting closer. That's `allowance`, terrain, models in the way, or a named condition.
-  For each condition that limited it, the gain from dropping that condition ("without hide_from Trukk: 2.5″ closer").
+  For each condition that limited it, the gain from dropping that condition ("without hide_from the transport: 2.5″ closer").
 - `advance`: for a move planned without an Advance roll, `distance_left` for each roll from 1 to 6 (plus any Advance
   bonus), each with every condition holding. `min_advance` is the lowest roll whose `distance_left` is 0, or null when
   none reaches. Each roll is planned separately, because a larger roll isn't always better once conditions apply.
@@ -206,5 +206,5 @@ allowance unless it chooses not to, and to check `min_advance` for units that wo
 - The wording of `limited_by` and `fits` reasons, as long as they name the units, terrain and numbers involved.
 - Test cases, with at least: a long hull that has to turn to get through a gap; a gap too narrow, with the reason; a
   move limited by `hide_from`, with the gain from dropping it; the lowest Advance roll; the lowest charge from 8.01″ is 9;
-  a deep strike more than 8″ from every enemy; a disembark from a transport that walked on this turn keeping to both
+  a drop-in more than 8″ from every enemy; a disembark from a transport that walked on this turn keeping to both
   limits.

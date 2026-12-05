@@ -19,7 +19,7 @@ helper from `window.finishRoute`.
 
 - Engine code in `js/engine/` only: no DOM, no network (`test/engine-surface.test.js` enforces it). `Date.now()` is allowed.
 - New public names are exported from `js/engine.js`, and `test/fixtures/engine-exports.json` is updated to match (sorted key list).
-- No content names in the public repo (`test/names.test.js`). Arrival methods are the location actions the engine already uses: `"drop in"`, `"deploy reserves"`, `"disembark"` (the spec's "deep strike / walk on" are these).
+- No content names in the public repo (`test/names.test.js`). Arrival methods are the location actions the engine already uses: `"drop in"`, `"deploy reserves"`, `"disembark"` (the spec's "drop in / walk on" are these).
 - Grid: `STEP = 0.5` inches, `FACINGS = 24` (15° apart); a base with equal width and length (round) uses 1 facing.
 - Turning costs no movement: only the centre of the model counts as moving. A route's cost is its centre's length, as `moveCost` measures.
 - Distances from `RULESET`: arrivals more than `RULESET.reserves.enemyDistance` (8″) from enemies; edge band `RULESET.reserves.edgeBand` (6″); disembark `RULESET.disembark` (3″). Engagement is `ENGAGEMENT_RANGE`.
