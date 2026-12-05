@@ -157,8 +157,9 @@ The answer:
   it stands with what is left of its allowance: each model's route so far is kept and the planned corners follow it
   (`fits: false` when nothing is left). A unit that starts within engagement range gets `fits: false` (it can only
   Fall Back).
-- Plans read the saved game, not pending proposals: plan units that might end near each other one at a time, planning
-  the next once the earlier moves are approved.
+- Plans read the saved game, not your pending proposal, so two planned units can claim the same ground; `propose_changes`
+  then warns "<A> overlaps <B>". If it does, propose the units that are clear, wait for approval, then plan and propose
+  the rest.
 - `placement`: for `plan_move`, `{unit, x, y, rotation, model_routes, moves}`; `moves` holds one `move` change per
   member (`alone: true`, with its `models` and `model_routes`, corners as `[x, y, angle]`). For `plan_arrival`,
   `{unit, action, x, y, rotation, models?, changes}`; `changes` holds the `location` change, then a `fix_unit` change
