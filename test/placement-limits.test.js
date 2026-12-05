@@ -27,7 +27,9 @@ test("the location action records how, when and from what a unit arrived", () =>
   const t = E.apply(s, { type: "location", unit: 1, action: "disembark", x: 3, y: 33 }, { terrain: ctx }).state;
   const u = t.units.find((v) => v.id === 1);
   assert.equal(u.arrivalMethod, "disembark");
-  assert.deepEqual(u.arrival, { round: 2, active: "p1", phase: "movement", from: "9" });
+  const { hull, ...when } = u.arrival;
+  assert.deepEqual(when, { round: 2, active: "p1", phase: "movement", from: "9" });
+  assert.ok(hull.length === 1 && hull[0].length >= 4, "the transport's outline when the unit left it");
   assert.equal(E.arrivedThisTurn(t, u, true), true);
   t.turn.phase = "shooting";
   assert.equal(E.arrivedThisTurn(t, u, true), false);
@@ -101,4 +103,47 @@ test("Fix Unit takes a unit that falls back out of engagement range instead of k
   assert.equal(r.moved, true);
   const t = applied(s, r), foe = E.modelPolygon(t.units[1], t.units[1].models[0]);
   for (const p of polys(t.units[0])) assert.ok(E.polyDistance(p, foe) > E.ENGAGEMENT_RANGE, "out of engagement range");
+});
+
+test("the limits hold where the unit was set up, not on a move it makes afterwards or after its transport moves on", () => {
+  const s = game([carrier(walkedOn), inf(1, "p1", 0, 0, [[0, 0], [1.4, 0], [2.8, 0]], { locationState: "embarked", transportId: 9 })]);
+  const t = E.apply(s, { type: "location", unit: 1, action: "disembark", x: 2.5, y: 32.2 }, { terrain: ctx }).state; // inside both limits
+  const u = t.units.find((v) => v.id === 1);
+  assert.equal(E.fixUnit(t, 1, ctx).moved, false);
+  assert.ok(u.arrival.hull?.length, "the transport's outline is recorded");
+  assert.equal(E.settingUp(t, u), true);
+  // The transport drives 6″ on: the unit was set up beside it, and that still stands.
+  const c = t.units.find((v) => v.id === 9);
+  c.x += 6;
+  let r = E.fixUnit(t, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.equal(r.moved, false);
+  // The unit then makes a 5″ normal move, away from the transport and out of the edge band: a move like any other.
+  u.x += 5; u.y += 1;
+  assert.equal(E.settingUp(t, u), false);
+  r = E.fixUnit(t, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.equal(r.moved, false);
+});
+
+test("fixing where a unit was set up sets it up again: it costs no move and its limits still hold", () => {
+  const arrived = { locationState: "deployed", arrivalMethod: "disembark", arrival: { ...walkedOn.arrival, from: "9" } };
+  const s = game([carrier(walkedOn), inf(1, "p1", 3, 32.2, [[0, 0], [1.4, 0], [2.8, 0]], arrived)]);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.moved, true);
+  const u = applied(s, r).units.find((v) => v.id === 1);
+  assert.ok(!u.moveCost, "no move is costed");
+  assert.equal(E.awayFromStart(u), false, "the unit's move starts where it now stands");
+  assert.equal(E.settingUp(s, u), true);
+});
+
+test("a unit being placed keeps to its limits however far its models have been dragged", () => {
+  const s = game([carrier(walkedOn), inf(1, "p1", 3, 32.2, [[0, 0], [1.4, 0], [2.8, 0]], { locationState: "deployed", transportId: 9, placing: true })]);
+  E.markArrival(s, s.units[1], "disembark", 9);
+  s.units[1].x += 0.5; // dragged on, away from where it was first put down
+  assert.equal(E.settingUp(s, s.units[1]), true);
+  const r = E.fixUnit(s, 1, ctx);
+  assert.equal(r.ok, true, JSON.stringify(r.issues));
+  assert.equal(r.moved, true);
+  for (const q of r.positions) assert.ok(q.x + 0.63 <= 6 + 1e-6, "back within the 6″ edge band");
 });

@@ -1028,8 +1028,8 @@ function applyAll(input, actions, world = {}, opts = {}) {
         if (!u) fail("unit required");
         const action = canonicalArrival(c.action);
         const st = u.locationState;
-        const settingUp = deploymentStatus(state2).active;
-        if (op === "deploy" && st !== "undeployed" && !(settingUp && ["reserves", "deployed"].includes(st))) fail("unit is not undeployed");
+        const settingUp2 = deploymentStatus(state2).active;
+        if (op === "deploy" && st !== "undeployed" && !(settingUp2 && ["reserves", "deployed"].includes(st))) fail("unit is not undeployed");
         if (action === "embark") {
           const v = unitOf(c.transport_id, fail);
           if (u.vehicle || v.id === u.id || v.side !== u.side || !(v.transport || unitKeywords(v).includes("TRANSPORT"))) fail("invalid transport");
@@ -1050,7 +1050,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
           }
         } else if (["deploy", "disembark", "drop in", "quick arrival", "deploy reserves"].includes(action)) {
           const need = action === "deploy" ? "undeployed" : action === "disembark" ? "embarked" : "reserves";
-          if (st !== need && !(action === "deploy" && settingUp && ["reserves", "deployed"].includes(st))) fail("unit must be " + need);
+          if (st !== need && !(action === "deploy" && settingUp2 && ["reserves", "deployed"].includes(st))) fail("unit must be " + need);
           if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) fail("x and y required");
           if (Array.isArray(c.models)) {
             if (c.models.length !== u.models.length) fail("models length mismatch");
@@ -3237,10 +3237,17 @@ var anyWithin = (as, bs, d, cmp) => as.some((a) => bs.some((b) => {
   return cmp === "<" ? dist < d : dist <= d;
 }));
 function markArrival(state2, u, method, from) {
-  const t = state2.turn || {};
+  const t = state2.turn || {}, carrier = from != null ? (state2.units || []).find((v) => String(v.id) === String(from) && isOnTable(v)) : null;
   u.arrivalMethod = method;
-  u.arrival = { round: t.round ?? null, active: t.active ?? null, phase: t.phase ?? null, ...from != null ? { from: String(from) } : {} };
+  u.arrival = {
+    round: t.round ?? null,
+    active: t.active ?? null,
+    phase: t.phase ?? null,
+    ...from != null ? { from: String(from) } : {},
+    ...carrier ? { hull: modelPolygons(carrier).map((p) => p.map(([x, y]) => [round2(x), round2(y)])) } : {}
+  };
 }
+var settingUp = (state2, u) => !!u?.placing || arrivedThisTurn(state2, u, true) && !awayFromStart(u);
 function arrivedThisTurn(state2, u, samePhase = false) {
   const a = u?.arrival, t = state2.turn || {};
   return !!a && a.round === (t.round ?? null) && a.active === (t.active ?? null) && (!samePhase || a.phase === (t.phase ?? null));
@@ -3429,6 +3436,7 @@ function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
     byUnit.get(u).push([i, Number(p.x), Number(p.y)]);
   }
   const deploying = deploymentStatus(state2).active;
+  const setUp = new Set([...byUnit.keys()].filter((u) => deploying || settingUp(state2, u)));
   for (const [u, list] of [...byUnit]) if (list.every(([i, x, y]) => {
     const c = modelCenter(u, u.models[i]);
     return Math.hypot(c.x - x, c.y - y) < 1e-9;
@@ -3441,7 +3449,7 @@ function placeModels(state2, positions, ctx, { rulesOf = () => [] } = {}) {
       u.models[i].x = dx * c - dy * d;
       u.models[i].y = dx * d + dy * c;
     }
-    if (deploying) {
+    if (setUp.has(u)) {
       resetOrigin(u);
       continue;
     }

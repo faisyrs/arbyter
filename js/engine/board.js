@@ -118,12 +118,17 @@ const anyWithin = (as, bs, d, cmp) => as.some((a) => bs.some((b) => {
   return cmp === "<" ? dist < d : dist <= d;
 }));
 /** Record how and when a unit came onto the table: its method (deploy, disembark, drop in, quick arrival, deploy
-    reserves), the battle round, active side and phase, and (disembarking) the transport it left. */
+    reserves), the battle round, active side and phase, and (disembarking) the transport it left with the outline the
+    transport had then (`hull`: the transport may move on after it). */
 export function markArrival(state, u, method, from) {
-  const t = state.turn || {};
+  const t = state.turn || {}, carrier = from != null ? (state.units || []).find((v) => String(v.id) === String(from) && isOnTable(v)) : null;
   u.arrivalMethod = method;
-  u.arrival = { round: t.round ?? null, active: t.active ?? null, phase: t.phase ?? null, ...(from != null ? { from: String(from) } : {}) };
+  u.arrival = { round: t.round ?? null, active: t.active ?? null, phase: t.phase ?? null, ...(from != null ? { from: String(from) } : {}),
+    ...(carrier ? { hull: modelPolygons(carrier).map((p) => p.map(([x, y]) => [round2(x), round2(y)])) } : {}) };
 }
+/** Is unit u still where it was set up this phase (being placed, or arrived this phase and not moved since)? Its
+    placement limits hold there; a move it makes afterwards is a move like any other. */
+export const settingUp = (state, u) => !!u?.placing || (arrivedThisTurn(state, u, true) && !awayFromStart(u));
 /** Did unit u come onto the table this turn (and, with samePhase, this phase)? */
 export function arrivedThisTurn(state, u, samePhase = false) {
   const a = u?.arrival, t = state.turn || {};

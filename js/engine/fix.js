@@ -5,7 +5,7 @@ import { EPS, centresOf, convexHull, footprintTerrain, modelCenter, modelPolygon
 import { unitMembers } from "./datasheets.js";
 import { ENGAGEMENT_RANGE, allowance, deploymentStatus, isOnTable, resetOrigin } from "./state.js";
 import { END_ENGAGED_KINDS, awayFromStart, extendRoutes, moveCheck, moveCost, moveLifts, moveType, routesOf, tidyPath } from "./routes.js";
-import { arrivedThisTurn, coherency, edgeDistances, footprintWithin, walkedOnThisTurn } from "./board.js";
+import { coherency, edgeDistances, footprintWithin, settingUp, walkedOnThisTurn } from "./board.js";
 import { canonicalArrival } from "./vocabulary.js";
 
 const midOf = (u, i) => (Number(u.models?.[i]?.mid) > 0 ? Number(u.models[i].mid) : i + 1);
@@ -31,13 +31,15 @@ export function placeModels(state, positions, ctx, { rulesOf = () => [] } = {}) 
     byUnit.get(u).push([i, Number(p.x), Number(p.y)]);
   }
   const deploying = deploymentStatus(state).active;
+  // Correcting where a unit was set up this phase (deploying, or arriving) sets it up again: it is not a move.
+  const setUp = new Set([...byUnit.keys()].filter((u) => deploying || settingUp(state, u)));
   // A unit whose models are all where they already stand is left untouched (no origin, route or cost change).
   for (const [u, list] of [...byUnit]) if (list.every(([i, x, y]) => { const c = modelCenter(u, u.models[i]); return Math.hypot(c.x - x, c.y - y) < 1e-9; })) byUnit.delete(u);
   for (const [u, list] of byUnit) {
     if (!u.origin || u.origin.models?.length !== u.models.length) resetOrigin(u);
     const a = -((u.angle ?? 0) * Math.PI) / 180, c = Math.cos(a), d = Math.sin(a);
     for (const [i, x, y] of list) { const dx = x - u.x, dy = y - u.y; u.models[i].x = dx * c - dy * d; u.models[i].y = dx * d + dy * c; }
-    if (deploying) { resetOrigin(u); continue; }
+    if (setUp.has(u)) { resetOrigin(u); continue; }
     const { lifted } = moveLifts(rulesOf(u) ?? [], moveType(state, u), u.moveTicks || []);
     if (!(Array.isArray(u.routes) && u.routes.length === u.models.length)) delete u.routes;
     extendRoutes(u, []);
@@ -134,12 +136,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
       more than `enemy` from every enemy (arriving from reserves). Such a unit may not end within engagement range of an
       enemy either. Null for any other unit. */
   const placeRule = (v) => {
-    if (deploying || !arrivedThisTurn(state, v, true)) return null;
+    if (deploying || !settingUp(state, v)) return null;
     const how = canonicalArrival(v.arrivalMethod), band = RULESET.reserves.edgeBand;
     if (how === "disembark") {
-      const carrier = (state.units || []).find((w) => sameId(w.id, v.arrival.from) && isOnTable(w));
+      const from = v.arrival?.from ?? v.transportId, carrier = (state.units || []).find((w) => sameId(w.id, from) && isOnTable(w));
       if (!carrier) return {};
-      return { hull: modelPolygons(carrier), carrier: carrier.name, near: RULESET.disembark, band: walkedOnThisTurn(state, carrier) ? band : null };
+      return { hull: v.arrival?.hull ?? modelPolygons(carrier), carrier: carrier.name, near: RULESET.disembark, band: walkedOnThisTurn(state, carrier) ? band : null };
     }
     if (how === "deploy reserves") return { band, enemy: RULESET.reserves.enemyDistance };
     if (how === "drop in" || how === "quick arrival") return { enemy: RULESET.reserves.enemyDistance };
@@ -148,8 +150,9 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
   // Each member: the checks its rules lift for its kind of move, and what its move has cost so far.
   const members = group.map((v) => {
     const kind = moveType(state, v), { lifted } = moveLifts(ruleFor(v) ?? [], kind, v.moveTicks || []);
-    const hasOrigin = !!v.origin && v.origin.models?.length === v.models.length, al = allowance(v);
-    const mc = hasOrigin && al != null ? moveCost(state, v, ctx, lifted) : null, place = placeRule(v);
+    // Setting a unit up is not a move: no allowance holds it.
+    const place = placeRule(v), hasOrigin = !!v.origin && v.origin.models?.length === v.models.length, al = place ? null : allowance(v);
+    const mc = hasOrigin && al != null ? moveCost(state, v, ctx, lifted) : null;
     // A unit that falls back leaves its combats: it may end within engagement range of no enemy at all. One that began
     // engaged and hasn't moved is only being tidied where it stands, so it stays in its combats.
     const leaves = (kind === "fall_back" && (v.moveKind === "fall_back" || awayFromStart(v))) || !!place;
@@ -183,11 +186,12 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
     mem.edge = worst.indexOf(Math.min(...worst));
   }
   /** Does a footprint break its unit's placement limits (transport, edge band)? Enemy distance is checked with the others. */
-  const placeOff = (mem, poly) => {
+  // margin: how far inside the limit the push-apart keeps a model (the final check allows EPS over, like placementError).
+  const placeOff = (mem, poly, margin = 1e-3) => {
     const pl = mem.place;
     if (!pl) return null;
-    if (pl.hull && poly.some((q) => Math.min(...pl.hull.map((h) => pointPoly(q, h))) > pl.near - 1e-3)) return "not wholly within " + pl.near + "″ of " + pl.carrier;
-    if (pl.band != null && poly.some((q) => edges[mem.edge](q) > pl.band - 1e-3)) return "not wholly within " + pl.band + "″ of the " + EDGE_NAME[mem.edge] + " battlefield edge";
+    if (pl.hull && poly.some((q) => Math.min(...pl.hull.map((h) => pointPoly(q, h))) > pl.near - margin)) return "not wholly within " + pl.near + "″ of " + pl.carrier;
+    if (pl.band != null && poly.some((q) => edges[mem.edge](q) > pl.band - margin)) return "not wholly within " + pl.band + "″ of the " + EDGE_NAME[mem.edge] + " battlefield edge";
     return null;
   };
 
@@ -412,7 +416,7 @@ export function fixUnit(state, unitId, ctx, { rules = [], rulesOf = null, zoneOf
             issues.push({ text: label(v, i) + ": ends within " + ER + "″ of " + others.find((o) => o.unit === id).name, unit: v.id, mid: midOf(v, i) });
         for (const foe of it.stay)
           if (!foe.some((o) => within(here, o, ER + EPS))) issues.push({ text: label(v, i) + ": no longer within " + ER + "″ of " + foe[0].name, unit: v.id, mid: midOf(v, i) });
-        const off = placeOff(mem, poly);
+        const off = placeOff(mem, poly, -EPS);
         if (off) issues.push({ text: label(v, i) + ": " + off, unit: v.id, mid: midOf(v, i) });
         const keep = mem.place?.enemy;
         if (keep != null)
