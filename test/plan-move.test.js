@@ -240,6 +240,29 @@ test("the lowest Advance roll that reaches", () => {
   assert.equal(rolled.advance, undefined, "no table once the roll is known");
 });
 
+test("the Advance table matches a plan made with each roll, near an objective in a ruin", () => {
+  // A ruin wall runs across the objective: a plain move falls short, and the rolls that reach need the bases tidied off
+  // the wall, which only a larger allowance allows.
+  const wall = { feature_id: "w", feature_type: "dense", catalogue_id: "piece-t", geometry: { type: "Polygon", coordinates: [sq(12, 22.6, 32, 23)] } };
+  const features = [...objective(22, 20), wall], ctx = E.terrainContext(features);
+  const s = game([line(1, "p1", 22, 32, 3)]);
+  const plan = E.planMove(s, 1, { objective: 1 }, ctx, { features });
+  assert.equal(plan.complete, true);
+  const each = plan.advance.map((a) => E.planMove(s, 1, { objective: 1 }, ctx, { features, advanceRoll: a.roll }).distance_left);
+  assert.deepEqual(plan.advance.map((a) => a.distance_left), each);
+  assert.equal(plan.min_advance, each.indexOf(0) + 1);
+  assert.ok(plan.min_advance > 1, "a small roll falls short: " + JSON.stringify(each));
+});
+
+test("must_see counts the models of the unit and its leader together", () => {
+  const s = game([line(1, "p1", 20, 40, 3), line(2, "p1", 17.2, 40, 1, { attachedTo: 1 }), line(3, "p2", 20, 20, 1)]);
+  const plan = E.planMove(s, 1, { x: 20, y: 30 }, E.terrainContext([]), { conditions: { must_see: { unit: 3, at_least: 4 } } });
+  assert.equal(plan.fits, true, plan.reason);
+  assert.ok(!plan.limited_by.some((l) => l.by === "must_see"));
+  const five = E.planMove(s, 1, { x: 20, y: 30 }, E.terrainContext([]), { conditions: { must_see: { unit: 3, at_least: 5 } }, budgetMs: 10000 });
+  assert.equal(five.fits, false, "four models can't make five"); // proving it tries every spot: time to finish
+});
+
 test("min_charge from 8.01″ is 9", () => {
   // Straight ahead, a full 6″ move ends 8.01″ from the enemy, edge to edge.
   const s = game([line(1, "p1", 22, 40, 1), line(2, "p2", 22, 40 - 6 - 8.01 - 1.26, 1)]), ctx = E.terrainContext([]);

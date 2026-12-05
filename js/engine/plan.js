@@ -121,6 +121,18 @@ const unitsNamed = (state, refs, placed) => {
   return (Array.isArray(refs) ? refs : [refs]).map((r) => knownUnit(state, r)).filter((u) => u !== placed && u.id !== placed.id && isOnTable(u));
 };
 
+/** Do at least `must.at_least` (default 1) of the footprints `mine` see a model of `must.unit`, within `must.range` when
+    given? Stops once the count is reached, or can no longer be. */
+function seesEnough(state, ctx, mine, must) {
+  const theirs = livePolys(knownUnit(state, must.unit)), need = must.at_least ?? 1;
+  let n = 0;
+  for (let i = 0; i < mine.length && n < need; i++) {
+    if (mine.length - i + n < need) break;
+    if (theirs.some((q) => (must.range == null || polyDistance(mine[i], q) <= must.range + EPS) && modelSight(ctx, mine[i], q).visible)) n++;
+  }
+  return n >= need;
+}
+
 /** Does any model of `seers` see any model of `seen`? Stops at the first sight line found. */
 function anySees(ctx, seers, seen) {
   for (const a of seers) for (const b of seen) if (modelSight(ctx, a, b).visible) return true;
@@ -146,19 +158,7 @@ export function conditionFailures(state, ctx, placed, conds = {}, features = [],
     const on = polys().some((poly) => list.some((o) => onObjective(poly, o)));
     if (on !== conds.on_objective && fail("on_objective")) return out;
   }
-  const must = conds.must_see;
-  if (must) {
-    const target = knownUnit(state, must.unit), need = must.at_least ?? 1;
-    const theirs = livePolys(target);
-    let n = 0;
-    const mp = polys();
-    for (let i = 0; i < mp.length && n < need; i++) {
-      if (mp.length - i + n < need) break;
-      const ok = theirs.some((q) => (must.range == null || polyDistance(mp[i], q) <= must.range + EPS) && modelSight(ctx, mp[i], q).visible);
-      if (ok) n++;
-    }
-    if (n < need && fail("must_see")) return out;
-  }
+  if (conds.must_see && !seesEnough(state, ctx, polys(), conds.must_see) && fail("must_see")) return out;
   if (conds.hide_from != null) {
     const seen = unitsNamed(state, conds.hide_from, placed);
     if (seen.some((u) => anySees(ctx, livePolys(u), polys())) && fail("hide_from")) return out;
@@ -353,12 +353,16 @@ const stoppedBy = (is, target) => (is.check === "allowance" ? "allowance"
   : is.check === "pass_models" || (is.check === "end_engaged" && !(target.kind === "enemy" && is.against === target.name)) ? "models"
   : is.check.startsWith("cross_") || is.check === "end_terrain" ? "terrain" : null);
 
-/** The conditions a unit and its attached units, placed, fail together: each member is checked as conditionFailures
-    checks a unit. on_objective (true) and must_see hold when any member meets them; the others when every member does. */
+/** The conditions a unit and its attached units, placed, fail together. must_see counts the models of every member
+    together; on_objective (true) holds when any member meets it; the others are checked member by member, as
+    conditionFailures checks a unit, and hold when every member meets them. */
 function groupFailures(state, ctx, placed, conds, features) {
-  const each = placed.map((v) => new Set(conditionFailures(state, ctx, v, conds, features)));
-  const anyMember = (n) => n === "must_see" || (n === "on_objective" && conds.on_objective === true);
-  return CONDITIONS.filter((n) => (anyMember(n) ? each.every((f) => f.has(n)) : each.some((f) => f.has(n))));
+  const { must_see, ...rest } = conds;
+  const each = placed.map((v) => new Set(conditionFailures(state, ctx, v, rest, features)));
+  const anyMember = (n) => n === "on_objective" && conds.on_objective === true;
+  const out = CONDITIONS.filter((n) => n !== "must_see" && (anyMember(n) ? each.every((f) => f.has(n)) : each.some((f) => f.has(n))));
+  if (must_see && !seesEnough(state, ctx, placed.flatMap((v) => livePolys(v)), must_see)) out.push("must_see");
+  return out;
 }
 
 /**
@@ -527,10 +531,7 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     }
     if (e.placed === undefined) {
       if (g.fix) fixes.left--;
-      // A formation fixUnit could not place for one allowance is not tried for another.
-      if (g.fix && g.unfixable && !thorough) return { ...g.fix, skipped: true };
       e.placed = settle(c, P, g);
-      if (g.fix && !e.placed.ok && e.placed.kind === g.fix.kind) g.unfixable = true;
     }
     if (!e.placed.ok) return e.placed;
     if (condNames.length) {
@@ -571,8 +572,8 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     return { ok: { copies, routes, moved } };
   }
   // The nearest candidate that passes, for an allowance; `firsts` records the nearest distance each kind of obstacle
-  // stopped a candidate at. Formations that need fixing are tried only so far (FIX_TRIES, nothing tried twice, the
-  // conditions checked before the fix): `skipped` says a candidate was passed over that way. `thorough` tries them all.
+  // stopped a candidate at. Formations that need fixing are tried only so far (FIX_TRIES, the conditions checked before
+  // the fix): `skipped` says a candidate nearer than the answer was passed over that way. `thorough` tries them all.
   function search(roll, { ignore = null, before = Infinity, firsts = null, thorough = false } = {}) {
     const P = prep(roll), area = reachArea(P.allow);
     let probes = 0, skipped = false;
@@ -597,10 +598,14 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     }
     return { complete: true, skipped };
   }
-  /** A search that found nothing is only sure of it when it passed nothing over: else it is run again, trying all. */
-  const searchSure = (roll, opts) => {
+  /** A search is only sure of its answer when it passed nothing nearer over: else it is run again, trying everything
+      nearer than its answer. Cut short by the clock, the answer stands, incomplete. */
+  const searchSure = (roll, opts = {}) => {
     const r = search(roll, opts);
-    return r.found || !r.complete || !r.skipped ? r : search(roll, { ...opts, firsts: null, thorough: true });
+    if (!r.complete || !r.skipped) return r;
+    const t = search(roll, { ...opts, firsts: null, thorough: true, before: r.found ? r.cand.distance : opts.before ?? Infinity });
+    if (t.found) return t;
+    return t.complete ? r : { ...r, complete: false };
   };
   // The nearest candidate a larger allowance (by PATH_STEP twice) would bring within reach in a straight line.
   const furtherReach = (roll) => {
@@ -612,7 +617,9 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
   let complete = true;
   const answer = {};
   const firsts = new Map();
-  const main = searchSure(advanceRoll, { firsts });
+  // Found or not, the main answer stands on what was tried; it is made sure only when nothing was found.
+  const first = search(advanceRoll, { firsts });
+  const main = first.found || !first.complete || !first.skipped ? first : searchSure(advanceRoll, { firsts: null });
   complete &&= main.complete;
   if (main.found) {
     const { copies, routes } = main.found, d = distanceOf(main.found);
@@ -660,13 +667,15 @@ export function planMove(state, unitId, toward, ctx, { features = [], rulesOf = 
     });
   }
   if (advanceRoll == null) {
-    // A larger roll reaches every placement a smaller one does, so each roll looks only nearer than the roll before.
+    // A larger roll reaches every placement a smaller one does, so each roll looks only as far as the roll before's
+    // spot (ties included: another spot as near may end nearer once fixed), and keeps the nearer answer.
     let prev = null;
     answer.advance = rolls.map((roll) => {
       if (late()) { complete = false; return { roll, distance_left: null }; }
-      const r = search(roll, { before: prev ? prev.cand.distance : Infinity });
+      const r = searchSure(roll, { before: prev ? prev.cand.distance + 1e-6 : Infinity });
       complete &&= r.complete;
-      if (r.found) prev = { cand: r.cand, distance: round2(distanceOf(r.found)) };
+      const d = r.found ? round2(distanceOf(r.found)) : Infinity;
+      if (r.found && (!prev || d < prev.distance)) prev = { cand: r.cand, distance: d };
       return { roll, distance_left: prev ? prev.distance : null };
     });
     answer.min_advance = answer.advance.find((a) => a.distance_left === 0)?.roll ?? null;
