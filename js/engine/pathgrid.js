@@ -17,11 +17,16 @@ export const PATH_STEP = 0.5;
 export const PATH_FACINGS = 24;
 const CELL = PATH_STEP / 2;
 /** The most an 8-neighbour grid route can be longer than the straight line it follows (at 22.5 degrees off an axis). */
+const TINY = 1e-9;
 const GRID_SLACK = Math.sqrt(4 - 2 * Math.SQRT2);
+/** The most grid cost a pose within `allowance` can have: the grid's worst stretch, plus a step for snapping. */
+const reachLimit = (allowance) => (Number.isFinite(allowance) ? allowance * GRID_SLACK + PATH_STEP : Infinity);
+/** May a pose whose grid cost (costAt) is `cost` be reachable within `allowance`? A pruning test only: a pose that
+    passes is reachable when its straightened route's centre length is within the allowance. */
+export const withinReach = (cost, allowance) => cost <= reachLimit(allowance) + TINY;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const TURN_TIE = 1e-4; // of two routes of equal length, the one with fewer turns is found
 const DEADLINE_EVERY = 1024; // poses taken from the queue between looks at the clock
-const TINY = 1e-9;
 
 const norm = (a) => ((a % 360) + 360) % 360;
 const lengthOf = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0), 0);
@@ -205,7 +210,7 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
   const F = shape === "circle" || shape === "hexagon" ? 1 : PATH_FACINGS, turn = 360 / F;
   const c = modelCenter(u, m), sx = c.x, sy = c.y, a0 = norm(u.angle ?? 0);
   const [W, H] = boardSize(state);
-  const limit = Number.isFinite(maxCost) ? maxCost * GRID_SLACK + PATH_STEP : Infinity;
+  const limit = reachLimit(maxCost);
   const reach = Number.isFinite(limit) ? limit + diag : Infinity;
   const box = bounds || { x0: sx - reach, y0: sy - reach, x1: sx + reach, y1: sy + reach };
   const bx0 = Math.min(sx, Math.max(0, box.x0)), bx1 = Math.max(sx, Math.min(W, box.x1));
@@ -352,10 +357,12 @@ function search(state, u, mi, ctx, { lifted = new Set(), maxCost = Infinity, bou
 }
 
 /** Every pose model `mi` of unit u can reach from where it stands, and the cost of getting there: the length its centre
-    travels, turning free. `cost` holds the cheapest grid route's length per pose (Infinity where unreached), an upper
-    bound on the straightened route's; poses are searched to maxCost times the grid's worst stretch, so a straight move
-    of the whole allowance is in the map. `costAt` snaps to the nearest pose; `routeTo` gives the straightened route
-    there as [x, y, angle] corners, or null. `bounds` ({x0, y0, x1, y1}) limits where the centre may go; it defaults to
+    travels, turning free. `cost` holds the cheapest grid route's length per pose (Infinity where unreached). That is a
+    pruning bound, not the cost of the move and not a verdict on its legality: an 8-neighbour grid route overstates the
+    centre's length by up to about 8.2%, so a full-length move off an axis has a grid cost over its allowance. Prune
+    with withinReach(costAt(...), allowance); the true cost is the centre length of the route routeTo gives. Poses are
+    searched as far as withinReach allows for maxCost. `costAt` snaps to the nearest pose; `routeTo` gives the
+    straightened route there as [x, y, angle] corners, legal leg by leg, or null. `bounds` ({x0, y0, x1, y1}) limits where the centre may go; it defaults to
     a box round the start as far as the allowance and the base's diagonal reach. Past `deadline` (Date.now()), the
     search stops with `complete` false. */
 export function reachMap(state, u, mi, ctx, opts = {}) {

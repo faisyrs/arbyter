@@ -330,6 +330,7 @@
  "weaponOptions",
  "weaponRules",
  "whollyWithin",
+ "withinReach",
  "woundOutcome",
  "woundStep",
  "woundTarget",

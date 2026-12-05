@@ -119,3 +119,14 @@ test("a model off its unit's centre, in a unit turned 30 degrees, routes from wh
   assert.deepEqual(r[0], [c.x, c.y, 30]);
   assert.ok(r.slice(1).every((p, i) => E.legLegal(s, u, 1, r[i], p, ctx)));
 });
+
+test("a full-length move off an axis is within reach though its grid cost is over the allowance", () => {
+  const ctx = E.terrainContext([]), s = game([walker(20, 20)]), u = s.units[0], a = (22.5 * Math.PI) / 180;
+  const gx = 20 + 6 * Math.cos(a), gy = 20 + 6 * Math.sin(a), m = E.reachMap(s, u, 0, ctx, { maxCost: 6 });
+  const c = m.costAt(gx, gy, 0);
+  assert.ok(c > 6, `grid cost ${c}`);
+  assert.equal(E.withinReach(c, 6), true);
+  assert.equal(E.withinReach(c, 5), false);
+  const r = E.findRoute(s, u, 0, [gx, gy, 0], ctx, { maxCost: 6 });
+  assert.ok(r.route && r.cost <= 6, JSON.stringify(r));
+});
