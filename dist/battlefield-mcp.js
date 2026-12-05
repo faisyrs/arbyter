@@ -3207,7 +3207,28 @@ function objectivesFromFeatures(features = []) {
     return { id: f.feature_id || f.feature_type + "-" + i, kind: f.feature_type.replace("_objective", ""), side: f.geometry.side || null, x: p[0], y: p[1], area: area?.id || null, rings: area?.rings || null };
   });
 }
-var overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
+var ringBoxes = /* @__PURE__ */ new WeakMap();
+var boxOf = (pts) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  return { x0, y0, x1, y1 };
+};
+var ringBox = (r) => {
+  let b = ringBoxes.get(r);
+  if (!b) ringBoxes.set(r, b = boxOf(r));
+  return b;
+};
+var boxesMeet = (a, b) => a.x0 <= b.x1 + EPS && b.x0 <= a.x1 + EPS && a.y0 <= b.y1 + EPS && b.y0 <= a.y1 + EPS;
+var overlapsAny = (poly, ringsList) => {
+  if (!ringsList?.length) return false;
+  const pb = boxOf(poly);
+  return ringsList.some((r) => boxesMeet(pb, ringBox(r)) && polyDistance(poly, r) < EPS);
+};
 function unitOC(u, opts = {}) {
   if (hasEffect(u, "shaken")) return 0;
   const mod = (u.effects || []).find((e) => e.mods && e.mods.oc != null);

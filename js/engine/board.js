@@ -36,7 +36,21 @@ export function objectivesFromFeatures(features = []) {
 }
 
 /** Does a model footprint overlap (touch) any ring? */
-export const overlapsAny = (poly, ringsList) => (ringsList || []).some((r) => polyDistance(poly, r) < EPS);
+/* Bounding boxes first: objective control runs on every frame the board is drawn, and almost every model is far from
+   almost every area, so the exact polygon test runs only where the boxes meet. Ring boxes are kept per ring array. */
+const ringBoxes = new WeakMap();
+const boxOf = (pts) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return { x0, y0, x1, y1 };
+};
+const ringBox = (r) => { let b = ringBoxes.get(r); if (!b) ringBoxes.set(r, (b = boxOf(r))); return b; };
+const boxesMeet = (a, b) => a.x0 <= b.x1 + EPS && b.x0 <= a.x1 + EPS && a.y0 <= b.y1 + EPS && b.y0 <= a.y1 + EPS;
+export const overlapsAny = (poly, ringsList) => {
+  if (!ringsList?.length) return false;
+  const pb = boxOf(poly);
+  return ringsList.some((r) => boxesMeet(pb, ringBox(r)) && polyDistance(poly, r) < EPS);
+};
 
 export function unitOC(u, opts = {}) {
   if (hasEffect(u, "shaken")) return 0;
