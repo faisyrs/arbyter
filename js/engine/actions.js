@@ -234,7 +234,7 @@ export function applyAll(input, actions, world = {}, opts = {}) {
         applied.push({ op: "move_start", unit: u.name, mode: c.mode, allowance: E.allowance(u) });
         break;
       }
-      case "advance": if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); E.rollAdvance(state, u, c.roll); for (const v of mates(u)) { v.bonus = Number(c.roll); if (!E.hasEffect(v, "Advanced")) E.addEffect(state, v, { label: "Advanced", expires: "end_of_turn" }); } applied.push({ op: "advance", unit: u.name, allowance: E.allowance(u) }); break;
+      case "advance": if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); E.rollAdvance(state, u, c.roll); for (const v of mates(u)) { v.bonus = Number(c.roll); delete v.advanceRerolled; if (!E.hasEffect(v, "Advanced")) E.addEffect(state, v, { label: "Advanced", expires: "end_of_turn" }); } applied.push({ op: "advance", unit: u.name, allowance: E.allowance(u) }); break;
       case "advance_reroll": {
         if (!u) fail("unit required"); if (!(c.roll >= 1 && c.roll <= 6)) fail("roll 1-6 required"); if (!c.via) fail("via required: a rule's name, or stratagem");
         E.rerollAdvance(state, u, c.roll, String(c.via));

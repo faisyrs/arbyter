@@ -1012,6 +1012,7 @@ function applyAll(input, actions, world = {}, opts = {}) {
         rollAdvance(state2, u, c.roll);
         for (const v of mates(u)) {
           v.bonus = Number(c.roll);
+          delete v.advanceRerolled;
           if (!hasEffect(v, "Advanced")) addEffect(state2, v, { label: "Advanced", expires: "end_of_turn" });
         }
         applied.push({ op: "advance", unit: u.name, allowance: allowance(u) });
@@ -3814,6 +3815,7 @@ function joinPath(path, leg, nudged) {
 }
 function rollAdvance(state2, u, roll) {
   u.bonus = Number(roll);
+  delete u.advanceRerolled;
   addEffect(state2, u, { label: "Advanced", expires: "end_of_turn" });
   return log(state2, { kind: "advance", unit: u.id, name: u.name, dice: [Number(roll)], allowance: allowance(u) });
 }

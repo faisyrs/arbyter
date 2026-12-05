@@ -70,3 +70,10 @@ test("advanceRerollRules finds a rule that re-rolls Advance rolls and not one th
   const c = { name: "Tagged", text: "Other.", tags: ["advance_reroll"] };
   assert.deepEqual(E.advanceRerollRules([a, b, c]).map((r) => r.name), ["Quick Feet", "Tagged"]);
 });
+
+test("a fresh Advance roll can be re-rolled again", () => {
+  const s1 = E.apply(advanced(2), { type: "advance_reroll", unit: "U1", roll: 3, via: "Swift Hunters" }).state;
+  const s2 = E.apply(s1, { type: "advance", unit: "U1", roll: 1 }).state;
+  assert.ok(!s2.units[0].advanceRerolled && !s2.units[1].advanceRerolled);
+  assert.equal(E.allowance(E.apply(s2, { type: "advance_reroll", unit: "U1", roll: 6, via: "Swift Hunters" }).state.units[0]), 12);
+});
